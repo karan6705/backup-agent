@@ -1,0 +1,232 @@
+/**
+ * Unit tests for PersistentClaudeSession `--settings` / `ultracode` argv construction.
+ *
+ * ultracode (dynamic workflows) is enabled via the `ultracode: true` settings key rather than
+ * `--effort ultracode`, so it composes with a separately chosen effort. These tests lock the
+ * merge logic so user-supplied settings are never dropped. The binary-level behaviour (that
+ * `--settings '{"ultracode":true}'` actually launches a workflow headless) was verified on 2.1.274.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const mockSpawn = vi.fn();
+vi.mock('../engine-spawn.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../engine-spawn.js')>()),
+  spawnEngine: (...args: unknown[]) => mockSpawn(...args),
+}));
+
+const { PersistentClaudeSession } = await import('../persistent-session.js');
+
+function createMockProcess() {
+  const proc = new EventEmitter() as EventEmitter & {
+    stdout: Readable;
+    stderr: EventEmitter;
+    stdin: { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
+    kill: ReturnType<typeof vi.fn>;
+    unref: ReturnType<typeof vi.fn>;
+    pid: number;
+    exitCode: null;
+    killed: boolean;
+  };
+  proc.stdout = new Readable({ read() {} });
+  proc.stderr = new EventEmitter();
+  proc.stdin = { write: vi.fn(), end: vi.fn() };
+  proc.kill = vi.fn();
+  proc.unref = vi.fn();
+  proc.pid = 4242;
+  proc.exitCode = null;
+  proc.killed = false;
+  return proc;
+}
+
+/** Start the session and resolve readiness by emitting a `system/init` event. */
+async function startReady(session: { start: () => Promise<unknown> }, proc: ReturnType<typeof createMockProcess>) {
+  const p = session.start();
+  setTimeout(() => {
+    proc.stdout.push(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' }) + '\n');
+  }, 5);
+  await p;
+}
+
+/** Returns the value passed after the LAST `--settings` flag, or undefined. */
+function settingsValues(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--settings') out.push(argv[i + 1]);
+  }
+  return out;
+}
+
+describe('PersistentClaudeSession --settings / ultracode', () => {
+  let mockProc: ReturnType<typeof createMockProcess>;
+
+  beforeEach(() => {
+    mockProc = createMockProcess();
+    mockSpawn.mockReset();
+    mockSpawn.mockReturnValue(mockProc);
+  });
+
+  // crossSessionInbound is a settings key, not a flag — `claude --help` has no
+  // cross-session option at all, so `--settings` is the only way to set it per
+  // session. The CLI validates it as an accept/hold/refuse enum.
+  it('injects crossSessionInbound when set and no settings provided', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', crossSessionInbound: 'accept' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(settingsValues(argv)).toEqual(['{"crossSessionInbound":"accept"}']);
+  });
+
+  it('omits crossSessionInbound entirely when unset', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(settingsValues(argv)).toEqual([]);
+  });
+
+  it('merges crossSessionInbound alongside ultracode and the caller settings', async () => {
+    const session = new PersistentClaudeSession({
+      name: 't',
+      cwd: '/tmp',
+      ultracode: true,
+      crossSessionInbound: 'refuse',
+      settings: '{"includeCoAuthoredBy":false}',
+    });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    const vals = settingsValues(argv);
+    expect(vals).toHaveLength(1);
+    expect(JSON.parse(vals[0])).toEqual({
+      includeCoAuthoredBy: false,
+      ultracode: true,
+      crossSessionInbound: 'refuse',
+    });
+  });
+
+  it('injects {"ultracode":true} when ultracode is set and no settings provided', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', ultracode: true });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(settingsValues(argv)).toEqual(['{"ultracode":true}']);
+  });
+
+  it('merges ultracode into inline-JSON settings without dropping existing keys', async () => {
+    const session = new PersistentClaudeSession({
+      name: 't',
+      cwd: '/tmp',
+      ultracode: true,
+      settings: '{"includeCoAuthoredBy":false}',
+    });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    const vals = settingsValues(argv);
+    expect(vals).toHaveLength(1);
+    expect(JSON.parse(vals[0])).toEqual({ includeCoAuthoredBy: false, ultracode: true });
+  });
+
+  it('merges ultracode into a settings file path', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cc-settings-'));
+    const file = join(dir, 'settings.json');
+    writeFileSync(file, JSON.stringify({ model: 'opus' }));
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', ultracode: true, settings: file });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    const vals = settingsValues(argv);
+    expect(vals).toHaveLength(1);
+    expect(JSON.parse(vals[0])).toEqual({ model: 'opus', ultracode: true });
+  });
+
+  it('keeps user settings and adds ultracode separately when the value is unparseable', async () => {
+    const session = new PersistentClaudeSession({
+      name: 't',
+      cwd: '/tmp',
+      ultracode: true,
+      settings: '/no/such/file/path.json',
+    });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(settingsValues(argv)).toEqual(['/no/such/file/path.json', '{"ultracode":true}']);
+  });
+
+  it('passes settings through unchanged when ultracode is not set', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', settings: '{"foo":1}' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(settingsValues(argv)).toEqual(['{"foo":1}']);
+  });
+
+  it('emits no --settings flag when neither settings nor ultracode are set', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(argv).not.toContain('--settings');
+  });
+
+  // `--restricted` removes the command-running tools from the session rather
+  // than denying them on request. Kept separate from `sandboxMode: 'read-only'`
+  // on purpose: plan mode already refuses a direct write, a shell write and a
+  // delegated subagent write on 2.1.251, and `--restricted` additionally drops
+  // the caller's user/project/local settings — including their CLAUDE.md and
+  // hooks — which is not something to switch on behind their back.
+  it('passes --restricted only when asked', async () => {
+    const on = new PersistentClaudeSession({ name: 't', cwd: '/tmp', restricted: true });
+    await startReady(on, mockProc);
+    expect(mockSpawn.mock.calls[0][1] as string[]).toContain('--restricted');
+  });
+
+  it('does not pass --restricted for a read-only session', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', sandboxMode: 'read-only' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(argv[argv.indexOf('--permission-mode') + 1]).toBe('plan');
+    expect(argv).not.toContain('--restricted');
+  });
+
+  // CLI 2.1.259 added `--permission-prompts`: "host" hands a prompt to the SDK
+  // host or --permission-prompt-tool; "none" denies it. This wrapper has no
+  // host, so without a prompt tool there is nobody to ask, and a prompt used to
+  // mean a hang. Verified against 2.1.259: `-p --permission-mode acceptEdits
+  // --permission-prompts none` runs a clean turn with no denials recorded.
+  it('tells the CLI nobody answers prompts when no prompt tool is configured', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(argv[argv.indexOf('--permission-prompts') + 1]).toBe('none');
+    expect(argv).not.toContain('--permission-prompt-tool');
+  });
+
+  it('leaves prompts to the prompt tool when one is configured', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', permissionPromptTool: 'mcp__x__ask' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(argv[argv.indexOf('--permission-prompt-tool') + 1]).toBe('mcp__x__ask');
+    expect(argv).not.toContain('--permission-prompts');
+  });
+
+  it('joins a fallbackModel array into a comma-separated --fallback-model', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', fallbackModel: ['opus', 'sonnet', 'haiku'] });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    const i = argv.indexOf('--fallback-model');
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(argv[i + 1]).toBe('opus,sonnet,haiku');
+  });
+
+  it('passes a string fallbackModel through unchanged', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', fallbackModel: 'opus' });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(argv[argv.indexOf('--fallback-model') + 1]).toBe('opus');
+  });
+
+  it('omits --fallback-model for an empty array', async () => {
+    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', fallbackModel: [] });
+    await startReady(session, mockProc);
+    const argv = mockSpawn.mock.calls[0][1] as string[];
+    expect(argv).not.toContain('--fallback-model');
+  });
+});
