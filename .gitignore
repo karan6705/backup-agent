@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.turbo/
+coverage/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.DS_Store
+.env
+.env.*
+
+# Upstream repos kept for study only (see CLAUDE.md "Code we reuse").
+/reference/

@@ -1,0 +1,13 @@
+Copyright (c) 2026 Agent Rooms. All rights reserved.
+
+This repository contains both proprietary and open-source packages.
+
+- Packages that carry their own LICENSE file are licensed under the terms in
+  that file (MIT for packages/engine, packages/adapters, packages/team-board-mcp,
+  packages/protocol and tools/compat-sweep).
+- Everything else is proprietary and may not be copied, modified or
+  distributed without written permission.
+
+packages/engine is a fork of claw-orchestrator (https://github.com/Enderfga/claw-orchestrator),
+Copyright (c) 2024 enderfga, MIT License. Its original notice is kept in
+packages/engine/LICENSE.
