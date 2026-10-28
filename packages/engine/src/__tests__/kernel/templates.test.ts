@@ -7,17 +7,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
-import {
-  councilNodeBudget,
-  councilWorkflow,
-  fanoutWorkflow,
-  legacyCouncilWorkflow,
-  solveWorkflow,
-} from '../../kernel/templates/index.js';
-import { prepareSpec, IMPLICIT_VERIFIER_ID, RunKernel } from '../../kernel/engine.js';
-import { executeCouncilNode } from '../../kernel/nodes/council.js';
-import { DEFAULT_MAX_ROUNDS } from '../../constants.js';
+import { solveWorkflow } from '../../kernel/templates/index.js';
+import { prepareSpec, RunKernel } from '../../kernel/engine.js';
 import { executeRouterNode } from '../../kernel/nodes/router.js';
 import { executeVerifierNode } from '../../kernel/nodes/verifier.js';
 import { repairBrief } from '../../kernel/nodes/agent.js';
@@ -52,16 +43,12 @@ async function runSolve(over: Record<string, unknown>, verifierPasses: boolean) 
     ran.push(node.id);
     return { ok: true, output: 'ok' };
   });
-  kernel.setExecutor('fanout', async (node) => {
-    ran.push(node.id);
-    return { ok: true, output: 'ok' };
-  });
   kernel.setExecutor('router', executeRouterNode);
   kernel.setExecutor('verifier', async (node) => {
     ran.push(node.id);
     return verifierPasses ? { ok: true, output: 'green' } : { ok: false, error: 'red' };
   });
-  const spec = solveWorkflow({ task: 't', scouts: [{ name: 'a' }], cwd: tmp, ...over });
+  const spec = solveWorkflow({ task: 't', cwd: tmp, ...over });
   const started = await kernel.start(spec);
   const done = await kernel.wait(started.runId);
   const count = (id: string) => ran.filter((x) => x === id).length;
@@ -69,100 +56,9 @@ async function runSolve(over: Record<string, unknown>, verifierPasses: boolean) 
 }
 
 const contract = { checks: [{ spec: { type: 'command' as const, cmd: 'npm', args: ['test'] }, required: true }] };
-const agents = [{ name: 'a' }, { name: 'b' }];
-
-describe('council workflow', () => {
-  it('is a single council node', () => {
-    const spec = councilWorkflow({ task: 't', agents, cwd: '/tmp' });
-    expect(spec.nodes).toHaveLength(1);
-    expect(spec.nodes[0]).toMatchObject({ kind: 'council', task: 't' });
-  });
-
-  it('gets an implicit terminal verifier once a contract is declared', () => {
-    const prepared = prepareSpec(councilWorkflow({ task: 't', agents, contract }));
-    expect(prepared.nodes.map((n) => n.id)).toEqual(['council', IMPLICIT_VERIFIER_ID]);
-  });
-
-  it('has no verifier at all without a contract, so the run stays unverified', () => {
-    const prepared = prepareSpec(councilWorkflow({ task: 't', agents }));
-    expect(prepared.nodes.some((n) => n.kind === 'verifier')).toBe(false);
-  });
-
-  it('defaults to the same round count as council_start, and the budget is sized for it', () => {
-    const node = councilWorkflow({ task: 't', agents }).nodes[0];
-    expect(node).toMatchObject({ maxRounds: DEFAULT_MAX_ROUNDS });
-    expect(node.timeoutMs).toBe(councilNodeBudget(agents.length, DEFAULT_MAX_ROUNDS));
-  });
-});
-
-/**
- * The council node, run for real against a scratch repository. The manager is a
- * fake that records what each seat was started with and votes YES at once.
- */
-describe('council node', () => {
-  let repo: string;
-  let charters: string[];
-
-  const manager = {
-    startSession: async (cfg: { cwd?: string; appendSystemPrompt?: string }) => {
-      charters.push(cfg.appendSystemPrompt ?? '');
-      return { name: 'seat', created: new Date().toISOString(), cwd: cfg.cwd ?? '', paused: false, stats: {} };
-    },
-    sendMessage: async () => ({ output: 'Done. '.repeat(40) + '[CONSENSUS: YES]', events: [] }),
-    stopSession: async () => {},
-  };
-
-  beforeEach(() => {
-    charters = [];
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'clawo-council-node-'));
-    execSync('git init -q -b main', { cwd: repo });
-    execSync('git config user.email t@t.com && git config user.name T', { cwd: repo });
-    fs.writeFileSync(path.join(repo, 'a.txt'), 'hi\n');
-    execSync('git add -A && git commit -q -m init', { cwd: repo });
-  });
-
-  afterEach(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
-  });
-
-  async function runCouncil(spec: ReturnType<typeof councilWorkflow>) {
-    const kernel = new RunKernel({ nodeTimeoutMs: 30_000, manager: manager as never });
-    kernel.setExecutor('council', executeCouncilNode);
-    const started = await kernel.start(spec);
-    const done = (await kernel.wait(started.runId))!;
-    return done.nodes[spec.nodes[0].id].data as { maxRounds: number; compactContext?: string };
-  }
-
-  it("carries each agent's emoji into its charter", async () => {
-    await runCouncil(
-      legacyCouncilWorkflow({
-        task: 'do the thing',
-        cwd: repo,
-        agents: [{ name: 'alice', emoji: '🔵', persona: 'p' }],
-        maxRounds: 1,
-      }),
-    );
-    expect(charters).toHaveLength(1);
-    expect(charters[0]).toContain('**🔵 alice**');
-  });
-
-  it('runs DEFAULT_MAX_ROUNDS when the spec names no round count', async () => {
-    const data = await runCouncil(councilWorkflow({ task: 'do the thing', cwd: repo, agents: [{ name: 'alice' }] }));
-    expect(data.maxRounds).toBe(DEFAULT_MAX_ROUNDS);
-    // Read off the council itself, not the node's own bookkeeping.
-    expect(data.compactContext).toContain(`/ max ${DEFAULT_MAX_ROUNDS}`);
-  });
-});
-
-describe('fanout workflow', () => {
-  it('carries the agents and the synthesis flag', () => {
-    const spec = fanoutWorkflow({ task: 't', agents, synthesize: true, cwd: '/tmp' });
-    expect(spec.nodes[0]).toMatchObject({ kind: 'fanout', synthesize: true });
-  });
-});
 
 describe('solve workflow', () => {
-  const build = (over = {}) => solveWorkflow({ task: 'fix the bug', scouts: agents, cwd: '/tmp', ...over });
+  const build = (over = {}) => solveWorkflow({ task: 'fix the bug', cwd: '/tmp', ...over });
 
   it('goes triage → implement → verify → repair gate', () => {
     expect(build().nodes.map((n) => n.id)).toEqual(['triage', 'implement', 'verify', 'repair-gate']);
@@ -172,19 +68,6 @@ describe('solve workflow', () => {
     const ids = build({ humanGate: true }).nodes.map((n) => n.id);
     expect(ids.indexOf('approve')).toBeGreaterThan(ids.indexOf('triage'));
     expect(ids.indexOf('approve')).toBeLessThan(ids.indexOf('implement'));
-  });
-
-  it('puts reviewers BEFORE the gate, so nothing side-effecting follows the evidence', () => {
-    // The reverse order shipped first and was wrong: a reviewer fan-out shares
-    // the project directory, so it could edit the tree the verifier had already
-    // signed off while the run still reported `verified`.
-    const spec = build({ reviewers: [{ name: 'r' }] });
-    const ids = spec.nodes.map((n) => n.id);
-    expect(ids.indexOf('review')).toBeGreaterThan(ids.indexOf('implement'));
-    expect(ids.indexOf('review')).toBeLessThan(ids.indexOf('verify'));
-
-    const afterGate = spec.nodes.slice(spec.nodes.findIndex((n) => n.kind === 'verifier') + 1);
-    expect(afterGate.every((n) => n.kind === 'router')).toBe(true);
   });
 
   it('gates the loop on both conditions at once, not on two chained routers', () => {
@@ -267,13 +150,11 @@ describe('solve workflow — evidence across repair passes', () => {
       fs.writeFileSync(marker, 'x');
       return { ok: true, output: 'first pass' };
     });
-    kernel.setExecutor('fanout', async () => ({ ok: true, output: 'ok' }));
     kernel.setExecutor('router', executeRouterNode);
     kernel.setExecutor('verifier', executeVerifierNode);
 
     const spec = solveWorkflow({
       task: 't',
-      scouts: [{ name: 'a' }],
       cwd: tmp,
       maxRepairs: 2,
       contract: {
@@ -287,7 +168,8 @@ describe('solve workflow — evidence across repair passes', () => {
     });
     // The check goes green once the repair pass has run: the agent stub above
     // creates `<marker>` on its first pass and the second pass creates `.done`.
-    kernel.setExecutor('agent', async () => {
+    kernel.setExecutor('agent', async (node) => {
+      if (node.id !== 'implement') return { ok: true, output: 'triage' };
       if (fs.existsSync(marker)) {
         fs.writeFileSync(`${marker}.done`, 'x');
         return { ok: true, output: 'repaired' };
@@ -315,17 +197,16 @@ describe('solve workflow — what a repair pass is told', () => {
     const briefs: Array<string | undefined> = [];
     const kernel = new RunKernel({ nodeTimeoutMs: 20_000 });
     kernel.setExecutor('agent', async (node, ctx) => {
+      if (node.id !== 'implement') return { ok: true, output: 'triage' };
       briefs.push(repairBrief(ctx, node.id));
       if (briefs.length === 2) fs.writeFileSync(marker, 'x');
       return { ok: true, output: 'done' };
     });
-    kernel.setExecutor('fanout', async () => ({ ok: true, output: 'ok' }));
     kernel.setExecutor('router', executeRouterNode);
     kernel.setExecutor('verifier', executeVerifierNode);
     const check = `test -f ${JSON.stringify(marker)} || { echo 'AssertionError: expected 4.82, got 4.81' >&2; exit 1; }`;
     const spec = solveWorkflow({
       task: 't',
-      scouts: [{ name: 'a' }],
       cwd: tmp,
       maxRepairs: 2,
       contract: {

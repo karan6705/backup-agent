@@ -57,7 +57,6 @@ vi.mock('../engine-spawn.js', () => ({
 }));
 
 const { SessionManager } = await import('../session-manager.js');
-const { PersistentCustomSession } = await import('../persistent-custom-session.js');
 const { getModelPricing, overrideModelPricing, _resetPricingOverrides, lookupModel, hasPricingOverride } =
   await import('../models.js');
 
@@ -146,8 +145,9 @@ describe('SessionManager — an override applies however the session named its m
   });
   afterEach(async () => await mgr.shutdown());
 
-  async function startClaude(name: string, model: string) {
-    const p = mgr.startSession({ name, engine: 'claude', cwd: TMP_HOME, model } as never);
+  async function startClaude(name: string, model?: string) {
+    // Resume-by-name omits `model` entirely: an explicit undefined would win over the persisted one.
+    const p = mgr.startSession({ name, engine: 'claude', cwd: TMP_HOME, ...(model ? { model } : {}) } as never);
     for (let i = 0; i < 200 && !mockProc; i++) await new Promise((r) => setImmediate(r));
     mockProc!.stdout.emit(
       'data',
@@ -168,153 +168,24 @@ describe('SessionManager — an override applies however the session named its m
     expect(mgr.getCost('c2').pricing.inputPer1M).toBe(777);
   });
 
-  it('gemini engine: a canonical override reaches a session started with the alias', async () => {
-    overrideModelPricing({ 'gemini-3.1-pro-preview': SENTINEL });
-    await mgr.startSession({ name: 'g1', engine: 'gemini', model: 'gemini-pro', cwd: TMP_HOME } as never);
-    expect(mgr.getCost('g1').pricing.inputPer1M).toBe(777);
-  });
-
   it('no resume flip: a canonical override prices the same before and after resume-by-name', async () => {
-    overrideModelPricing({ 'gemini-3.1-pro-preview': SENTINEL });
-    await mgr.startSession({ name: 'g2', engine: 'gemini', model: 'gemini-pro', cwd: TMP_HOME } as never);
-    expect(mgr.getCost('g2').pricing.inputPer1M).toBe(777);
-    await mgr.stopSession('g2', { keepPersisted: true });
-    await mgr.startSession({ name: 'g2', engine: 'gemini', cwd: TMP_HOME } as never);
-    expect(mgr.getCost('g2').pricing.inputPer1M).toBe(777);
+    overrideModelPricing({ 'claude-opus-5-5': SENTINEL });
+    await startClaude('c3', 'opus');
+    expect(mgr.getCost('c3').pricing.inputPer1M).toBe(777);
+    await mgr.stopSession('c3', { keepPersisted: true });
+    mockProc = null;
+    await startClaude('c3');
+    expect(mgr.getCost('c3').pricing.inputPer1M).toBe(777);
   });
 
   it('no resume flip either way: an ALIAS-keyed override survives resume-by-name', async () => {
-    overrideModelPricing({ 'gemini-pro': SENTINEL });
-    await mgr.startSession({ name: 'g3', engine: 'gemini', model: 'gemini-pro', cwd: TMP_HOME } as never);
-    expect(mgr.getCost('g3').pricing.inputPer1M).toBe(777);
-    await mgr.stopSession('g3', { keepPersisted: true });
-    await mgr.startSession({ name: 'g3', engine: 'gemini', cwd: TMP_HOME } as never);
-    expect(mgr.getCost('g3').pricing.inputPer1M).toBe(777);
-  });
-});
-
-describe('PersistentCustomSession pricing — the guard as shipped, not a copy of it', () => {
-  // A custom engine keeps its own pricing table and reaches for it when the
-  // registry knows nothing. A subscription override is all-zero, which reads
-  // identically to a registry miss, so before hasPricingOverride() existed,
-  // zeroing a model handed back the engine's own (dearer) rate: worse than not
-  // overriding at all.
-  //
-  // These drive PersistentCustomSession, so the real module-private
-  // getModelPricing(model, engineConfig) in persistent-custom-session.ts runs.
-  // Do NOT re-declare that predicate here: an earlier version of this block did,
-  // and deleting `&& !hasPricingOverride(model)` from the production file left
-  // the whole suite green. The rate cases need only the constructor, since
-  // getCost() reads pricing without a subprocess; the turn case below drives
-  // _updateCost() as well.
-  const ENGINE_RATE = { input: 12, output: 60 };
-  const rateOf = (model?: string) =>
-    new PersistentCustomSession({
-      name: `custom-${model ?? 'default'}`,
-      cwd: TMP_HOME,
-      engine: 'custom',
-      permissionMode: 'acceptEdits',
-      model,
-      customEngine: { name: 'my-cli', bin: 'my-cli', args: {}, pricing: ENGINE_RATE },
-    }).getCost().pricing;
-
-  it('a zeroing override on the session model beats the engine rate', () => {
-    overrideModelPricing({ 'claude-opus-5': { input: 0, output: 0, cached: 0 } });
-    expect(rateOf('claude-opus-5')).toEqual({ inputPer1M: 0, outputPer1M: 0 });
-  });
-
-  it('a zeroing override on the engine default beats the engine rate when no model is named', () => {
-    overrideModelPricing({ 'claude-sonnet-4-6': { input: 0, output: 0, cached: 0 } });
-    expect(rateOf(undefined)).toEqual({ inputPer1M: 0, outputPer1M: 0 });
-  });
-
-  it('a whole turn is billed at the zeroed override, not at the engine rate', async () => {
-    // The rate assertions above stop at getCost().pricing. This one runs a real
-    // persistent turn so _updateCost() — the second caller of the same guarded
-    // helper, and the one that decides what a turn actually cost — is on the
-    // path too. 1M in and 1M out against ENGINE_RATE would be $72.
-    overrideModelPricing({ 'claude-opus-5': { input: 0, output: 0, cached: 0 } });
+    overrideModelPricing({ opus: SENTINEL });
+    await startClaude('c4', 'opus');
+    expect(mgr.getCost('c4').pricing.inputPer1M).toBe(777);
+    await mgr.stopSession('c4', { keepPersisted: true });
     mockProc = null;
-    const session = new PersistentCustomSession({
-      name: 'custom-turn',
-      cwd: TMP_HOME,
-      engine: 'custom',
-      permissionMode: 'acceptEdits',
-      model: 'claude-opus-5',
-      customEngine: { name: 'my-cli', bin: 'my-cli', args: { print: '-p' }, persistent: true, pricing: ENGINE_RATE },
-    });
-    const started = session.start();
-    for (let i = 0; i < 200 && !mockProc; i++) await new Promise((r) => setImmediate(r));
-    mockProc!.stdout.emit(
-      'data',
-      Buffer.from(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'cs-1' }) + '\n'),
-    );
-    await started;
-    await session.send('hello');
-    mockProc!.stdout.emit(
-      'data',
-      Buffer.from(
-        JSON.stringify({ type: 'result', usage: { input_tokens: 1_000_000, output_tokens: 1_000_000 } }) + '\n',
-      ),
-    );
-    for (let i = 0; i < 200 && session.getCost().tokensIn === 0; i++) await new Promise((r) => setImmediate(r));
-    const cost = session.getCost();
-    expect(cost.tokensIn).toBe(1_000_000);
-    expect(cost.tokensOut).toBe(1_000_000);
-    expect(cost.totalUsd).toBe(0);
-    session.stop();
-  });
-
-  it('the engine rate still applies to a model nobody overrode', () => {
-    // This is the case that actually reaches `return engineConfig.pricing`, and
-    // it is the only way in: no registry entry is priced at zero, so the base
-    // rate is {0,0} only when the fallback default was itself zeroed — while
-    // hasPricingOverride('my-cli-native') stays false. Kept as a rename plus a
-    // real case rather than a rename alone, because the branch was otherwise
-    // untested. The old name, 'falls back to the engine rate when nothing was
-    // overridden', described this branch but the assertion was the sonnet
-    // fallback {3,15,0.3}: with nothing overridden the base is never {0,0}, so
-    // the engine rate was unreachable. That case still matters, so it is the
-    // next test, under a name that says what it checks.
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    overrideModelPricing({ 'claude-sonnet-4-6': { input: 0, output: 0, cached: 0 } });
-    expect(rateOf('my-cli-native')).toEqual({ inputPer1M: 12, outputPer1M: 60 });
-    warnSpy.mockRestore();
-  });
-
-  // `pricing` is the rate for what the registry cannot price. The registry
-  // falls back to the default list rate rather than to zero, so testing for a
-  // zero rate never found such a model and the engine rate went unused.
-  it('an unregistered model with no override prices at the engine rate', () => {
-    expect(rateOf('my-cli-native')).toEqual({ inputPer1M: 12, outputPer1M: 60 });
-  });
-
-  it('a session that names no model prices at the engine rate', () => {
-    expect(rateOf(undefined)).toEqual({ inputPer1M: 12, outputPer1M: 60 });
-  });
-
-  it('a registered model keeps its registry rate, and an engine with no rate keeps the default', () => {
-    expect(rateOf('claude-opus-5-5')).toEqual({ inputPer1M: 4, outputPer1M: 20, cachedPer1M: 0.2 });
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const unpriced = new PersistentCustomSession({
-      name: 'custom-unpriced',
-      cwd: TMP_HOME,
-      engine: 'custom',
-      permissionMode: 'acceptEdits',
-      model: 'my-cli-native',
-      customEngine: { name: 'my-cli', bin: 'my-cli', args: {} },
-    }).getCost().pricing;
-    expect(unpriced).toEqual({ inputPer1M: 3, outputPer1M: 15, cachedPer1M: 0.3 });
-    warnSpy.mockRestore();
-  });
-
-  it('reports an override under any spelling of the same model', () => {
-    overrideModelPricing({ opus: { input: 0, output: 0 } });
-    expect(hasPricingOverride('claude-opus-5-5')).toBe(true);
-    expect(hasPricingOverride('anthropic/claude-opus-5-5')).toBe(true);
-    // Reverse: the alias moved off Opus 5, so an `opus` override must not reach it.
-    expect(hasPricingOverride('claude-opus-5')).toBe(false);
-    expect(hasPricingOverride('claude-sonnet-5')).toBe(false);
+    await startClaude('c4');
+    expect(mgr.getCost('c4').pricing.inputPer1M).toBe(777);
   });
 });
 

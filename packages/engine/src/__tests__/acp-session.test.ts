@@ -11,7 +11,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PersistentAcpSession } from '../persistent-acp-session.js';
 import { validatePreset, resolveAcpAgent, resolveCustomEngine, _resetEnginePresetCache } from '../engine-presets.js';
-import { __rejectCustomEngineOverHttpForTest as rejectOverHttp } from '../embedded-server.js';
 import type { AcpAgentConfig, SessionConfig, TurnResult } from '../types.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
@@ -198,17 +197,4 @@ describe('acp presets and the HTTP rule', () => {
     expect(() => resolveAcpAgent('zcode')).toThrow(/custom engine/);
   });
 
-  it('refuses an inline acpAgent over HTTP and accepts a preset id', () => {
-    expect(rejectOverHttp({ engine: 'acp', acpAgent: { name: 'x', command: 'sh' } })).toMatch(
-      /acpAgent may not be given/,
-    );
-    expect(rejectOverHttp({ engine: 'acp', acpAgent: 'kimi-code' })).toBeNull();
-    // A fan-out names its agents by preset id; the same rule lets those through.
-    expect(
-      rejectOverHttp({ agents: [{ name: 'k', engine: 'acp', acpAgent: 'kimi-code' }], synthesisAcpAgent: 'dsh' }),
-    ).toBeNull();
-    expect(rejectOverHttp({ agents: [{ name: 'k', engine: 'acp', acpAgent: { name: 'x', command: 'sh' } }] })).toMatch(
-      /acpAgent may not be given/,
-    );
-  });
 });

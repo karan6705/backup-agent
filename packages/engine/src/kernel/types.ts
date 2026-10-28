@@ -15,7 +15,7 @@
 
 import type { TestSnapshot } from '../verify/protected-tests.js';
 import type { AcceptanceContract } from '../verify/contract.js';
-import type { AgentBinding, EngineType } from '../types.js';
+import type { AgentBinding } from '../types.js';
 
 // ─── Run + node state ───────────────────────────────────────────────────────
 
@@ -40,18 +40,7 @@ export type NodeState = 'pending' | 'running' | 'awaiting_human' | 'succeeded' |
 
 // ─── Node specs ─────────────────────────────────────────────────────────────
 
-export type NodeKind =
-  | 'agent'
-  | 'fanout'
-  | 'council'
-  | 'verifier'
-  | 'human_gate'
-  | 'router'
-  | 'subflow'
-  | 'autoloop'
-  | 'goal'
-  | 'ultraapp_synth'
-  | 'ultraapp_deploy';
+export type NodeKind = 'agent' | 'verifier' | 'human_gate' | 'router' | 'subflow';
 
 export interface NodeBase {
   id: string;
@@ -74,73 +63,6 @@ export interface AgentNode extends NodeBase, AgentBinding {
   permissionMode?: string;
   /** Standing instructions for the session, appended to its system prompt. */
   appendSystemPrompt?: string;
-}
-
-/**
- * One agent in a fan-out or council.
- *
- * This mirrors the legacy per-agent shape field for field, deliberately. The
- * first cut of the kernel carried only `name` / `engine` / `model` / `persona`,
- * and the adapters silently dropped everything else — so an ultrareview that
- * built a bespoke prompt and `permissionMode: 'plan'` per reviewer handed the
- * session neither: every reviewer got the shared task, under
- * `bypassPermissions`. A read-only review that can write is worse than no
- * review, and nothing failed to say so.
- *
- * `customEngine` is the one field NOT here. It can carry credentials, and a
- * spec is written to disk — see `StartOptions.secrets`.
- */
-export interface FanoutAgentSpec extends AgentBinding {
-  name: string;
-  /** Complete per-agent prompt. Overrides persona and the node's shared prompt when non-empty. */
-  prompt?: string;
-  /** Role instructions composed before the shared fan-out task without a non-empty prompt. */
-  persona?: string;
-  permissionMode?: string;
-  /** Engine-agnostic sandbox; `read-only` holds on every engine that supports it. */
-  sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access';
-  baseUrl?: string;
-  ultracode?: boolean;
-}
-
-export interface FanoutNode extends NodeBase {
-  kind: 'fanout';
-  prompt: string;
-  agents: FanoutAgentSpec[];
-  synthesize?: boolean;
-  synthesisEngine?: EngineType;
-  synthesisModel?: string;
-  /** The ACP agent preset for a synthesis pass on engine `acp`. */
-  synthesisAcpAgent?: string;
-  synthesisPermissionMode?: string;
-  maxTurnsPerAgent?: number;
-  maxBudgetUsd?: number;
-  cwd?: string;
-  /**
-   * One agent's send. `timeoutMs` bounds the whole node, and agents past the free
-   * session slots wait for one, so the two are not the same budget. Omitted, it
-   * falls back to `timeoutMs`, which is what the field meant before.
-   */
-  agentTimeoutMs?: number;
-}
-
-/** One council seat: a fan-out agent plus the emoji its charter and transcript show. */
-export interface CouncilAgentSpec extends FanoutAgentSpec {
-  emoji?: string;
-}
-
-export interface CouncilNode extends NodeBase {
-  kind: 'council';
-  task: string;
-  agents: CouncilAgentSpec[];
-  projectDir?: string;
-  /** Omitted means `DEFAULT_MAX_ROUNDS`, the same default `council_start` uses. */
-  maxRounds?: number;
-  maxTurnsPerAgent?: number;
-  maxBudgetUsd?: number;
-  defaultPermissionMode?: string;
-  /** One agent's send; `timeoutMs` bounds the whole council. Falls back to `timeoutMs`. */
-  agentTimeoutMs?: number;
 }
 
 export interface VerifierNode extends NodeBase {
@@ -187,103 +109,7 @@ export interface SubflowNode extends NodeBase {
   workflow: string | WorkflowSpec;
 }
 
-/**
- * A long-lived Planner / Coder / Reviewer loop.
- *
- * Unlike the other node kinds this one runs for as long as the user keeps
- * talking to it — it settles when the loop terminates, not when a turn returns.
- * The spec carries only JSON, because it is checkpointed; the executor that
- * knows how to build a dispatcher is registered by SessionManager.
- */
-export interface AutoloopNode extends NodeBase {
-  kind: 'autoloop';
-  workspace: string;
-  config: Record<string, unknown>;
-}
-
-/**
- * A Codex `/goal`: one `codex-app` thread working on one objective, turn after
- * turn on its own, until the goal leaves `active`.
- *
- * The thread id is checkpointed on the node, so a resumed run reattaches the
- * same thread rather than starting the objective over. A revisit after a red
- * verifier sets a new objective on that thread, prefixed with the failing
- * checks. Like `autoloop`, it has no default node timeout; `timeoutMs` is the
- * wall-clock budget.
- */
-export interface GoalNode extends NodeBase {
-  kind: 'goal';
-  objective: string;
-  cwd?: string;
-  model?: string;
-  effort?: string;
-  sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access';
-  /** Argv prefix codex runs under, e.g. a sandbox wrapper. Caller-authored. */
-  launcher?: string[];
-  /**
-   * Start on this existing codex-app thread instead of a new one: its goal is
-   * replaced by `objective`, and the agent keeps the thread's history. Used
-   * once; a resumed run follows the thread id it checkpointed.
-   */
-  threadId?: string;
-  /** Tokens the goal may spend; it ends as `budgetLimited` past this. */
-  tokenBudget?: number;
-  /**
-   * Resuming a goal that stopped on a usage limit, an overloaded endpoint or a
-   * stall. `max` counts attempts, made or not; past it the node fails. Default
-   * 20 attempts, backoff from 60 s doubling to at most 15 min.
-   */
-  capacityRetry?: { max: number; backoffMs?: number };
-  /** An active goal with no turn and no notification for this long is resumed. Default 5 min. */
-  stallMs?: number;
-}
-
-/**
- * UltraApp's two expensive stages.
- *
- * They are their own kinds for the same reason `autoloop` is: the engine behind
- * them needs a store, a router and a deploy strategy that the kernel has no
- * business knowing about, so the executor is injected and the spec carries only
- * JSON. What the kernel owns is what it owns for every other node — the
- * checkpoint, the claim, the retry, the cancel, and the fact that a crash
- * between them does not redo the one that already finished.
- *
- * The stage between them — running the build contract — is not here, because it
- * is not UltraApp-specific: it is the ordinary `verifier` node.
- */
-export interface UltraappSynthNode extends NodeBase {
-  kind: 'ultraapp_synth';
-  /** UltraApp's own run id — the key its store is organised by. */
-  appRunId: string;
-  /** Absolute per-run directory; the council project and the codebase live under it. */
-  runDir: string;
-  slug: string;
-  /** Where to put the consensus codebase. Absent on runs recorded before builds were versioned: `versions/v1/codebase`. */
-  codebasePath?: string;
-}
-
-export interface UltraappDeployNode extends NodeBase {
-  kind: 'ultraapp_deploy';
-  appRunId: string;
-  runDir: string;
-  slug: string;
-  version: string;
-  /** Where the synthesised codebase lives, once `ultraapp_synth` has produced it. */
-  codebasePath: string;
-}
-
-export type NodeSpec =
-  | AgentNode
-  | FanoutNode
-  | CouncilNode
-  | VerifierNode
-  | HumanGateNode
-  | RouterNode
-  | SubflowNode
-  | AutoloopNode
-  | GoalNode
-  | UltraappSynthNode
-  | UltraappDeployNode;
+export type NodeSpec = AgentNode | VerifierNode | HumanGateNode | RouterNode | SubflowNode;
 
 // ─── Workflow spec ──────────────────────────────────────────────────────────
 

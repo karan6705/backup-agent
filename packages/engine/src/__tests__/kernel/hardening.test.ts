@@ -517,26 +517,6 @@ describe('kernel bookkeeping', () => {
     expect(fs.existsSync(path.join(runDir(rec.runId), cited!))).toBe(true);
   });
 
-  it('counts every workspace-mutating kind, not just the four it started with', async () => {
-    // `sideEffectSeq` is the git-free early exit in the staleness check: a kind
-    // missing from it lets a verdict stand over a tree it no longer describes.
-    // `ultraapp_synth` writes an entire codebase.
-    const kernel = registerDefaultExecutors(new RunKernel({ nodeTimeoutMs: 8000 }));
-    kernel.setExecutor('ultraapp_synth', async () => ({ ok: true, output: 'wrote an app' }));
-    kernel.setExecutor('agent', async () => ({ ok: true }));
-
-    const rec = await kernel.start({
-      name: 'p',
-      nodes: [
-        { id: 'a', kind: 'agent', prompt: 'go' },
-        { id: 'synth', kind: 'ultraapp_synth', prompt: 'build it' } as never,
-      ],
-    });
-    const done = await kernel.wait(rec.runId);
-
-    expect(done!.sideEffectSeq).toBe(2);
-  });
-
   it('leaves the run state at running once the verifier is done', async () => {
     const kernel = registerDefaultExecutors(new RunKernel({ nodeTimeoutMs: 8000 }));
     const states: string[] = [];

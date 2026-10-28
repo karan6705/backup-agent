@@ -1,0 +1,9 @@
+This package is a fork of claw-orchestrator v7.15.0, commit 158fae8
+https://github.com/Enderfga/claw-orchestrator
+Copyright (c) 2024 enderfga, MIT License (see LICENSE).
+
+Modifications Copyright (c) 2026 Agent Rooms, also under the MIT License.
+The OpenClaw plugin, embedded HTTP server, dashboard, OpenAI-compatible
+proxy, UltraApp, autoloop, council, fanout, inbox, handoff and the
+gemini/agy/cursor/grok/opencode/custom/codex-exec engine wrappers were
+removed. Grok and OpenCode run through the ACP session instead.

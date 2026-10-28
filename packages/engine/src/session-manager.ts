@@ -8,13 +8,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { execFile, execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { promisify } from 'node:util';
-import { execEngine } from './engine-spawn.js';
-
-const execFileAsync = promisify(execFile);
-import * as http from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import RE2 from 're2';
 
@@ -134,23 +128,7 @@ import { CircuitBreaker } from './circuit-breaker.js';
 import { detectRepoLang } from './kernel/repo.js';
 import { RunKernel, runDir as kernelRunDir } from './kernel/engine.js';
 import { registerDefaultExecutors } from './kernel/nodes/index.js';
-import { autoloopStateFromRecord, makeAutoloopExecutor, type AutoloopHandle } from './kernel/nodes/autoloop.js';
-import { isValidRunId, loadRun, readNodeOutput, runExists, type RunSummary } from './kernel/store.js';
-import {
-  LEGACY_NODE,
-  joinFindings,
-  toCouncilSession,
-  toFanoutSession,
-  toUltraplanResult,
-  toUltrareviewResult,
-  type FanoutNodeData,
-} from './kernel/projections.js';
-import {
-  legacyCouncilWorkflow,
-  legacyFanoutWorkflow,
-  legacyUltraplanWorkflow,
-  splitAgentSecrets,
-} from './kernel/templates/index.js';
+import { loadRun, runExists, type RunSummary } from './kernel/store.js';
 import type { KernelEvent, RunRecord, RunState, WorkflowSpec } from './kernel/types.js';
 import { normalizeContract } from './verify/contract.js';
 import { runContract } from './verify/runner.js';
@@ -166,27 +144,8 @@ import {
 } from './run-ledger.js';
 import { checkBudget, isBudgetExceeded } from './budget.js';
 import { withFileLock } from './kernel/file-lock.js';
-import { InboxManager, type SessionLookup } from './inbox-manager.js';
-import { sanitizeCwd, validateName } from './validation.js';
 import { PersistentClaudeSession } from './persistent-session.js';
-import {
-  cloneTranscript,
-  DEFAULT_HANDOFF_CHARS,
-  MIN_HANDOFF_CHARS,
-  newTranscript,
-  recordExchange,
-  renderHandoff,
-  type Transcript,
-} from './handoff.js';
-import { PersistentGeminiSession } from './persistent-gemini-session.js';
-import { PersistentCodexSession } from './persistent-codex-session.js';
-import { PersistentCodexAppServerSession, type ThreadGoal } from './persistent-codex-app-session.js';
-import type { GoalSession } from './kernel/nodes/goal.js';
-import { PersistentCursorSession } from './persistent-cursor-session.js';
-import { PersistentGrokSession } from './persistent-grok-session.js';
-import { PersistentOpencodeSession } from './persistent-opencode-session.js';
-import { PersistentAgySession } from './persistent-agy-session.js';
-import { PersistentCustomSession } from './persistent-custom-session.js';
+import { PersistentCodexAppServerSession } from './persistent-codex-app-session.js';
 import { PersistentAcpSession } from './persistent-acp-session.js';
 import { resolveCustomEngine } from './engine-presets.js';
 import {
@@ -198,58 +157,19 @@ import {
   type SendResult,
   type PluginConfig,
   type EffortLevel,
-  EFFORT_LEVELS,
-  ENGINE_TYPES,
   type EngineType,
-  type CustomEngineConfig,
-  type AgentInfo,
-  type SkillInfo,
-  type RuleInfo,
   type StreamEvent,
   type ISession,
-  type CouncilConfig,
-  type CouncilSession,
-  type CouncilReviewResult,
-  type CouncilAcceptResult,
-  type CouncilRejectResult,
-  type InboxMessage,
-  type UltraplanResult,
-  type UltrareviewResult,
   overrideModelPricing,
   ENGINE_BINARY_NAMES,
 } from './types.js';
-import { resolveAlias, isClaudeModel, lookupModel, resolveEngineAndModel } from './models.js';
-import { isAgyConversationId } from './agy-conversation.js';
-import { Council } from './council.js';
-import { Fanout, type FanoutConfig, type FanoutSession, type FanoutAgentSpec } from './fanout.js';
-import { AutoloopRunner, type AutoloopInputSnapshot } from './autoloop/runner.js';
-import { boundedErrorReason } from './sanitize.js';
-import { ClaudeAgentDispatcher, type ClaudeAgentDispatcherConfig } from './autoloop/dispatcher.js';
-import type { AutoloopState, PushPolicy } from './autoloop/types.js';
-import {
-  DEFAULT_PUSH_POLICY,
-  DEFAULT_SEND_TIMEOUT_MS,
-  MAX_METRIC_HISTORY,
-  validateAutoloopTimeoutConfig,
-} from './autoloop/types.js';
-import {
-  Msg as AutoloopMsg,
-  type AnyAutoloopMessage,
-  type PushChannel,
-  type PushLevel,
-  type SendTimeoutPayload,
-} from './autoloop/messages.js';
-import { appendPushLog, notifyUserFallbackChain } from './autoloop/notify.js';
-import { UltraappManager } from './ultraapp/manager.js';
-import { UltraappStore, defaultStoreRoot } from './ultraapp/store.js';
-import type { UltraappRouter } from './ultraapp/router.js';
+import { resolveAlias, lookupModel, resolveEngineAndModel } from './models.js';
 import {
   PERSIST_DISK_TTL_MS,
   DEBOUNCED_SAVE_MS,
   CLEANUP_INTERVAL_MS,
   TURN_TIMEOUT_MS,
   GREP_HISTORY_FETCH,
-  ULTRAPLAN_TIMEOUT_MS,
   STOP_SIGKILL_DELAY_MS,
   SESSION_EVENT,
   DEFAULT_HISTORY_LIMIT,
@@ -286,18 +206,6 @@ interface ManagedSession {
    * event, one per tool-result batch, so it is not an index of anything.
    */
   ledgerTurns?: number;
-  /**
-   * The conversation as sent and answered, kept for `handoffSession()`. Not the
-   * engine's history buffer, which is capped by event count and loses the
-   * opening request first on a long session. Created on first send.
-   */
-  transcript?: Transcript;
-  /**
-   * The rendered history of a session this one was handed off from, put in
-   * front of the first message it receives. Cleared only once a send succeeds,
-   * so a first turn that fails does not strand the conversation it was carrying.
-   */
-  pendingHandoff?: string;
 }
 
 /**
@@ -323,114 +231,6 @@ type CodexAppSession = ISession & {
   clearGoal: PersistentCodexAppServerSession['clearGoal'];
 };
 
-// ─── Cross-process visibility ───────────────────────────────────────────────
-//
-// There used to be two separate answers here, neither of them good. Councils
-// were enumerated by reading `~/.openclaw/council-logs/*.md` and pulling the id,
-// task and status out with regexes — a stub session with no responses and an
-// empty config. Autoloop kept its own append-only JSONL registry at
-// `~/.claw-orchestrator/autoloop-registry.jsonl`, with its own append / upsert /
-// reverse-scan-dedup / rewrite-via-tmp-file implementation, because its ledgers
-// lived in whichever workspace the user picked.
-//
-// Both are gone. Every mode is a kernel run, every run lives under one root, and
-// the run store is the index — so `listRuns()` is the single answer, and it
-// returns real records rather than reconstructions. Council transcripts are
-// still written for humans to read; nothing parses them.
-
-type AutoloopRoleName = 'planner' | 'coder' | 'reviewer';
-
-interface SendTimeoutMigrationAuditRecord {
-  ts: string;
-  kind: 'timeout_migration';
-  actor: 'operator';
-  timestamp: string;
-  runId: string;
-  field: 'sendTimeoutMs';
-  oldValue: number;
-  newValue: number;
-  reason: 'recoverable_send_timeout_resume' | 'stored_run_resume';
-  pendingDispatchId?: string;
-}
-
-interface StoredAutoloopResumeContext {
-  effectiveSendTimeoutMs: number;
-  pendingDispatch: SendTimeoutPayload | null;
-}
-
-interface PreparedSendTimeoutMigrationAppend {
-  fd: number;
-  line: string;
-}
-
-function isSendTimeoutPayload(value: unknown): value is SendTimeoutPayload {
-  if (typeof value !== 'object' || value === null) return false;
-  const pending = value as Partial<SendTimeoutPayload>;
-  return (
-    pending.status === 'awaiting_resume' &&
-    typeof pending.dispatch_id === 'string' &&
-    pending.dispatch_id.length > 0 &&
-    (pending.agent === 'planner' || pending.agent === 'coder' || pending.agent === 'reviewer') &&
-    typeof pending.message_id === 'string' &&
-    typeof pending.message_type === 'string' &&
-    typeof pending.iter === 'number' &&
-    typeof pending.timeout_ms === 'number' &&
-    typeof pending.error === 'string'
-  );
-}
-
-/**
- * Replay only timeout-resume audit rows. The original run spec remains the
- * immutable starting point; each coherent append advances the effective value.
- * Failing closed on a malformed migration prevents a corrupt audit tail from
- * accidentally authorizing a timeout decrease after process reconstruction.
- */
-function readStoredAutoloopResumeContext(
-  workspace: string,
-  runId: string,
-  originalSendTimeoutMs: unknown,
-): StoredAutoloopResumeContext {
-  validateAutoloopTimeoutConfig({ sendTimeoutMs: originalSendTimeoutMs as number | undefined });
-  let effectiveSendTimeoutMs = (originalSendTimeoutMs as number | undefined) ?? DEFAULT_SEND_TIMEOUT_MS;
-  let pendingDispatch: SendTimeoutPayload | null = null;
-  const auditPath = path.join(workspace, 'tasks', runId, 'decisions.jsonl');
-  if (!fs.existsSync(auditPath)) return { effectiveSendTimeoutMs, pendingDispatch };
-
-  const lines = fs.readFileSync(auditPath, 'utf8').split('\n');
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    let row: Record<string, unknown>;
-    try {
-      row = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      throw new Error(`Cannot safely resume Autoloop '${runId}': decisions.jsonl contains malformed JSON`);
-    }
-    if (row.kind === 'send_timeout' && isSendTimeoutPayload(row.payload)) {
-      pendingDispatch = row.payload;
-      continue;
-    }
-    if (row.kind === 'terminate') {
-      pendingDispatch = null;
-      continue;
-    }
-    if (row.kind !== 'timeout_migration' || row.runId !== runId || row.field !== 'sendTimeoutMs') continue;
-    const oldValue = row.oldValue;
-    const newValue = row.newValue;
-    try {
-      validateAutoloopTimeoutConfig({ sendTimeoutMs: oldValue as number });
-      validateAutoloopTimeoutConfig({ sendTimeoutMs: newValue as number });
-    } catch {
-      throw new Error(`Cannot safely resume Autoloop '${runId}': timeout migration audit is invalid`);
-    }
-    if (oldValue !== effectiveSendTimeoutMs || (newValue as number) <= (oldValue as number)) {
-      throw new Error(`Cannot safely resume Autoloop '${runId}': timeout migration audit chain is inconsistent`);
-    }
-    effectiveSendTimeoutMs = newValue as number;
-    if (row.pendingDispatchId === pendingDispatch?.dispatch_id) pendingDispatch = null;
-  }
-  return { effectiveSendTimeoutMs, pendingDispatch };
-}
-
 /** A process's command line as `ps` prints it, or undefined when it cannot be read. */
 function processCommand(pid: number): string | undefined {
   try {
@@ -440,444 +240,6 @@ function processCommand(pid: number): string | undefined {
   }
 }
 
-function validateSendTimeoutIncrease(value: unknown, current: number): asserts value is number {
-  validateAutoloopTimeoutConfig({ sendTimeoutMs: value as number });
-  if ((value as number) <= current) {
-    throw new Error(`sendTimeoutMs must be strictly greater than the current effective value ${current}`);
-  }
-}
-
-function encodeSendTimeoutMigration(
-  migration: Omit<SendTimeoutMigrationAuditRecord, 'ts' | 'timestamp' | 'kind' | 'actor'>,
-): string {
-  const timestamp = new Date().toISOString();
-  const record: SendTimeoutMigrationAuditRecord = {
-    ts: timestamp,
-    kind: 'timeout_migration',
-    actor: 'operator',
-    timestamp,
-    ...migration,
-  };
-  return `${JSON.stringify(record)}\n`;
-}
-
-function appendSendTimeoutMigration(
-  workspace: string,
-  migration: Omit<SendTimeoutMigrationAuditRecord, 'ts' | 'timestamp' | 'kind' | 'actor'>,
-): void {
-  const ledgerDir = path.join(workspace, 'tasks', migration.runId);
-  fs.mkdirSync(ledgerDir, { recursive: true });
-  fs.appendFileSync(path.join(ledgerDir, 'decisions.jsonl'), encodeSendTimeoutMigration(migration));
-}
-
-/**
- * Hold an append-capable descriptor before a stored run is restarted. Opening
- * it is the fallible permission/path part of the append; doing that first keeps
- * an unavailable audit ledger from starting agents or changing kernel state.
- * The descriptor stays open across startup so the eventual commit cannot be
- * redirected by a path replacement.
- */
-function prepareSendTimeoutMigrationAppend(
-  workspace: string,
-  migration: Omit<SendTimeoutMigrationAuditRecord, 'ts' | 'timestamp' | 'kind' | 'actor'>,
-): PreparedSendTimeoutMigrationAppend {
-  const ledgerDir = path.join(workspace, 'tasks', migration.runId);
-  fs.mkdirSync(ledgerDir, { recursive: true });
-  return {
-    fd: fs.openSync(path.join(ledgerDir, 'decisions.jsonl'), 'a'),
-    line: encodeSendTimeoutMigration(migration),
-  };
-}
-
-function commitPreparedSendTimeoutMigration(prepared: PreparedSendTimeoutMigrationAppend): void {
-  const expectedBytes = Buffer.byteLength(prepared.line);
-  const writtenBytes = fs.writeSync(prepared.fd, prepared.line, null, 'utf8');
-  if (writtenBytes !== expectedBytes) {
-    throw new Error(`Could not append the complete sendTimeoutMs migration audit record`);
-  }
-}
-
-function isStringRecord(value: unknown): value is Record<string, string> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.values(value).every((entry) => typeof entry === 'string')
-  );
-}
-
-function validateAutoloopCustomEngine(role: AutoloopRoleName, config: CustomEngineConfig): void {
-  const label = role[0].toUpperCase() + role.slice(1);
-  const raw = config as unknown as Record<string, unknown>;
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new Error(`${label} custom engine config must be an object`);
-  }
-  if (typeof raw.name !== 'string' || !raw.name.trim()) {
-    throw new Error(`${label} custom engine config.name must be a non-empty string`);
-  }
-  if (typeof raw.bin !== 'string' || !raw.bin.trim()) {
-    throw new Error(`${label} custom engine config.bin must be a non-empty string`);
-  }
-  if (typeof raw.args !== 'object' || raw.args === null || Array.isArray(raw.args)) {
-    throw new Error(`${label} custom engine config.args must be an object`);
-  }
-  for (const [key, value] of Object.entries(raw.args)) {
-    if (value === undefined) continue;
-    if (key === 'extra') {
-      if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string')) {
-        throw new Error(`${label} custom engine config.args.extra must be an array of strings`);
-      }
-    } else if (typeof value !== 'string') {
-      throw new Error(`${label} custom engine config.args.${key} must be a string`);
-    }
-  }
-  if (raw.persistent !== undefined && typeof raw.persistent !== 'boolean') {
-    throw new Error(`${label} custom engine config.persistent must be a boolean`);
-  }
-  if (raw.env !== undefined && !isStringRecord(raw.env)) {
-    throw new Error(`${label} custom engine config.env must contain only string values`);
-  }
-  if (raw.permissionModes !== undefined && !isStringRecord(raw.permissionModes)) {
-    throw new Error(`${label} custom engine config.permissionModes must contain only string values`);
-  }
-  if (
-    raw.sanitizePatterns !== undefined &&
-    (!Array.isArray(raw.sanitizePatterns) || raw.sanitizePatterns.some((entry) => typeof entry !== 'string'))
-  ) {
-    throw new Error(`${label} custom engine config.sanitizePatterns must be an array of strings`);
-  }
-}
-
-function validateAutoloopRole(
-  role: AutoloopRoleName,
-  engine: EngineType | undefined,
-  customEngine: CustomEngineConfig | undefined,
-): EngineType {
-  const resolved = engine ?? 'claude';
-  const label = role[0].toUpperCase() + role.slice(1);
-  if (!ENGINE_TYPES.includes(resolved)) {
-    throw new Error(`${label} engine '${String(resolved)}' is not supported`);
-  }
-  if (resolved === 'custom') {
-    if (!customEngine) throw new Error(`${label} custom engine config is required`);
-    validateAutoloopCustomEngine(role, customEngine);
-  }
-  // An Autoloop role is configured by engine name alone and has no field for the
-  // agent an `acp` engine starts, so the session could only fail later.
-  if (resolved === 'acp') throw new Error(`${label} engine 'acp' is not supported by Autoloop`);
-  return resolved;
-}
-
-/**
- * The plugin's `defaultModel` for a session on `engine` that names no model, or
- * undefined to let the engine run its own default. Engines do not share a model
- * namespace, so the default goes only to an engine that runs it; the claude
- * engine takes any model, proxying a non-Claude one to the gateway.
- */
-function defaultModelFor(engine: EngineType, defaultModel: string | undefined): string | undefined {
-  if (!defaultModel || engine === 'claude') return defaultModel;
-  const owner = resolveEngineAndModel(defaultModel).engine;
-  return owner === (engine === 'codex-app' ? 'codex' : engine) ? defaultModel : undefined;
-}
-
-function validateAutoloopEffort(role: AutoloopRoleName, effort: EffortLevel | undefined): void {
-  if (effort === undefined) return;
-  const label = role[0].toUpperCase() + role.slice(1);
-  if (!EFFORT_LEVELS.includes(effort)) {
-    throw new Error(`${label} effort '${String(effort)}' is not supported`);
-  }
-}
-
-/** True when path is under tasks/<id>/ and tasks/<id>/goal.json is a regular file. */
-function isMarkedAutoloopLedgerPath(workspace: string, filePath: string): boolean {
-  const parts = filePath.split('/');
-  if (parts.length < 3 || parts[0] !== 'tasks') return false;
-  for (const seg of parts) {
-    if (seg === '' || seg === '.' || seg === '..') return false;
-  }
-  const id = parts[1]!;
-  try {
-    return fs.statSync(path.join(workspace, 'tasks', id, 'goal.json')).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/** Porcelain XY allowed for a marked ledger: untracked or index-clean worktree mod. */
-function isAllowedAutoloopLedgerStatus(x: string, y: string): boolean {
-  return (x === '?' && y === '?') || (x === ' ' && y === 'M');
-}
-
-/** True for an index gitlink, false for an ordinary path, null when Git cannot answer. */
-function isTrackedGitlink(workspace: string, filePath: string): boolean | null {
-  try {
-    const record = execFileSync(
-      'git',
-      ['--literal-pathspecs', '-C', workspace, 'ls-files', '--stage', '-z', '--', filePath],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, LC_ALL: 'C' },
-      },
-    );
-    return record.startsWith('160000 ');
-  } catch {
-    return null;
-  }
-}
-
-/**
- * `git status` paths are repo-root-relative. Strip a verified `--show-prefix` so
- * ledger checks see workspace-relative paths. Null = outside the workspace.
- */
-function workspaceRelativePorcelainPath(repoRelPath: string, prefix: string): string | null {
-  if (prefix.length === 0) return repoRelPath;
-  if (!repoRelPath.startsWith(prefix)) return null;
-  return repoRelPath.slice(prefix.length);
-}
-
-/**
- * Read and verify `rev-parse --show-prefix` against toplevel↔workspace relative
- * path. Returns null when verification fails (caller fail-closes as dirty).
- */
-function readVerifiedGitShowPrefix(workspace: string): string | null {
-  try {
-    const toplevel = execFileSync('git', ['-C', workspace, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).replace(/\r?\n$/, '');
-    const prefix = execFileSync('git', ['-C', workspace, 'rev-parse', '--show-prefix'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).replace(/\r?\n$/, '');
-    const resolvedTop = fs.realpathSync(toplevel);
-    const resolvedWs = fs.realpathSync(workspace);
-    const rel = path.relative(resolvedTop, resolvedWs);
-    if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-    const expected = rel === '' ? '' : `${rel.split(path.sep).join('/')}/`;
-    return expected === prefix ? prefix : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Only this deterministic git failure means a non-repository workspace. */
-function isNotGitRepositoryError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const stderr = (err as { stderr?: string | Buffer }).stderr;
-  const text = typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString('utf8') : '';
-  const lines = text.trim().split(/\r?\n/);
-  if (lines.length === 1) {
-    return lines[0] === 'fatal: not a git repository (or any of the parent directories): .git';
-  }
-  return (
-    lines.length === 2 &&
-    /^fatal: not a git repository \(or any parent up to mount point .+\)$/.test(lines[0]!) &&
-    lines[1] === 'Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).'
-  );
-}
-
-/**
- * Parse `git status --porcelain=v1 -z` output. Returns true when any record must
- * refuse autoloopStart. Ignore only status exactly `??` or index-clean ` M`
- * under a marked ledger (after normalizing repo-root paths with a verified
- * show-prefix).
- */
-function porcelainHasDisallowedAutoloopDirt(workspace: string, porcelain: string, prefix: string): boolean {
-  if (porcelain.length === 0) return false;
-  let i = 0;
-  while (i < porcelain.length) {
-    if (i + 3 > porcelain.length) return true;
-    const x = porcelain[i]!;
-    const y = porcelain[i + 1]!;
-    if (porcelain[i + 2] !== ' ') return true;
-    i += 3;
-    const nul = porcelain.indexOf('\0', i);
-    if (nul < 0) return true;
-    const repoRelPath = porcelain.slice(i, nul);
-    i = nul + 1;
-    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
-      const nul2 = porcelain.indexOf('\0', i);
-      if (nul2 < 0) return true;
-      i = nul2 + 1;
-      return true;
-    }
-    const filePath = workspaceRelativePorcelainPath(repoRelPath, prefix);
-    if (filePath === null || !isAllowedAutoloopLedgerStatus(x, y) || !isMarkedAutoloopLedgerPath(workspace, filePath)) {
-      return true;
-    }
-    // Porcelain v1 -z collapses every kind of submodule dirt to worktree `M`.
-    // Never let a gitlink inherit the ordinary ledger-file ` M` exception.
-    if (x === ' ' && y === 'M' && isTrackedGitlink(workspace, filePath) !== false) return true;
-  }
-  return false;
-}
-
-/** Fixed generic refusal — no runId, path, file bytes, or git stderr. */
-const AUTOLOOP_LEDGER_ISOLATION_ERROR = 'Autoloop could not isolate the run ledger from Git';
-
-function refuseAutoloopLedgerIsolation(): never {
-  throw new Error(AUTOLOOP_LEDGER_ISOLATION_ERROR);
-}
-
-/** Ensure absPath is a real directory (not a symlink); mkdir non-recursively if missing. */
-function ensureRealAutoloopDir(absPath: string): void {
-  if (!fs.existsSync(absPath)) fs.mkdirSync(absPath);
-  let st: fs.Stats;
-  try {
-    st = fs.lstatSync(absPath);
-  } catch {
-    refuseAutoloopLedgerIsolation();
-  }
-  if (!st.isDirectory() || st.isSymbolicLink()) refuseAutoloopLedgerIsolation();
-}
-
-/**
- * After dirty refusal: create `tasks/<runId>/.gitignore` (`*`) and prove via
- * check-ignore. Never deletes ledger state. Invalid runIds skip (kernel rejects).
- */
-function ensureAutoloopRunLedgerIgnored(workspace: string, runId: string): void {
-  if (!isValidRunId(runId)) return;
-  const relLedger = path.posix.join('tasks', runId);
-  const gitEnv = { ...process.env, LC_ALL: 'C' };
-  let tracked: string;
-  try {
-    tracked = execFileSync('git', ['-C', workspace, '--literal-pathspecs', 'ls-files', '-z', '--', relLedger], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: gitEnv,
-    });
-  } catch {
-    refuseAutoloopLedgerIsolation();
-  }
-  if (tracked.length > 0) refuseAutoloopLedgerIsolation();
-
-  const tasksAbs = path.join(workspace, 'tasks');
-  const ledgerAbs = path.join(tasksAbs, runId);
-  try {
-    ensureRealAutoloopDir(tasksAbs);
-    ensureRealAutoloopDir(ledgerAbs);
-    if (fs.realpathSync(ledgerAbs) !== path.join(fs.realpathSync(workspace), 'tasks', runId)) {
-      refuseAutoloopLedgerIsolation();
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message === AUTOLOOP_LEDGER_ISOLATION_ERROR) throw err;
-    refuseAutoloopLedgerIsolation();
-  }
-
-  const ignoreAbs = path.join(ledgerAbs, '.gitignore');
-  try {
-    const fd = fs.openSync(ignoreAbs, 'wx');
-    try {
-      fs.writeFileSync(fd, '*\n');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') refuseAutoloopLedgerIsolation();
-    try {
-      const st = fs.lstatSync(ignoreAbs);
-      if (!st.isFile() || st.isSymbolicLink()) refuseAutoloopLedgerIsolation();
-      const bytes = fs.readFileSync(ignoreAbs, 'utf8');
-      if (bytes !== '*' && bytes !== '*\n' && bytes !== '*\r\n') refuseAutoloopLedgerIsolation();
-    } catch (inner) {
-      if (inner instanceof Error && inner.message === AUTOLOOP_LEDGER_ISOLATION_ERROR) throw inner;
-      refuseAutoloopLedgerIsolation();
-    }
-  }
-
-  // check-ignore rejects --literal-pathspecs; valid runIds have no pathspec magic.
-  for (const probe of [
-    `${relLedger}/.gitignore`,
-    `${relLedger}/chat.jsonl`,
-    `${relLedger}/decisions.jsonl`,
-    `${relLedger}/iter/0/verdict.json`,
-    `${relLedger}/reviewer_sandbox/prior_verdict.json`,
-  ]) {
-    try {
-      execFileSync('git', ['-C', workspace, 'check-ignore', '-q', '--', probe], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: gitEnv,
-      });
-    } catch {
-      refuseAutoloopLedgerIsolation();
-    }
-  }
-}
-
-/**
- * Fresh-start workspace boundary shared by `autoloopStart` and a fresh workflow
- * `autoloop` boot: refuse a dirty Git worktree, then isolate the run ledger.
- * `invalidRunId: 'defer'` skips isolation for invalid ids (direct start — the
- * kernel rejects them). `'refuse'` fails closed with the fixed isolation error
- * (fresh workflow path — config.runId is not the kernel run id).
- */
-function applyAutoloopFreshStartBoundary(
-  workspace: string,
-  runId: string,
-  opts: { invalidRunId: 'defer' | 'refuse' },
-): void {
-  // Refuse a dirty git worktree before the run directory or Planner exists.
-  // --porcelain=v1 -z keeps paths literal (spaces/quotes). --untracked-files=all
-  // overrides status.showUntrackedFiles=no, while --ignore-submodules=none
-  // prevents repository config from hiding submodule dirt; do not pass
-  // --ignored. Only the deterministic not-a-git-repository error allows the
-  // start; every other status failure rejects. Do not raise maxBuffer:
-  // ENOBUFS or already-nonempty stdout means dirt. Untracked (??) or
-  // index-clean worktree mods
-  // (` M`) under tasks/<id>/ are ignored only when tasks/<id>/goal.json is a
-  // regular file — every other status (staged/rename/copy/delete/conflict/
-  // malformed) rejects.
-  // Nested workspaces: status paths are repo-root-relative; strip a verified
-  // `rev-parse --show-prefix` before the ledger check; paths outside the
-  // workspace still refuse.
-  const dirtyStartError = new Error('Autoloop workspace has uncommitted changes; commit or stash them before starting');
-  let porcelain = '';
-  let inGitRepository = false;
-  try {
-    porcelain = execFileSync(
-      'git',
-      ['-C', workspace, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, LC_ALL: 'C' },
-      },
-    );
-    inGitRepository = true;
-  } catch (err) {
-    const e = err as { code?: string; stdout?: string | Buffer };
-    const partial =
-      typeof e.stdout === 'string' ? e.stdout : Buffer.isBuffer(e.stdout) ? e.stdout.toString('utf8') : '';
-    if (e.code === 'ENOBUFS' || partial.trim() !== '' || !isNotGitRepositoryError(err)) {
-      throw dirtyStartError;
-    }
-    porcelain = '';
-  }
-  if (porcelain.length > 0) {
-    const prefix = readVerifiedGitShowPrefix(workspace);
-    if (prefix === null || porcelainHasDisallowedAutoloopDirt(workspace, porcelain, prefix)) {
-      throw dirtyStartError;
-    }
-  }
-  // Run-local ledger isolation: tasks/<runId>/.gitignore (*) + check-ignore proof.
-  // Git workspaces only; skips invalid ids so kernel.start rejects them unchanged.
-  if (inGitRepository) {
-    if (!isValidRunId(runId)) {
-      if (opts.invalidRunId === 'refuse') refuseAutoloopLedgerIsolation();
-      return;
-    }
-    ensureAutoloopRunLedgerIgnored(workspace, runId);
-  }
-}
-
-/**
- * The tool calls a turn's `result` event says the engine refused, normalized.
- *
- * Read defensively: the field is Claude Code's, and a persistent `custom`
- * engine emits a result event of its own shape, so anything that is not an
- * array of objects naming a tool is ignored rather than trusted.
- */
 /** Images an engine attached to its result event as `generated_images`. */
 function readGeneratedImages(evt: Record<string, unknown> | undefined): GeneratedImage[] {
   const raw = evt?.generated_images;
@@ -887,6 +249,12 @@ function readGeneratedImages(evt: Record<string, unknown> | undefined): Generate
   );
 }
 
+/**
+ * The tool calls a turn's `result` event says the engine refused, normalized.
+ *
+ * Read defensively: anything that is not an array of objects naming a tool is
+ * ignored rather than trusted.
+ */
 function readPermissionDenials(evt: Record<string, unknown> | undefined): PermissionDenial[] {
   const raw = evt?.permission_denials;
   if (!Array.isArray(raw)) return [];
@@ -904,143 +272,20 @@ function readPermissionDenials(evt: Record<string, unknown> | undefined): Permis
   return out;
 }
 
-/** Fixed refusal when a non-fresh boot cannot trust the closed-ledger prefix. */
-const AUTOLOOP_CLOSED_LEDGER_REFUSAL = 'Autoloop resume refused: ledger closed-prefix is incomplete or malformed';
-
-const REVIEWER_DECISIONS = new Set(['advance', 'hold', 'rollback']);
-
-type ClosedLedgerRestore = { iter: number; metric_history: number[] };
-
-/**
- * One-reader closed-ledger restore for non-fresh `_bootAutoloop`.
- *
- * Derives typed `iter` / `metric_history` from the contiguous valid closed
- * prefix starting at 0. Checkpoint bytes are never progress authority.
- * Returns null when there is no valid prefix (legacy lone verdict, empty).
- * Throws {@link AUTOLOOP_CLOSED_LEDGER_REFUSAL} on gap / malformed tail.
- */
-/** Canonical numeric iter directory names — no leading zeros. */
-const CLOSED_LEDGER_ITER_DIR = /^(0|[1-9][0-9]*)$/;
-
-function readClosedLedgerRestore(ledgerDir: string): ClosedLedgerRestore | null {
-  const iterRoot = path.join(ledgerDir, 'iter');
-  if (!fs.existsSync(iterRoot)) return null;
-
-  let numericDirs: number[];
-  try {
-    numericDirs = fs
-      .readdirSync(iterRoot)
-      .filter((name) => CLOSED_LEDGER_ITER_DIR.test(name))
-      .map((name) => Number(name))
-      .sort((a, b) => a - b);
-  } catch {
-    return null;
-  }
-  if (numericDirs.length === 0) return null;
-  const present = new Set(numericDirs);
-
-  const metrics: number[] = [];
-  let i = 0;
-  for (;;) {
-    const iterDir = path.join(iterRoot, String(i));
-    if (!fs.existsSync(iterDir)) {
-      // K=-1 / no valid closed prefix: never refuse on higher dirs (base Planner-only).
-      if (i === 0) return null;
-      for (const j of present) {
-        if (j > i) throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-      }
-      break;
-    }
-
-    const directivePath = path.join(iterDir, 'directive.json');
-    const verdictPath = path.join(iterDir, 'verdict.json');
-    const hasDirective = fs.existsSync(directivePath);
-    const hasVerdict = fs.existsSync(verdictPath);
-
-    if (!hasDirective) {
-      if (hasVerdict) {
-        // Legacy lone verdict (or directive-less "closed" appearance).
-        if (i === 0) return null;
-        throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-      }
-      // Empty/non-closed at 0: prefixless compat before any gap check.
-      if (i === 0) return null;
-      for (const j of present) {
-        if (j > i) throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-      }
-      break;
-    }
-
-    if (!hasVerdict) {
-      // Open / directive-only / committed-without-review tail at i.
-      // No closed prefix yet: return null before gap checks (open0+lateriter1 compat).
-      if (i === 0) return null;
-      for (const j of present) {
-        if (j > i) throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-      }
-      const history =
-        metrics.length > MAX_METRIC_HISTORY ? metrics.slice(metrics.length - MAX_METRIC_HISTORY) : metrics.slice();
-      return { iter: i, metric_history: history };
-    }
-
-    let raw: string;
-    try {
-      raw = fs.readFileSync(verdictPath, 'utf8');
-    } catch {
-      // Prefixless unreadable verdict at 0: no-restore / no-refusal (base compat).
-      if (i === 0) return null;
-      throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      if (i === 0) return null;
-      throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      if (i === 0) return null;
-      throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-    }
-    const verdict = parsed as Record<string, unknown>;
-    if (verdict.iter !== i) {
-      if (i === 0) return null;
-      throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-    }
-    if (typeof verdict.decision !== 'string' || !REVIEWER_DECISIONS.has(verdict.decision)) {
-      if (i === 0) return null;
-      throw new Error(AUTOLOOP_CLOSED_LEDGER_REFUSAL);
-    }
-    if (typeof verdict.metric === 'number' && Number.isFinite(verdict.metric)) {
-      metrics.push(verdict.metric);
-    }
-    i += 1;
-  }
-
-  if (i === 0) return null;
-  const history =
-    metrics.length > MAX_METRIC_HISTORY ? metrics.slice(metrics.length - MAX_METRIC_HISTORY) : metrics.slice();
-  return { iter: i, metric_history: history };
-}
-
 export class SessionManager {
   private sessions = new Map<string, ManagedSession>();
   private _pendingSessions = new Map<string, Promise<SessionInfo>>();
   /**
    * Starts that passed the capacity check and are not in `sessions` yet. The
    * check runs before the first await and a session enters the map only after
-   * its process is up, so without this every start launched in the same tick —
-   * a fan-out's agents — passed it, and the cap limited nothing.
+   * its process is up, so without this every start launched in the same tick
+   * passed it, and the cap limited nothing.
    */
   private _startsInFlight = 0;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
   private pluginConfig: PluginConfig;
   private persistedSessions: Map<string, PersistedSession>;
   private _debouncedSave: () => void;
-  private _proxyServer: http.Server | null = null;
-  private _proxyPort: number | null = null;
-  /** In-flight proxy startup, so concurrent callers share one server. */
-  private _proxyStartPromise: Promise<number | null> | null = null;
   private _activePids = new Map<string, number>();
   /**
    * Each recorded pid's command line when it was recorded. An orphan is killed
@@ -1049,13 +294,9 @@ export class SessionManager {
    */
   private _pidCommands = new Map<number, string>();
   private _circuitBreaker = new CircuitBreaker();
-  private _inbox = new InboxManager();
   /** cwd → detected language, so the manifest probe runs once per directory. */
   private _repoLangCache = new Map<string, string | undefined>();
   private logger: Logger;
-  private _ultraappManager: UltraappManager | null = null;
-  private _ultraappRouter: UltraappRouter | null = null;
-  private _ultraappRuntimeMode: 'host' | 'docker' = 'host';
 
   constructor(config?: Partial<PluginConfig>, logger?: Logger) {
     this.logger = logger || createConsoleLogger('SessionManager');
@@ -1082,55 +323,6 @@ export class SessionManager {
 
     // Start TTL cleanup timer
     this.cleanupTimer = setInterval(() => this._cleanupIdleSessions(), CLEANUP_INTERVAL_MS);
-  }
-
-  /**
-   * Lazily-constructed ultraapp manager. The ultraapp manager itself uses
-   * `this` as its session-manager dependency; building it lazily avoids any
-   * circular initialisation concerns.
-   */
-  getUltraappManager(): UltraappManager {
-    if (!this._ultraappManager) {
-      this._ultraappManager = new UltraappManager({
-        store: new UltraappStore(defaultStoreRoot()),
-        sessionManager: this,
-        router: this._ultraappRouter ?? undefined,
-        runtimeMode: this._ultraappRuntimeMode,
-        // The same kernel every other mode runs on, so an ultraapp build is a
-        // run like any other: listed by `workflow_list`, visible in the Runs
-        // tab, owned by one process, and resumable at a node boundary.
-        kernel: this.kernel,
-      });
-    }
-    return this._ultraappManager;
-  }
-
-  /**
-   * Inject a started UltraappRouter so deploy + lifecycle wiring becomes
-   * available. Must be called BEFORE the first `getUltraappManager()` call —
-   * the manager is constructed lazily and reads the router reference at that
-   * point. Production: bin/cli.ts wires this. Tests: leave unset to keep
-   * v0.2-style "build-complete is resting state" behaviour.
-   */
-  setUltraappRouter(router: UltraappRouter): void {
-    if (this._ultraappManager) {
-      throw new Error('setUltraappRouter must be called before getUltraappManager');
-    }
-    this._ultraappRouter = router;
-  }
-
-  /**
-   * Pick the ultraapp runtime mode. 'host' (default) spawns the generated
-   * app as a regular Node process — works anywhere Node works, no Docker
-   * required. 'docker' uses `docker build` + `docker run` for isolation,
-   * intended for shared production hosts. Must be called before the first
-   * `getUltraappManager()` call.
-   */
-  setUltraappRuntimeMode(mode: 'host' | 'docker'): void {
-    if (this._ultraappManager) {
-      throw new Error('setUltraappRuntimeMode must be called before getUltraappManager');
-    }
-    this._ultraappRuntimeMode = mode;
   }
 
   // ─── Session Lifecycle ─────────────────────────────────────────────────
@@ -1213,18 +405,17 @@ export class SessionManager {
     //
     // Object spread copies own keys even when their value is `undefined`, so any
     // key the caller sets EXPLICITLY (even to undefined) wins over the resolved
-    // fallbacks above it. That is deliberate: the autoloop dispatcher passes
-    // `model: undefined` for a non-Claude role to mean "use that engine's own
-    // default", which must NOT be replaced by the Claude-shaped global default;
-    // likewise `sandboxMode: undefined` means "no sandbox". Callers that simply
-    // omit a key (MCP session_start, HTTP /session/start, auto-resume by name)
-    // leave it absent, so the persisted/default fallback below still applies.
+    // fallbacks above it. That is deliberate: `model: undefined` for a non-Claude
+    // engine means "use that engine's own default", which must NOT be replaced by
+    // the Claude-shaped global default; likewise `sandboxMode: undefined` means
+    // "no sandbox". Callers that simply omit a key (auto-resume by name) leave it
+    // absent, so the persisted/default fallback below still applies.
     const fullConfig: SessionConfig = {
       name,
       cwd: config.cwd || persisted?.cwd || process.cwd(),
       permissionMode: config.permissionMode || this.pluginConfig.defaultPermissionMode,
       effort: config.effort || this.pluginConfig.defaultEffort,
-      model: config.model || persisted?.model || defaultModelFor(engine, this.pluginConfig.defaultModel),
+      model: config.model || persisted?.model || this._defaultModelFor(engine),
       sandboxMode: config.sandboxMode ?? persisted?.sandboxMode,
       autoCompactPercent: config.autoCompactPercent ?? persisted?.autoCompactPercent,
       chrome: config.chrome ?? persisted?.chrome,
@@ -1238,24 +429,13 @@ export class SessionManager {
     }
 
     // Write the resolved engine back so downstream consumers of the managed
-    // config (agy resume-id lookups, _persistSession's registry entry) see the
+    // config (_persistSession's registry entry) see the
     // real engine even when it came from the persisted registry.
     fullConfig.engine = engine;
 
     // Circuit breaker — reject early if engine is in backoff
     this._circuitBreaker.check(engine);
 
-    // Auto-inject proxy baseUrl for non-Claude models on the claude engine.
-    // Starts a local proxy server that converts Anthropic → OpenAI format
-    // and forwards to the OpenClaw gateway. Zero config required.
-    if (engine === 'claude' && fullConfig.resolvedModel && !fullConfig.baseUrl) {
-      if (!isClaudeModel(fullConfig.resolvedModel!)) {
-        const proxyPort = await this._ensureProxyServer();
-        if (proxyPort) {
-          fullConfig.baseUrl = `http://127.0.0.1:${proxyPort}`;
-        }
-      }
-    }
     const session = this._createSession(engine, fullConfig);
 
     session.on(SESSION_EVENT.LOG, (...args: unknown[]) => this.logger.info(`[Session:${name}]`, ...args));
@@ -1347,7 +527,7 @@ export class SessionManager {
       // Spend cap, enforced here rather than per-engine. Claude Code also gets
       // --max-budget-usd (an in-CLI stop is cheaper than an after-the-fact one),
       // but every other engine ignores that flag, so this gate is what actually
-      // makes `maxBudgetUsd` mean something on codex/cursor/agy/opencode/custom.
+      // makes `maxBudgetUsd` mean something on codex-app and ACP agents.
       checkBudget(this._spentUsd(managed), managed.config.maxBudgetUsd, {
         session: name,
         engine: managed.config.engine || 'claude',
@@ -1400,18 +580,14 @@ export class SessionManager {
       }
 
       // Ledger bookkeeping. The snapshot/record pair brackets the one place
-      // every caller funnels through (council, fanout, autoloop, ACP,
-      // openai-compat, MCP, CLI), so a single hook covers all of them.
+      // every caller funnels through, so a single hook covers all of them.
       const ledgerBefore = this._statsSnapshot(managed);
       const startedAt = Date.now();
       let turnError: string | undefined;
 
       try {
-        // A session handed off from another engine carries that conversation in
-        // front of its first message; after that the engine holds it itself.
-        const outgoing = managed.pendingHandoff ? `${managed.pendingHandoff}\n\n${message}` : message;
         onDispatch?.();
-        const result = await managed.session.send(outgoing, sendOpts);
+        const result = await managed.session.send(message, sendOpts);
         const after = this._statsSnapshot(managed);
         const usage = {
           tokensIn: Math.max(0, after.tokensIn - ledgerBefore.tokensIn),
@@ -1434,11 +610,10 @@ export class SessionManager {
           // result event with is_error and the explanation as its text — without
           // surfacing that here, the error text is indistinguishable from a reply.
           //
-          // Deliberately NOT widened to `stop_reason === 'error'`: agy reaches this
-          // point with that stop reason while carrying a usable reply, and `error` is
-          // read as a hard failure downstream — openai-compat answers 502 and drops
-          // the reply, ultraplan discards the plan. The ledger learns the outcome from
-          // the session's own counter instead (see `_recordRunTurn`).
+          // Deliberately NOT widened to `stop_reason === 'error'`: an engine can stop
+          // that way while carrying a usable reply, and `error` is read as a hard
+          // failure downstream. The ledger learns the outcome from the session's own
+          // counter instead (see `_recordRunTurn`).
           const evt = (result as { event?: Record<string, unknown> }).event;
           if (evt?.is_error) {
             turnError = String((evt.result as string) || result.text || 'turn failed');
@@ -1448,14 +623,6 @@ export class SessionManager {
           // only record of a blocked call: the turn itself still reports success.
           const permissionDenials = readPermissionDenials(evt);
           const images = readGeneratedImages(evt);
-          // The record holds what the caller said, never the replayed history in
-          // front of it — a second handoff would otherwise nest one inside the other.
-          managed.transcript ??= newTranscript();
-          recordExchange(managed.transcript, 'user', message);
-          if (!turnError) {
-            recordExchange(managed.transcript, 'assistant', result.text);
-            managed.pendingHandoff = undefined;
-          }
           return {
             output: result.text,
             sessionId: this._managedResumeId(managed),
@@ -1482,98 +649,6 @@ export class SessionManager {
       // If this was the tail of the chain, clear it so memory doesn't grow.
       if (managed.sendChain === link) managed.sendChain = undefined;
     }
-  }
-
-  // ─── Handoff ───────────────────────────────────────────────────────────
-
-  /**
-   * Continue a session's conversation in a new session on another engine.
-   *
-   * The source is left running and untouched — this is a fork, not a move: the
-   * two go their separate ways from here, and the caller stops the source if it
-   * is done with it. The new session inherits the source's working directory and
-   * its engine-neutral settings (permission and sandbox mode, effort, spend cap,
-   * system prompts, extra directories), and nothing tied to the source engine
-   * (model, tool allowlists written in its tool names, resume ids, profiles).
-   *
-   * The conversation travels as text in front of the new session's first message
-   * — see `src/handoff.ts` for why, and for what is kept when it does not all fit.
-   * With `message`, that first message is sent now and its reply returned; without
-   * it, the history waits for whatever the caller sends next.
-   */
-  async handoffSession(
-    name: string,
-    opts: {
-      engine: EngineType;
-      model?: string;
-      newName?: string;
-      message?: string;
-      maxChars?: number;
-      customEngine?: SessionConfig['customEngine'];
-      acpAgent?: SessionConfig['acpAgent'];
-    },
-  ): Promise<{
-    name: string;
-    engine: EngineType;
-    from: { name: string; engine: EngineType };
-    carried: { turns: number; omitted: number; chars: number };
-    result?: SendResult;
-  }> {
-    const source = this._getSession(name);
-    const record = source.transcript;
-    if (!record || record.entries.length === 0) {
-      throw new Error(`Session '${name}' has no completed exchange to hand off yet`);
-    }
-    if (opts.maxChars !== undefined && (!Number.isFinite(opts.maxChars) || opts.maxChars < MIN_HANDOFF_CHARS)) {
-      throw new Error(`maxChars must be a number of at least ${MIN_HANDOFF_CHARS}`);
-    }
-    const fromEngine = (source.config.engine || 'claude') as EngineType;
-    const targetName = opts.newName ?? `${name}-${opts.engine}`;
-
-    const inherited: Partial<SessionConfig> = {
-      cwd: source.cwd,
-      permissionMode: source.config.permissionMode,
-      dangerouslySkipPermissions: source.config.dangerouslySkipPermissions,
-      sandboxMode: source.config.sandboxMode,
-      effort: source.config.effort,
-      maxBudgetUsd: source.config.maxBudgetUsd,
-      autoCompactPercent: source.config.autoCompactPercent,
-      systemPrompt: source.config.systemPrompt,
-      appendSystemPrompt: source.config.appendSystemPrompt,
-      addDir: source.config.addDir,
-    };
-    for (const k of Object.keys(inherited) as (keyof SessionConfig)[]) {
-      if (inherited[k] === undefined) delete inherited[k];
-    }
-
-    const rendered = renderHandoff(
-      record,
-      { engine: fromEngine, model: source.config.model, cwd: source.cwd },
-      opts.maxChars ?? DEFAULT_HANDOFF_CHARS,
-    );
-
-    await this.startSession({
-      ...inherited,
-      name: targetName,
-      engine: opts.engine,
-      ...(opts.model ? { model: opts.model } : {}),
-      ...(opts.customEngine ? { customEngine: opts.customEngine } : {}),
-      ...(opts.acpAgent ? { acpAgent: opts.acpAgent } : {}),
-    });
-    const target = this._getSession(targetName);
-    // The new session's record starts as the source's, so a second handoff from
-    // it carries the whole conversation rather than only the part it has seen.
-    target.transcript = cloneTranscript(record);
-    target.pendingHandoff = rendered.text;
-
-    const out = {
-      name: targetName,
-      engine: opts.engine,
-      from: { name, engine: fromEngine },
-      carried: { turns: rendered.turns, omitted: rendered.omitted, chars: rendered.text.length },
-    };
-    if (opts.message === undefined) return out;
-    return { ...out, result: await this.sendMessage(targetName, opts.message) };
   }
 
   // ─── Run ledger + budget bookkeeping ───────────────────────────────────
@@ -1772,45 +847,12 @@ export class SessionManager {
    * Lazily built, like every other subsystem here — constructing it at plugin
    * load would create run directories for a process that may never run anything.
    */
+  private _kernel: RunKernel | null = null;
+
   private get kernel(): RunKernel {
     if (!this._kernel) {
       const kernel = registerDefaultExecutors(new RunKernel({ manager: this, logger: this.logger }), (name) =>
         this._resolveTemplate(name),
-      );
-      // The autoloop engine needs sessions, prompt files and push channels, so
-      // its executor is registered here with a builder closed over `this`
-      // rather than living in the kernel.
-      kernel.setExecutor(
-        'autoloop',
-        makeAutoloopExecutor({
-          boot: (config, secrets, { freshStart, restoredInput }) =>
-            this._bootAutoloop({
-              ...(config as Parameters<SessionManager['_bootAutoloop']>[0]),
-              // Custom-engine configs never reach the spec, so they come from
-              // the run's in-memory secret bag — supplied at start, and
-              // re-supplied by the caller on a resume.
-              ...(secrets as Partial<Parameters<SessionManager['_bootAutoloop']>[0]>),
-              // Internal never-persisted marker LAST so spec.config / secrets
-              // cannot override the kernel visits===1 fresh-start signal.
-              // Always set (including false on resume) — omitting false left a
-              // `_freshStart: true` from config/secrets intact.
-              _freshStart: freshStart,
-              _restoredInput: restoredInput,
-            }),
-          ready: (key, value) => {
-            const deferred = this._autoloopReady.get(key);
-            if (!deferred) return;
-            if (value instanceof Error) deferred.reject(value);
-            else deferred.resolve(value);
-          },
-          waitForExit: (handle, signal) => this._awaitAutoloopExit(handle, signal),
-          registerPublisher: (runId, publish) => this._autoloopPublishers.set(runId, publish),
-          unregisterPublisher: (runId) => this._autoloopPublishers.delete(runId),
-          extra: (runId) => {
-            const roleSelection = this._autoloopSelection.get(runId);
-            return roleSelection ? { roleSelection } : {};
-          },
-        }),
       );
       this._kernel = kernel;
     }
@@ -1942,14 +984,9 @@ export class SessionManager {
     this._savePids();
     if (!opts.keepPersisted) {
       // Explicit stop = user intent to end session — remove from disk too.
-      // Callers that want the session resumable (autoloop terminate that
-      // should still allow /autoloop/<id>/resume to reattach the Planner's
-      // Claude conversation) pass keepPersisted: true.
+      // Callers that want the session resumable pass keepPersisted: true.
       this._forgetPersisted(name);
       this._savePersisted();
-      // Its unread mail was for this conversation; a later session that takes
-      // the name is a different one and must not receive it.
-      this._inbox.clear(name);
     }
   }
 
@@ -2035,10 +1072,8 @@ export class SessionManager {
       );
     }
 
-    // An agy session with no harvested conversation yet has no history to
-    // preserve — restart it fresh instead of rejecting the switch.
     const sessionId = this._managedResumeId(managed);
-    if (!sessionId && managed.config.engine !== 'agy') {
+    if (!sessionId) {
       throw new Error(`Session '${name}' has no claude session ID — cannot resume after restart`);
     }
 
@@ -2109,10 +1144,8 @@ export class SessionManager {
       );
     }
 
-    // An agy session with no harvested conversation yet has no history to
-    // preserve — restart it fresh instead of rejecting the update.
     const sessionId = this._managedResumeId(managed);
-    if (!sessionId && managed.config.engine !== 'agy') {
+    if (!sessionId) {
       throw new Error(`Session '${name}' has no claude session ID — cannot resume after restart`);
     }
 
@@ -2161,155 +1194,6 @@ export class SessionManager {
   getCost(name: string) {
     const managed = this._getSession(name);
     return managed.session.getCost();
-  }
-
-  // ─── Agent/Skill/Rule Management ──────────────────────────────────────
-
-  listAgents(cwd?: string): AgentInfo[] {
-    const safeCwd = sanitizeCwd(cwd);
-    const projectDir = path.join(safeCwd || os.homedir(), '.claude', 'agents');
-    const globalDir = path.join(os.homedir(), '.claude', 'agents');
-    const project = this._listMdFiles(projectDir);
-    const global = this._listMdFiles(globalDir);
-    const seen = new Set(project.map((a) => a.name));
-    return [...project, ...global.filter((a) => !seen.has(a.name))];
-  }
-
-  createAgent(name: string, cwd?: string, description?: string, prompt?: string): string {
-    validateName(name);
-    const safeCwd = sanitizeCwd(cwd);
-    const dir = path.join(safeCwd || os.homedir(), '.claude', 'agents');
-    fs.mkdirSync(dir, { recursive: true });
-    const filePath = path.join(dir, `${name}.md`);
-    const content = `---\ndescription: ${description || name}\n---\n\n${prompt || `You are ${name}.`}\n`;
-    fs.writeFileSync(filePath, content);
-    return filePath;
-  }
-
-  listSkills(cwd?: string): SkillInfo[] {
-    const safeCwd = sanitizeCwd(cwd);
-    const dirs = [
-      path.join(safeCwd || os.homedir(), '.claude', 'skills'),
-      path.join(os.homedir(), '.claude', 'skills'),
-    ];
-    const all: SkillInfo[] = [];
-    const seen = new Set<string>();
-    for (const dir of dirs) {
-      if (!fs.existsSync(dir)) continue;
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isDirectory() || seen.has(entry.name)) continue;
-        seen.add(entry.name);
-        const skillMd = path.join(dir, entry.name, 'SKILL.md');
-        let description = '';
-        if (fs.existsSync(skillMd)) {
-          const content = fs.readFileSync(skillMd, 'utf8');
-          const match = content.match(/^---\n[\s\S]*?description:\s*(.+)/m);
-          if (match) description = match[1].trim();
-        }
-        all.push({ name: entry.name, hasSkillMd: fs.existsSync(skillMd), description });
-      }
-    }
-    return all;
-  }
-
-  createSkill(name: string, cwd?: string, opts?: { description?: string; prompt?: string; trigger?: string }): string {
-    validateName(name);
-    const safeCwd = sanitizeCwd(cwd);
-    const dir = path.join(safeCwd || os.homedir(), '.claude', 'skills', name);
-    fs.mkdirSync(dir, { recursive: true });
-    const filePath = path.join(dir, 'SKILL.md');
-    let content = '---\n';
-    if (opts?.description) content += `description: ${opts.description}\n`;
-    if (opts?.trigger) content += `trigger: ${opts.trigger}\n`;
-    content += `---\n\n${opts?.prompt || `# ${name}\n\nSkill instructions here.\n`}\n`;
-    fs.writeFileSync(filePath, content);
-    return filePath;
-  }
-
-  listRules(cwd?: string): RuleInfo[] {
-    const safeCwd = sanitizeCwd(cwd);
-    const dirs = [path.join(safeCwd || os.homedir(), '.claude', 'rules'), path.join(os.homedir(), '.claude', 'rules')];
-    const all: RuleInfo[] = [];
-    const seen = new Set<string>();
-    for (const dir of dirs) {
-      if (!fs.existsSync(dir)) continue;
-      for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.md'))) {
-        const name = f.replace('.md', '');
-        if (seen.has(name)) continue;
-        seen.add(name);
-        const content = fs.readFileSync(path.join(dir, f), 'utf8');
-        const descMatch = content.match(/^---\n[\s\S]*?description:\s*(.+)/m);
-        const pathsMatch = content.match(/^---\n[\s\S]*?paths:\s*(.+)/m);
-        const ifMatch = content.match(/^---\n[\s\S]*?if:\s*(.+)/m);
-        all.push({
-          name,
-          file: f,
-          description: descMatch?.[1]?.trim() || '',
-          paths: pathsMatch?.[1]?.trim() || '',
-          condition: ifMatch?.[1]?.trim() || '',
-        });
-      }
-    }
-    return all;
-  }
-
-  createRule(
-    name: string,
-    cwd?: string,
-    opts?: { description?: string; content?: string; paths?: string; condition?: string },
-  ): string {
-    validateName(name);
-    const safeCwd = sanitizeCwd(cwd);
-    const dir = path.join(safeCwd || os.homedir(), '.claude', 'rules');
-    fs.mkdirSync(dir, { recursive: true });
-    const filePath = path.join(dir, `${name}.md`);
-    let fileContent = '---\n';
-    if (opts?.description) fileContent += `description: ${opts.description}\n`;
-    if (opts?.paths) fileContent += `paths: ${opts.paths}\n`;
-    if (opts?.condition) fileContent += `if: ${opts.condition}\n`;
-    fileContent += `---\n\n${opts?.content || `# ${name}\n\nRule instructions here.\n`}\n`;
-    fs.writeFileSync(filePath, fileContent);
-    return filePath;
-  }
-
-  // ─── Agent Teams ───────────────────────────────────────────────────────
-
-  async teamList(name: string): Promise<string> {
-    // Validate the calling session exists, but list all other sessions as virtual
-    // teammates regardless of engine. Claude Code's native Agent Teams (v2.1.32+,
-    // gated by CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS) is an in-process TUI
-    // mechanism — it has no `/team` slash command and no stdin-driven mailbox
-    // accessible to a subprocess wrapper. Earlier code assumed `/team` existed
-    // and got back `Unknown command: /team` (issue #48).
-    this._getSession(name);
-
-    const teammates: string[] = [];
-    for (const [sessionName, m] of this.sessions) {
-      if (sessionName === name) continue;
-      const eng = m.config.engine || 'claude';
-      const stats = m.session.getStats();
-      const status = m.session.isBusy ? 'busy' : m.session.isPaused ? 'paused' : 'idle';
-      teammates.push(`- ${sessionName} (${eng}, ${status}, ${stats.turns} turns)`);
-    }
-    return teammates.length > 0
-      ? `Virtual team (${teammates.length} sessions):\n${teammates.join('\n')}`
-      : 'No other active sessions';
-  }
-
-  async teamSend(name: string, teammate: string, message: string): Promise<SendResult> {
-    const managed = this._getSession(name);
-
-    if (!this.sessions.has(teammate)) {
-      throw new Error(`Target session '${teammate}' not found. Use team_list to see available sessions.`);
-    }
-    const deliveryResult = await this.sessionSendTo(name, teammate, message, `team message from ${name}`);
-    return {
-      output: deliveryResult.delivered
-        ? `Message delivered to ${teammate}`
-        : `Message queued for ${teammate} (session is busy)`,
-      sessionId: this._managedResumeId(managed),
-      events: [],
-    };
   }
 
   // ─── Health ────────────────────────────────────────────────────────────
@@ -2375,7 +1259,7 @@ export class SessionManager {
    * Gracefully shut down the session manager.
    *
    * 1. Cancels the periodic TTL cleanup timer
-   * 2. Stops all ultrareview polling intervals
+   * 2. Cancels live workflow runs
    * 3. Sends SIGTERM to all active session child processes
    * 4. Persists final session registry to disk
    *
@@ -2386,12 +1270,7 @@ export class SessionManager {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = null;
     }
-    // Council, fan-out, ultraplan and ultrareview no longer have timers or maps
-    // to tear down here: the kernel owns their lifecycle, and `shutdown` on it
-    // cancels every live run. Four separate 30-minute TTL closures used to sit
-    // in this method, each capturing `this`.
-    // Autoloops included: cancelling their run stops the loop, which shuts down
-    // its three persistent agents. One teardown path for every mode.
+    // The kernel owns every workflow run's lifecycle; `shutdown` cancels each live one.
     if (this._kernel) await this._kernel.shutdown();
     // Stop all sessions
     for (const [name, managed] of this.sessions) {
@@ -2407,52 +1286,8 @@ export class SessionManager {
     this._activePids.clear();
     this._pidCommands.clear();
     this._savePids();
-    // Stop proxy server
-    if (this._proxyServer) {
-      this._proxyServer.close();
-      this._proxyServer = null;
-      this._proxyPort = null;
-    }
     // Persist final state (TTL-expired sessions already removed by cleanup)
     this._savePersisted();
-  }
-
-  // ─── Codex goals (codex-app engine only) ─────────────────────────────
-
-  /** The live `codex-app` session behind `name`, for the kernel's `goal` node. */
-  codexGoalSession(name: string): GoalSession | undefined {
-    const session = this.sessions.get(name)?.session;
-    return session instanceof PersistentCodexAppServerSession ? session : undefined;
-  }
-
-  /**
-   * Act on a `codex-app` session's goal through the app-server's
-   * `thread/goal/*` RPCs. Used by the `codex_goal_*` tools; `get` asks the
-   * server rather than a cache.
-   *
-   * Errors clearly when called against a non-`codex-app` session — `codex
-   * exec` has no goal surface.
-   */
-  async codexGoal(
-    name: string,
-    op:
-      | { action: 'set'; objective: string; tokenBudget?: number | null }
-      | { action: 'pause' | 'resume' | 'clear' | 'get' },
-  ): Promise<{ ok: true; goal: ThreadGoal | null }> {
-    const session = this._getCodexAppSession(name, '/goal');
-    switch (op.action) {
-      case 'set':
-        return { ok: true, goal: await session.setGoal({ objective: op.objective, tokenBudget: op.tokenBudget }) };
-      case 'pause':
-        return { ok: true, goal: await session.setGoal({ status: 'paused' }) };
-      case 'resume':
-        return { ok: true, goal: await session.setGoal({ status: 'active' }) };
-      case 'clear':
-        await session.clearGoal();
-        return { ok: true, goal: null };
-      case 'get':
-        return { ok: true, goal: await session.getGoal() };
-    }
   }
 
   // ─── Codex app-server v2 RPCs (codex-app engine only, Codex 0.137) ────────
@@ -2511,403 +1346,6 @@ export class SessionManager {
     return { ok: true, ...r };
   }
 
-  // ─── Claude /goal helpers (CLI 2.1.139, claude engine only) ────────
-  //
-  // Claude Code's /goal slash command works in non-interactive stream-json
-  // sessions: the CLI parses any user message starting with `/goal` and
-  // routes it to the goal subsystem. Unlike Codex's app-server protocol,
-  // Claude does not emit a separate goal-state notification — the only
-  // surface is the assistant's reply text. These wrappers are thin
-  // pre-formatters around `sendMessage()` that enforce the engine guard
-  // and pass the slash text through.
-
-  private _assertClaudeSession(name: string): void {
-    const managed = this.sessions.get(name);
-    if (!managed) throw new Error(`Session not found: ${name}`);
-    const engine = managed.config.engine || 'claude';
-    if (engine !== 'claude') {
-      throw new Error(
-        `Session "${name}" uses engine "${engine}" which does not support Claude /goal. ` +
-          `Start a session with engine: "claude" (or omit engine) to use claude_goal_* tools.`,
-      );
-    }
-  }
-
-  /** Send `/goal <objective>` to a claude session. Sets a completion condition that
-   *  Claude Code pursues across turns, evaluating after each turn via Haiku. */
-  async claudeGoalSet(name: string, objective: string, timeoutMs?: number): Promise<unknown> {
-    this._assertClaudeSession(name);
-    return await this.sendMessage(name, `/goal ${objective}`, { timeout: timeoutMs });
-  }
-
-  /** Send `/goal clear` to remove the active goal. */
-  async claudeGoalClear(name: string, timeoutMs?: number): Promise<unknown> {
-    this._assertClaudeSession(name);
-    return await this.sendMessage(name, '/goal clear', { timeout: timeoutMs });
-  }
-
-  /** Send bare `/goal` to query the active goal (elapsed time, turns, tokens). */
-  async claudeGoalStatus(name: string, timeoutMs?: number): Promise<unknown> {
-    this._assertClaudeSession(name);
-    return await this.sendMessage(name, '/goal', { timeout: timeoutMs });
-  }
-
-  // ─── Plugin Details (CLI 2.1.139) ─────────────────────────────────────
-
-  /**
-   * Wraps `claude plugin details <name>` — prints the plugin's component
-   * inventory (commands, hooks, MCP servers, agents, skills) plus the
-   * per-session token cost of loading it. Returns raw stdout/stderr.
-   */
-  async pluginDetails(name: string): Promise<{ stdout: string; stderr: string }> {
-    if (!name || typeof name !== 'string') throw new Error('plugin name required');
-    const { stdout, stderr } = await execFileAsync(this.pluginConfig.claudeBin, ['plugin', 'details', name], {
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    return { stdout, stderr };
-  }
-
-  /**
-   * Wraps `claude agents --json` — lists Claude Code background agent sessions
-   * (state/model/title/progress). One-shot spawn; not tied to a managed session.
-   * `all` adds `--all` (include completed); `cwd` scopes to a directory.
-   */
-  async claudeAgentsList(opts: { all?: boolean; cwd?: string } = {}): Promise<{ ok: true; agents: unknown[] }> {
-    const args = ['agents', '--json'];
-    if (opts.all) args.push('--all');
-    if (opts.cwd) args.push('--cwd', path.resolve(opts.cwd));
-    const { stdout } = await execFileAsync(this.pluginConfig.claudeBin, args, {
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: 30_000,
-    });
-    let agents: unknown[] = [];
-    const trimmed = stdout.trim();
-    if (trimmed) {
-      try {
-        const parsed = JSON.parse(trimmed);
-        agents = Array.isArray(parsed) ? parsed : ((parsed as { agents?: unknown[] }).agents ?? []);
-      } catch {
-        throw new Error(`claude agents --json returned non-JSON output: ${trimmed.slice(0, 200)}`);
-      }
-    }
-    return { ok: true, agents };
-  }
-
-  // ─── Codex one-shot wrappers ──────────────────────────────────────────
-
-  private _codexBin(): string {
-    return process.env.CODEX_BIN || 'codex';
-  }
-
-  /**
-   * Parse Codex `--json` JSONL output from a stdout buffer.
-   *
-   * Codex 0.128 emits one event per line: `thread.started`, `turn.started`,
-   * `item.completed` (with `item.type === 'agent_message'` for assistant text
-   * or tool-use types for shell/MCP calls), `turn.completed` (with usage).
-   *
-   * Returns the concatenated assistant text plus the thread_id (if present)
-   * and the raw event list for callers that want full visibility.
-   */
-  private _parseCodexJsonl(stdout: string): {
-    assistantText: string;
-    threadId?: string;
-    usage?: {
-      input_tokens?: number;
-      output_tokens?: number;
-      cached_input_tokens?: number;
-      reasoning_output_tokens?: number;
-    };
-    events: unknown[];
-  } {
-    let assistantText = '';
-    let threadId: string | undefined;
-    let usage:
-      | {
-          input_tokens?: number;
-          output_tokens?: number;
-          cached_input_tokens?: number;
-          reasoning_output_tokens?: number;
-        }
-      | undefined;
-    const events: unknown[] = [];
-    for (const line of stdout.split('\n')) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      let ev: unknown;
-      try {
-        ev = JSON.parse(trimmed);
-      } catch {
-        continue; // Non-JSON lines are tolerated (banners, etc.)
-      }
-      events.push(ev);
-      const e = ev as { type?: string };
-      if (e.type === 'thread.started') {
-        const t = ev as { thread_id?: string };
-        if (t.thread_id) threadId = t.thread_id;
-      } else if (e.type === 'item.completed') {
-        const it = ev as { item?: { type?: string; text?: string } };
-        if (it.item?.type === 'agent_message' && typeof it.item.text === 'string') {
-          assistantText += it.item.text;
-        }
-      } else if (e.type === 'turn.completed') {
-        const tc = ev as { usage?: typeof usage };
-        if (tc.usage) usage = tc.usage;
-      }
-    }
-    return { assistantText, threadId, usage, events };
-  }
-
-  /**
-   * Wraps `codex exec resume [SESSION_ID|--last] [PROMPT]` (Codex 0.119+).
-   *
-   * Resumes a previously recorded Codex thread by UUID/name or picks the most
-   * recent via `--last`. Always uses `--json` + `--sandbox workspace-write`
-   * so the output can be parsed into structured fields.
-   *
-   * Note: this is a one-shot operation independent of the session manager's
-   * tracked sessions. For in-session continuity (each send within one session
-   * resumes the prior thread automatically), `PersistentCodexSession`
-   * already handles that via the captured `thread_id` from `thread.started`.
-   */
-  async codexResume(opts: {
-    sessionId?: string;
-    last?: boolean;
-    message: string;
-    cwd?: string;
-    model?: string;
-    timeout?: number;
-  }): Promise<{
-    ok: true;
-    text: string;
-    threadId?: string;
-    usage?: {
-      input_tokens?: number;
-      output_tokens?: number;
-      cached_input_tokens?: number;
-      reasoning_output_tokens?: number;
-    };
-    events: unknown[];
-  }> {
-    if (!opts.sessionId && !opts.last) {
-      throw new Error('codexResume requires either sessionId or last=true');
-    }
-    // `codex exec resume` does not accept --sandbox or -C — sandbox policy
-    // and cwd are inherited from the original session. Forward `cwd` via
-    // the spawn process's working directory so Codex's --last picker scopes
-    // correctly when no SESSION_ID is given.
-    const args: string[] = ['exec', 'resume'];
-    if (opts.last) args.push('--last');
-    else if (opts.sessionId) args.push(opts.sessionId);
-    args.push('--skip-git-repo-check', '--json');
-    if (opts.model) args.push('--model', opts.model);
-    args.push(opts.message);
-    const { stdout } = await execEngine(this._codexBin(), args, {
-      cwd: opts.cwd ? path.resolve(opts.cwd) : undefined,
-      maxBuffer: 32 * 1024 * 1024,
-      timeout: opts.timeout || 300_000,
-    });
-    const parsed = this._parseCodexJsonl(stdout);
-    return {
-      ok: true,
-      text: parsed.assistantText,
-      threadId: parsed.threadId,
-      usage: parsed.usage,
-      events: parsed.events,
-    };
-  }
-
-  /**
-   * Wraps `codex review [PROMPT] [--uncommitted | --base BRANCH | --commit SHA]`.
-   *
-   * Codex 0.128's review subcommand outputs plain text (no `--json` flag),
-   * so the wrapper just captures stdout/stderr verbatim.
-   */
-  async codexReview(opts: {
-    prompt?: string;
-    cwd?: string;
-    uncommitted?: boolean;
-    base?: string;
-    commit?: string;
-    title?: string;
-    model?: string;
-    timeout?: number;
-  }): Promise<{ ok: true; stdout: string; stderr: string }> {
-    // Mutex: at most one diff scope flag.
-    const scopes = [opts.uncommitted, opts.base, opts.commit].filter((v) => v != null && v !== false);
-    if (scopes.length > 1) {
-      throw new Error('codexReview: --uncommitted, --base, and --commit are mutually exclusive');
-    }
-    // Validate git refs: reject leading-dash (argument injection) and shell/path
-    // metacharacters. args go through execFile (no shell) but a '--flag'-shaped
-    // value could still be misread by codex's parser.
-    const GIT_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-    if (opts.base != null && !GIT_REF.test(opts.base)) {
-      throw new Error(`codexReview: invalid base ref '${opts.base}'`);
-    }
-    if (opts.commit != null && !GIT_REF.test(opts.commit)) {
-      throw new Error(`codexReview: invalid commit ref '${opts.commit}'`);
-    }
-    const args: string[] = ['review'];
-    if (opts.uncommitted) args.push('--uncommitted');
-    if (opts.base) args.push('--base', opts.base);
-    if (opts.commit) args.push('--commit', opts.commit);
-    if (opts.title) args.push('--title', opts.title);
-    if (opts.model) args.push('-c', `model="${opts.model}"`);
-    if (opts.prompt) args.push(opts.prompt);
-    const { stdout, stderr } = await execEngine(this._codexBin(), args, {
-      cwd: opts.cwd ? path.resolve(opts.cwd) : undefined,
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: opts.timeout || 600_000,
-    });
-    return { ok: true, stdout, stderr };
-  }
-
-  // ─── Project Purge (CLI 2.1.126) ──────────────────────────────────────
-
-  /**
-   * Wraps `claude project purge` — deletes Claude Code state for a project
-   * (transcripts, tasks, file history, config entry).
-   *
-   * Defaults to dry-run for safety: callers must pass `dryRun: false` to
-   * actually delete. When `all` is true, `path` is ignored.
-   *
-   * The `--yes` flag is always passed (we have no TTY for confirmation prompts);
-   * safety is enforced via the dry-run default at the wrapper level instead.
-   */
-  async purgeProject(opts: {
-    path?: string;
-    all?: boolean;
-    dryRun?: boolean;
-  }): Promise<{ stdout: string; stderr: string; dryRun: boolean }> {
-    const dryRun = opts.dryRun !== false; // default true
-    const args = ['project', 'purge'];
-    if (opts.all) args.push('--all');
-    if (dryRun) args.push('--dry-run');
-    else args.push('--yes');
-    if (!opts.all && opts.path) args.push(path.resolve(opts.path));
-    const { stdout, stderr } = await execFileAsync(this.pluginConfig.claudeBin, args, {
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    return { stdout, stderr, dryRun };
-  }
-
-  // ─── Auto Proxy ───────────────────────────────────────────────────────
-
-  /**
-   * Read OpenClaw gateway config from ~/.openclaw/openclaw.json.
-   * Returns { url, key } or null if not configured.
-   */
-  private _readGatewayConfig(): { url: string; key: string } | null {
-    try {
-      const configPath = path.join(os.homedir(), '.openclaw', 'openclaw.json');
-      if (!fs.existsSync(configPath)) return null;
-      const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-      const gw = config.gateway as Record<string, unknown> | undefined;
-      if (!gw) return null;
-
-      const port = (gw.port as number) || 18789;
-      const auth = gw.auth as Record<string, string> | undefined;
-      // Support both password and token auth modes
-      const key = auth?.password || auth?.token || '';
-
-      return { url: `http://127.0.0.1:${port}/v1`, key };
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Start a local proxy server (if not running) that converts Anthropic format
-   * to OpenAI format and forwards to the OpenClaw gateway.
-   * Returns the proxy port, or null if gateway is not available.
-   */
-  private async _ensureProxyServer(): Promise<number | null> {
-    if (this._proxyPort) return this._proxyPort;
-    // The port is only assigned inside listen()'s callback, several awaits
-    // later, so a bare null-check is not an idempotency guard: council and
-    // fanout start their agents with Promise.all under distinct names, and
-    // `_pendingSessions` only serialises per name. Two callers each bound their
-    // own server; the last one to call back won `_proxyServer`, and shutdown()
-    // closed only that one. Memoised the same way `startSession` memoises
-    // `_pendingSessions`.
-    if (this._proxyStartPromise) return this._proxyStartPromise;
-    this._proxyStartPromise = this._startProxyServer().finally(() => {
-      this._proxyStartPromise = null;
-    });
-    return this._proxyStartPromise;
-  }
-
-  private async _startProxyServer(): Promise<number | null> {
-    // Auto-detect gateway config
-    const gwConfig = this._readGatewayConfig();
-    const gatewayUrl = process.env.GATEWAY_URL || gwConfig?.url;
-    const gatewayKey = process.env.GATEWAY_KEY || gwConfig?.key;
-
-    if (!gatewayUrl) {
-      this.logger.info('No OpenClaw gateway found — proxy not available');
-      return null;
-    }
-
-    // Lazy import to avoid circular deps
-    const { createProxyHandler } = await import('./proxy/handler.js');
-    const proxyHandler = createProxyHandler(undefined, {
-      anthropicApiKey: process.env.ANTHROPIC_API_KEY,
-      openaiApiKey: process.env.OPENAI_API_KEY,
-      geminiApiKey: process.env.GEMINI_API_KEY,
-      gatewayUrl,
-      gatewayKey,
-    });
-
-    return new Promise((resolve) => {
-      const server = http.createServer((req, res) => {
-        let body = '';
-        req.on('data', (chunk: Buffer) => {
-          body += chunk.toString();
-        });
-        req.on('end', () => {
-          const httpReq = {
-            method: req.method || 'GET',
-            url: req.url || '/',
-            headers: req.headers as Record<string, string>,
-            json: async () => JSON.parse(body),
-          };
-          const httpRes = {
-            status: (code: number) => {
-              res.statusCode = code;
-              return httpRes;
-            },
-            json: (data: unknown) => {
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify(data));
-            },
-            setHeader: (k: string, v: string) => res.setHeader(k, v),
-            write: (data: string) => res.write(data),
-            end: () => res.end(),
-            flushHeaders: () => res.flushHeaders(),
-          };
-          proxyHandler(httpReq, httpRes).catch((err) => {
-            res.statusCode = 500;
-            res.end(JSON.stringify({ error: (err as Error).message }));
-          });
-        });
-      });
-
-      server.listen(0, '127.0.0.1', () => {
-        const addr = server.address() as { port: number };
-        this._proxyServer = server;
-        this._proxyPort = addr.port;
-        this.logger.info(`Auto-proxy started on port ${addr.port} (gateway: ${gatewayUrl})`);
-        resolve(addr.port);
-      });
-
-      server.on('error', (err) => {
-        this.logger.error('Failed to start proxy server:', err.message);
-        resolve(null);
-      });
-    });
-  }
-
   // ─── Private ───────────────────────────────────────────────────────────
 
   /** Names this process has set or deleted since its last save; see savePersistedSessions. */
@@ -2927,13 +1365,7 @@ export class SessionManager {
 
   private _persistSession(name: string, managed: ManagedSession): void {
     const resumeSessionId = this._managedResumeId(managed);
-    if (!resumeSessionId) {
-      if (managed.config.engine === 'agy' && this.persistedSessions.has(name)) {
-        this._forgetPersisted(name);
-        this._debouncedSave();
-      }
-      return;
-    }
+    if (!resumeSessionId) return;
     managed.claudeSessionId = resumeSessionId;
     const existing = this.persistedSessions.get(name);
     this._persistDirty.add(name);
@@ -3161,6 +1593,14 @@ export class SessionManager {
     return info;
   }
 
+  /** The configured default model, but only for the engine that serves it. */
+  private _defaultModelFor(engine: EngineType): string | undefined {
+    const defaultModel = this.pluginConfig.defaultModel;
+    if (!defaultModel || engine === 'claude') return defaultModel;
+    const owner = resolveEngineAndModel(defaultModel).engine;
+    return owner === (engine === 'codex-app' ? 'codex' : engine) ? defaultModel : undefined;
+  }
+
   private _resolveModel(alias: string, overrides?: Record<string, string>): string {
     if (overrides?.[alias]) return overrides[alias];
     return resolveAlias(alias);
@@ -3174,18 +1614,11 @@ export class SessionManager {
   }
 
   /**
-   * Return only IDs that can actually resume the engine. Agy and Codex expose
-   * harvested conversation/thread IDs; their BaseOneShot sessionId values are
-   * synthetic wrapper identifiers and must never be persisted for resume.
+   * Return only IDs that can actually resume the engine. Codex-app and ACP
+   * sessions carry a label of ours as `sessionId`, which must never be
+   * persisted for resume.
    */
   private _sessionResumeId(engine: EngineType | undefined, session: ISession): string | undefined {
-    if (engine === 'agy') {
-      const conversationId = (session as { conversationId?: string }).conversationId;
-      return isAgyConversationId(conversationId) ? conversationId : undefined;
-    }
-    if (engine === 'codex') {
-      return (session as { threadId?: string }).threadId;
-    }
     // `sessionId` on a codex-app session is a label of ours; `thread/resume`
     // needs the app-server's own thread id, and silently opened a new thread
     // when handed the label.
@@ -3200,24 +1633,9 @@ export class SessionManager {
   }
 
   private _storedResumeId(engine: EngineType | undefined, id: string | undefined): string | undefined {
-    if (engine === 'agy') return isAgyConversationId(id) ? id : undefined;
-    if (engine === 'codex') return id && !/^codex-\d+-/.test(id) ? id : undefined;
-    if (engine === 'grok') return id && !/^grok-\d+-/.test(id) ? id : undefined;
     if (engine === 'codex-app') return id && !id.startsWith('codex-app-') ? id : undefined;
     if (engine === 'acp') return id && !id.startsWith('acp-') ? id : undefined;
     return id;
-  }
-
-  private _listMdFiles(dir: string): AgentInfo[] {
-    if (!fs.existsSync(dir)) return [];
-    return fs
-      .readdirSync(dir)
-      .filter((f) => f.endsWith('.md'))
-      .map((f) => {
-        const content = fs.readFileSync(path.join(dir, f), 'utf8');
-        const match = content.match(/^---\n[\s\S]*?description:\s*(.+)/m);
-        return { name: f.replace('.md', ''), file: f, description: match?.[1]?.trim() || '' };
-      });
   }
 
   private _createSession(engine: EngineType, config: SessionConfig): ISession {
@@ -3229,1395 +1647,14 @@ export class SessionManager {
       config = { ...config, customEngine: resolveCustomEngine(config.customEngine) };
     }
     switch (engine) {
-      case 'gemini':
-        return new PersistentGeminiSession(config, process.env.GEMINI_BIN);
-      case 'agy':
-        return new PersistentAgySession(config, process.env.AGY_BIN);
-      case 'codex':
-        return new PersistentCodexSession(config, process.env.CODEX_BIN);
       case 'codex-app':
         return new PersistentCodexAppServerSession(config, process.env.CODEX_BIN);
-      case 'cursor':
-        return new PersistentCursorSession(config, process.env.CURSOR_BIN);
-      case 'grok':
-        return new PersistentGrokSession(config, process.env.GROK_BIN);
-      case 'opencode':
-        return new PersistentOpencodeSession(config, process.env.OPENCODE_BIN);
-      case 'custom':
-        if (!config.customEngine) throw new Error('customEngine config is required for engine type "custom"');
-        return new PersistentCustomSession(config);
       case 'acp':
         return new PersistentAcpSession(config);
       case 'claude':
       default:
         return new PersistentClaudeSession(config, this.pluginConfig.claudeBin);
     }
-  }
-
-  // ─── Council ──────────────────────────────────────────────────────────
-  //
-  // The council's lifecycle belongs to the run kernel now. What used to live
-  // here — a `Map` of live `Council` objects, a 30-minute TTL timer per entry,
-  // and a `councilList` that regex-scraped markdown transcripts to see runs from
-  // other processes — is gone. A council is a one-node workflow; its state is
-  // the run record, which is durable, cross-process, and does not evaporate.
-  //
-  // What still needs a live object is in-flight control: `inject` and `abort`
-  // have to reach the `Council` instance that is running right now. The kernel
-  // publishes it for the duration of the node, and says so honestly — after a
-  // restart the run is readable and resumable, but there is no turn to inject
-  // into.
-
-  async councilStart(task: string, config: CouncilConfig): Promise<CouncilSession> {
-    const runId = `council-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
-    const { agents, secrets } = splitAgentSecrets(config.agents);
-    const record = await this.kernel.start(
-      legacyCouncilWorkflow({
-        task,
-        cwd: config.projectDir,
-        agents,
-        maxRounds: config.maxRounds,
-        timeoutMs: config.agentTimeoutMs,
-        maxTurnsPerAgent: config.maxTurnsPerAgent,
-        maxBudgetUsd: config.maxBudgetUsd,
-        defaultPermissionMode: config.defaultPermissionMode,
-      }),
-      { runId, cwd: config.projectDir, secrets: { agentCustomEngines: secrets } },
-    );
-    return toCouncilSession(record);
-  }
-
-  councilStatus(id: string): CouncilSession | undefined {
-    const record = loadRun(id);
-    if (!record || record.workflow !== 'council') return undefined;
-    return toCouncilSession(record);
-  }
-
-  /**
-   * Every council this machine has run, newest first.
-   *
-   * Cross-process visibility used to come from scraping `~/.openclaw/council-logs/*.md`
-   * with a regex and fabricating a stub session with no responses and an empty
-   * config. Runs are stored records now, so the dashboard sees the real thing.
-   */
-  councilList(): CouncilSession[] {
-    return this.kernel
-      .list({ workflow: 'council' })
-      .map((r) => loadRun(r.runId))
-      .filter((r): r is RunRecord => Boolean(r))
-      .map(toCouncilSession);
-  }
-
-  /** Used by embedded-server to subscribe to a council's event stream. */
-  getCouncil(id: string): Council | undefined {
-    return this.kernel.handle<Council>(id, LEGACY_NODE);
-  }
-
-  /** The live council for a run, or a clear error about why there isn't one. */
-  private _liveCouncil(id: string): Council {
-    const council = this.kernel.handle<Council>(id, LEGACY_NODE);
-    if (council) return council;
-    const record = loadRun(id);
-    if (!record) throw new Error(`Council '${id}' not found`);
-    throw new Error(
-      `Council '${id}' is ${record.state} and not running in this process — its record is readable, but there is no live round to act on`,
-    );
-  }
-
-  /**
-   * Abort a council running in this process. One that is not — finished, or
-   * running elsewhere — is left alone and the result says so: its worktrees are
-   * either awaiting accept/reject or in use by the process that runs it.
-   */
-  councilAbort(id: string): { aborted: boolean; state?: RunState; reason?: string } {
-    // Cancel the run first so the kernel stops advancing, then abort the engine
-    // so the current round tears down its worktrees.
-    if (this.kernel.cancel(id)) {
-      this.kernel.handle<Council>(id, LEGACY_NODE)?.abort();
-      return { aborted: true };
-    }
-    const record = loadRun(id);
-    if (!record) throw new Error(`Council '${id}' not found`);
-    return {
-      aborted: false,
-      state: record.state,
-      reason: `Council '${id}' is ${record.state} and not running in this process — nothing was aborted`,
-    };
-  }
-
-  councilInject(id: string, message: string): void {
-    this._liveCouncil(id).injectMessage(message);
-  }
-
-  async councilReview(id: string): Promise<CouncilReviewResult> {
-    return this._councilForPostProcessing(id).review();
-  }
-
-  async councilAccept(id: string): Promise<CouncilAcceptResult> {
-    const result = await this._councilForPostProcessing(id).accept();
-    this._recordCouncilDecision(id, 'accepted');
-    return result;
-  }
-
-  async councilReject(id: string, feedback: string): Promise<CouncilRejectResult> {
-    const result = await this._councilForPostProcessing(id).reject(feedback);
-    this._recordCouncilDecision(id, 'rejected');
-    return result;
-  }
-
-  /**
-   * Write the decision onto the run, which is where `council_status` reads it.
-   * The `Council` that took it is usually rebuilt from the record and dropped,
-   * so its own status would go nowhere.
-   */
-  private _recordCouncilDecision(id: string, status: 'accepted' | 'rejected'): void {
-    // A council live in this process carries the status on its own session.
-    if (this.kernel.handle<Council>(id, LEGACY_NODE)) return;
-    let recorded = false;
-    let why = 'the run has not finished';
-    try {
-      recorded = this.kernel.amendFinishedNode(id, LEGACY_NODE, { councilStatus: status }, `council ${status}`);
-    } catch (err) {
-      why = (err as Error).message;
-    }
-    if (!recorded) this.logger.warn(`[council] ${id}: ${status}, but the status could not be recorded (${why})`);
-  }
-
-  /**
-   * A `Council` for review / accept / reject.
-   *
-   * These three act on the git state a finished council left behind — branches,
-   * worktrees, plan.md — so they do not need the instance that produced it, only
-   * one pointed at the same project directory. Reconstructing from the run
-   * record is what makes them work after a restart, which the in-memory map made
-   * impossible.
-   */
-  private _councilForPostProcessing(id: string): Council {
-    const live = this.kernel.handle<Council>(id, LEGACY_NODE);
-    if (live) return live;
-    const record = loadRun(id);
-    if (!record || record.workflow !== 'council') throw new Error(`Council '${id}' not found`);
-    const session = toCouncilSession(record);
-    const council = new Council(session.config, this, this.logger);
-    council.adoptSession(session);
-    return council;
-  }
-
-  // ─── Fan-out (parallel multi-engine task, no consensus) ────────────────
-  //
-  // Also a one-node workflow. This is the mode the old design failed hardest:
-  // a fan-out wrote nothing to disk at all, so 30 minutes after it finished
-  // `fanoutStatus` threw "not found" and the results were simply gone.
-
-  /**
-   * Start a fan-out: run the task across N engine/model agents in parallel and
-   * collect their answers (optional synthesis). Runs in the background; poll
-   * with fanoutStatus. Distinct from council — no rounds, votes, or worktrees.
-   */
-  async fanoutStart(config: FanoutConfig): Promise<FanoutSession> {
-    if (!config.agents?.length) throw new Error('fanoutStart: at least one agent is required');
-    const names = config.agents.map((a) => a.name);
-    if (new Set(names).size !== names.length) {
-      throw new Error('fanoutStart: agent names must be unique (they form session names)');
-    }
-    const runId = `fanout-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
-    const { agents, secrets } = splitAgentSecrets(config.agents);
-    const record = await this.kernel.start(
-      legacyFanoutWorkflow({
-        task: config.task,
-        cwd: config.projectDir,
-        agents,
-        synthesize: config.synthesize,
-        synthesisEngine: config.synthesisEngine,
-        synthesisModel: config.synthesisModel,
-        synthesisAcpAgent: config.synthesisAcpAgent,
-        synthesisPermissionMode: config.synthesisPermissionMode,
-        maxTurnsPerAgent: config.maxTurnsPerAgent,
-        maxBudgetUsd: config.maxBudgetUsd,
-        timeoutMs: config.agentTimeoutMs,
-      }),
-      { runId, cwd: config.projectDir, secrets: { agentCustomEngines: secrets } },
-    );
-    return toFanoutSession(record);
-  }
-
-  fanoutStatus(id: string): FanoutSession {
-    const record = loadRun(id);
-    if (!record) throw new Error(`Fanout '${id}' not found`);
-    return toFanoutSession(record);
-  }
-
-  fanoutAbort(id: string): void {
-    if (!loadRun(id)) throw new Error(`Fanout '${id}' not found`);
-    this.kernel.cancel(id);
-    this.kernel.handle<Fanout>(id, LEGACY_NODE)?.abort();
-  }
-
-  // ─── Inbox (cross-session messaging) — delegated to InboxManager ────
-
-  private get _sessionLookup(): SessionLookup {
-    return {
-      getSession: (name) => this.sessions.get(name),
-      exists: (name) => this.sessions.has(name),
-      allNames: () => this.sessions.keys(),
-      deliver: (name, text) => this._deliverInboxTurn(name, text),
-    };
-  }
-
-  /**
-   * An inbox delivery is a turn like any other — capped, written to the run
-   * ledger and kept in the handoff record — that its sender does not wait on.
-   * Resolves once the turn reaches the engine; a refusal before that (spend cap,
-   * session stopped) rejects so the inbox queues the message instead. A failure
-   * after it belongs to the turn and is recorded with it.
-   */
-  private _deliverInboxTurn(name: string, text: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      let dispatched = false;
-      this._sendTurn(name, text, {}, () => {
-        dispatched = true;
-        resolve();
-      }).then(
-        () => resolve(),
-        (err: Error) => {
-          if (!dispatched) reject(err);
-          else this.logger.warn(`[SessionManager] inbox turn on '${name}' failed: ${err.message}`);
-        },
-      );
-    });
-  }
-
-  async sessionSendTo(
-    from: string,
-    to: string,
-    message: string,
-    summary?: string,
-  ): Promise<{ delivered: boolean; queued: boolean }> {
-    return this._inbox.sendTo(from, to, message, this._sessionLookup, summary, (name, err) => {
-      this.logger.error(`Broadcast delivery to '${name}' failed:`, err.message);
-    });
-  }
-
-  sessionInbox(name: string, unreadOnly = true): InboxMessage[] {
-    return this._inbox.inbox(name, unreadOnly);
-  }
-
-  async sessionDeliverInbox(name: string): Promise<number> {
-    return this._inbox.deliverInbox(name, this._sessionLookup);
-  }
-
-  // ─── Ultraplan ────────────────────────────────────────────────────────
-  //
-  // A one-node workflow. What is gone: a `Map` of results, and an inline
-  // 30-minute timer that doubled as the timeout — a plan still running when the
-  // TTL fired was rewritten as `error: 'Timed out (TTL expired)'` and then
-  // deleted, so a long plan could be destroyed by its own eviction timer. The
-  // node's `timeoutMs` is the timeout now, and the record does not expire.
-
-  private _kernel: RunKernel | null = null;
-  /**
-   * Deferreds resolved by the `autoloop` node once its engine is up, so
-   * `autoloopStart` can return the Planner session name the caller expects
-   * without polling.
-   */
-  /**
-   * Deferreds resolved by the `autoloop` node once its engine is up.
-   *
-   * Keyed by the start's tag rather than its run id. A run id gets reused — a
-   * start that failed frees it for a retry — so keying on the id let a dying
-   * start settle, or clear, the retry's deferred instead of its own, and the
-   * retry then waited forever for a signal with nowhere to land.
-   */
-  private _autoloopReady = new Map<
-    string,
-    { resolve: (v: { plannerSession: string; state: AutoloopState }) => void; reject: (e: Error) => void }
-  >();
-  /**
-   * Run ids with a start in flight — the window between "run created" and
-   * "engine up". Deleting inside it would drop the run while its Planner
-   * session is still being created, orphaning a session that finishes a moment
-   * later with nothing pointing at it.
-   */
-  private _autoloopStarting = new Map<string, string>();
-  /** Latest role selection per run, published into the node payload. */
-  private _autoloopSelection = new Map<string, unknown>();
-  /** Per-run checkpoint refreshers, registered by the autoloop node executor. */
-  private _autoloopPublishers = new Map<string, () => boolean>();
-
-  async ultraplanStart(
-    task: string,
-    opts?: { model?: string; cwd?: string; timeout?: number },
-  ): Promise<UltraplanResult> {
-    const runId = `ultraplan-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
-    const cwd = opts?.cwd || process.cwd();
-    const record = await this.kernel.start(
-      legacyUltraplanWorkflow({
-        task,
-        cwd,
-        model: opts?.model || 'opus',
-        timeoutMs: opts?.timeout || ULTRAPLAN_TIMEOUT_MS,
-      }),
-      { runId, cwd },
-    );
-    return toUltraplanResult(record, undefined);
-  }
-
-  ultraplanStatus(id: string): UltraplanResult | undefined {
-    const record = loadRun(id);
-    if (!record || record.workflow !== 'ultraplan') return undefined;
-    // Read the plan from the node artifact, not the record's preview: a plan is
-    // routinely longer than the inline cap, and returning a truncated one would
-    // quietly hand back a broken deliverable.
-    return toUltraplanResult(record, readNodeOutput(id, LEGACY_NODE));
-  }
-
-  // ─── Ultrareview ──────────────────────────────────────────────────────
-
-  // No map and no poller. Ultrareview used to hold its results in a `Map`, then
-  // `setInterval` every 5 seconds asking the fan-out whether it had finished —
-  // which meant its correctness depended on the fan-out's 30-minute eviction
-  // timer: evict first and the poll threw, the interval was cleared, and the
-  // review stayed `running` forever. It is one run now, and there is nothing to
-  // poll.
-  async ultrareviewStart(
-    cwd: string,
-    opts?: {
-      agentCount?: number;
-      maxDurationMinutes?: number;
-      model?: string;
-      focus?: string;
-      engines?: EngineType[];
-    },
-  ): Promise<UltrareviewResult> {
-    // Every reviewer runs read-only (see below). A custom reviewer has no config
-    // to start from, so it is turned away here instead of failing one reviewer
-    // at a time. (grok was turned away too until its read-only mode moved onto
-    // grok's OS sandbox.) An ACP agent cannot be held read-only at all: its tools
-    // run inside the agent, so the session would refuse to start.
-    if ((opts?.engines ?? []).includes('custom')) {
-      throw new Error(
-        'ultrareview cannot use custom: reviewers run read-only, which a custom engine cannot be configured for here',
-      );
-    }
-    if ((opts?.engines ?? []).includes('acp')) {
-      throw new Error('ultrareview cannot use acp: reviewers run read-only, which an ACP agent cannot be held to');
-    }
-    const id = `ultrareview-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const agentCount = Math.min(20, Math.max(1, opts?.agentCount || 5));
-
-    const result: UltrareviewResult = {
-      id,
-      status: 'running',
-      councilId: '',
-      agentCount,
-      startTime: new Date().toISOString(),
-    };
-
-    // Build reviewer agents
-    const reviewAngles = [
-      {
-        name: 'SecurityReviewer',
-        emoji: '🔒',
-        persona:
-          'You are a security expert. Focus on: injection vulnerabilities, auth flaws, data exposure, OWASP top 10, secrets in code.',
-      },
-      {
-        name: 'LogicReviewer',
-        emoji: '🧠',
-        persona:
-          'You are a logic analyst. Focus on: off-by-one errors, race conditions, null/undefined handling, edge cases, incorrect assumptions.',
-      },
-      {
-        name: 'PerformanceReviewer',
-        emoji: '⚡',
-        persona:
-          'You are a performance engineer. Focus on: O(n^2) loops, memory leaks, unnecessary allocations, missing caching, N+1 queries.',
-      },
-      {
-        name: 'APIReviewer',
-        emoji: '🔌',
-        persona:
-          'You are an API design reviewer. Focus on: inconsistent interfaces, missing validation, error handling gaps, backwards compatibility.',
-      },
-      {
-        name: 'TestReviewer',
-        emoji: '🧪',
-        persona:
-          'You are a test coverage analyst. Focus on: untested code paths, missing edge case tests, flaky test patterns, assertion quality.',
-      },
-      {
-        name: 'TypeReviewer',
-        emoji: '📐',
-        persona:
-          'You are a type safety reviewer. Focus on: any casts, unsafe assertions, missing null checks, generic misuse, type narrowing gaps.',
-      },
-      {
-        name: 'ConcurrencyReviewer',
-        emoji: '🔀',
-        persona:
-          'You are a concurrency expert. Focus on: race conditions, deadlocks, shared state mutations, async error handling, promise leaks.',
-      },
-      {
-        name: 'ErrorReviewer',
-        emoji: '💥',
-        persona:
-          'You are an error handling reviewer. Focus on: swallowed errors, missing try/catch, unhelpful error messages, crash-on-startup paths.',
-      },
-      {
-        name: 'DependencyReviewer',
-        emoji: '📦',
-        persona:
-          'You are a dependency auditor. Focus on: outdated packages, known CVEs, unnecessary dependencies, license issues.',
-      },
-      {
-        name: 'ReadabilityReviewer',
-        emoji: '📖',
-        persona:
-          'You are a readability reviewer. Focus on: unclear naming, complex functions, missing context, dead code, confusing control flow.',
-      },
-      {
-        name: 'DataReviewer',
-        emoji: '💾',
-        persona:
-          'You are a data integrity reviewer. Focus on: data validation, schema mismatches, migration issues, encoding problems, data loss paths.',
-      },
-      {
-        name: 'ConfigReviewer',
-        emoji: '⚙️',
-        persona:
-          'You are a configuration reviewer. Focus on: hardcoded values, missing env vars, insecure defaults, missing fallbacks.',
-      },
-      {
-        name: 'ScalabilityReviewer',
-        emoji: '📈',
-        persona:
-          'You are a scalability reviewer. Focus on: single points of failure, stateful bottlenecks, missing pagination, unbounded growth.',
-      },
-      {
-        name: 'DocReviewer',
-        emoji: '📝',
-        persona:
-          'You are a documentation reviewer. Focus on: outdated docs, missing API docs, misleading comments, undocumented behavior.',
-      },
-      {
-        name: 'A11yReviewer',
-        emoji: '♿',
-        persona:
-          'You are an accessibility reviewer. Focus on: missing ARIA labels, keyboard navigation, color contrast, screen reader support.',
-      },
-      {
-        name: 'I18nReviewer',
-        emoji: '🌍',
-        persona:
-          'You are an i18n reviewer. Focus on: hardcoded strings, locale handling, date/number formatting, RTL support.',
-      },
-      {
-        name: 'NetworkReviewer',
-        emoji: '🌐',
-        persona:
-          'You are a network reviewer. Focus on: missing timeouts, retry logic, connection pooling, request size limits.',
-      },
-      {
-        name: 'AuthReviewer',
-        emoji: '🔑',
-        persona:
-          'You are an auth reviewer. Focus on: token handling, session management, CSRF protection, permission checks.',
-      },
-      {
-        name: 'CryptoReviewer',
-        emoji: '🔐',
-        persona:
-          'You are a cryptography reviewer. Focus on: weak algorithms, key management, random number generation, hash collisions.',
-      },
-      {
-        name: 'MemoryReviewer',
-        emoji: '🧹',
-        persona:
-          'You are a memory reviewer. Focus on: memory leaks, circular references, large object retention, stream handling.',
-      },
-    ];
-
-    const maxMinutes = Math.min(25, Math.max(5, opts?.maxDurationMinutes || 10));
-    const focus = opts?.focus || 'Find bugs, security issues, and code quality problems';
-    const reviewInstruction =
-      `# Code Review Task\n\nReview the codebase in this project. ${focus}.\n\n` +
-      `Examine the code from your specialty angle and report bugs found with file paths and line numbers.`;
-
-    // Cross-engine review: round-robin the requested engines across reviewers
-    // (default claude-only — unchanged behavior). Each reviewer's persona is
-    // its prompt; per-agent failures are isolated by the fan-out runner.
-    const engines = opts?.engines?.length ? opts.engines : (['claude'] as EngineType[]);
-    const agents: FanoutAgentSpec[] = reviewAngles.slice(0, agentCount).map((a, i) => ({
-      name: a.name,
-      engine: engines[i % engines.length],
-      model: opts?.model,
-      prompt: `${a.persona}\n\n${reviewInstruction}`,
-      // Review is read-only: reviewers analyse and report without modifying the
-      // very code they review. Unlike council, fan-out shares the project dir —
-      // there is no worktree to contain an edit — so this has to hold on every
-      // engine. `plan` reaches only the engines with a plan mode (Claude, Grok);
-      // `sandboxMode: 'read-only'` is the engine-agnostic setting, which codex,
-      // agy and opencode map to their own read-only modes. Before it was set, a
-      // codex reviewer ran workspace-write.
-      permissionMode: 'plan',
-      sandboxMode: 'read-only',
-    }));
-
-    const runId = id;
-    await this.kernel.start(
-      legacyFanoutWorkflow({
-        name: 'ultrareview',
-        task: reviewInstruction,
-        cwd,
-        // Each reviewer's own prompt and `permissionMode: 'plan'` travel with it.
-        // They were being dropped, so every reviewer got the shared task under
-        // `bypassPermissions` — a read-only review that could edit the code.
-        agents,
-        synthesize: true,
-        // The synthesiser reads the reviewers' text, not the code, and it shares
-        // the project directory — so it is held to the same read-only rule. It
-        // was not, which meant an ultrareview could still write through its
-        // final pass.
-        synthesisPermissionMode: 'plan',
-        maxTurnsPerAgent: 20,
-        timeoutMs: maxMinutes * 60 * 1000,
-      }),
-      { runId, cwd },
-    );
-    // `councilId` is kept for the UltrareviewResult contract; it holds the run
-    // id, which is also the fan-out id — they are the same run now.
-    result.councilId = runId;
-    return result;
-  }
-
-  ultrareviewStatus(id: string): UltrareviewResult | undefined {
-    const record = loadRun(id);
-    if (!record || record.workflow !== 'ultrareview') return undefined;
-    const data = record.nodes[LEGACY_NODE]?.data as FanoutNodeData | undefined;
-    return toUltrareviewResult(record, joinFindings(data));
-  }
-
-  // ─── Autoloop (three-agent architecture) ───────────────────────────
-
-  // No map, no registry file, and no start/delete fences.
-  //
-  // What used to live here: `autoloops`, holding the live runner and dispatcher;
-  // `_deletingAutoloops` and `_startingAutoloops`, two `Set`s that existed only
-  // because a start and a delete could race each other over that map; and four
-  // bespoke helpers over `~/.claw-orchestrator/autoloop-registry.jsonl` for
-  // cross-process listing. A run has exactly one owner now, run ids collide in
-  // the run store rather than in a map that only saw this process, and the
-  // record is the registry.
-
-  /**
-   * Build and start the Planner/Coder/Reviewer engine for a run.
-   *
-   * This is everything `autoloopStart` used to be except the bookkeeping: the
-   * `autoloops` map and the private JSONL registry are gone, and the kernel owns
-   * the lifecycle. Called from the `autoloop` node executor, which holds the
-   * returned objects for as long as the loop runs.
-   */
-  /**
-   * Resolve until the loop stops.
-   *
-   * The runner is an event emitter, not a promise: it settles when a
-   * `terminate` envelope is drained or the phase-error circuit trips. Cancelling
-   * the run stops it too, which is what makes `workflow_cancel` work on an
-   * autoloop.
-   */
-  private _awaitAutoloopExit(handle: AutoloopHandle, signal: { aborted: boolean }): Promise<void> {
-    return new Promise<void>((resolve) => {
-      const runner = handle.runner as unknown as {
-        state: AutoloopState;
-        on(event: string, fn: () => void): void;
-        off(event: string, fn: () => void): void;
-        stop(): void;
-      };
-      const done = (): boolean => runner.state.status === 'terminated' || runner.state.status === 'crashed';
-      if (done()) return resolve();
-      const check = (): void => {
-        if (done() || signal.aborted) {
-          runner.off('state', check);
-          clearInterval(poll);
-          if (signal.aborted) {
-            // Cancelling a run has to tear the loop down the way a stop does.
-            // Without this the three persistent agents keep running and their
-            // session names stay claimed, so the run cannot be restarted — the
-            // failure looks like "session name already in use" a long way from
-            // its cause.
-            runner.stop();
-            void handle.dispatcher.shutdown('cancelled').catch(() => undefined);
-          }
-          resolve();
-        }
-      };
-      runner.on('state', check);
-      // The runner emits on state changes, but a cancel arrives out of band and
-      // a crashed loop may emit nothing at all, so poll as the backstop.
-      const poll = setInterval(check, 1000);
-      if (typeof poll.unref === 'function') poll.unref();
-    });
-  }
-
-  private async _bootAutoloop(opts: {
-    runId: string;
-    workspace: string;
-    plannerPromptPath?: string;
-    plannerEngine?: EngineType;
-    plannerModel?: string;
-    plannerEffort?: EffortLevel;
-    plannerCustomEngine?: CustomEngineConfig;
-    coderEngine?: EngineType;
-    coderModel?: string;
-    coderEffort?: EffortLevel;
-    coderCustomEngine?: CustomEngineConfig;
-    reviewerEngine?: EngineType;
-    reviewerModel?: string;
-    reviewerEffort?: EffortLevel;
-    reviewerCustomEngine?: CustomEngineConfig;
-    sendTimeoutMs?: number;
-    activityLeaseMs?: number;
-    autoloopHardTimeoutMs?: number;
-    /** Internal restart marker: a failed timeout migration must not append a
-     *  cleanup decision or purge the resumable session registry. Never stored. */
-    _resumeTimeoutMigration?: boolean;
-    /** In-memory commit barrier for a prepared append-only migration record. */
-    _commitTimeoutMigration?: () => void;
-    /** Internal fresh-boot marker from kernel visits===1. Never stored. */
-    _freshStart?: boolean;
-    /** Validated accepted-chat fields from the stored checkpoint. Never stored as config. */
-    _restoredInput?: AutoloopInputSnapshot;
-  }): Promise<{
-    runner: AutoloopRunner;
-    dispatcher: ClaudeAgentDispatcher;
-    ledgerDir: string;
-    pushPolicy: PushPolicy;
-    abort: () => void;
-    afterPublishReconcile: () => Promise<void>;
-  }> {
-    const plannerEngine = validateAutoloopRole('planner', opts.plannerEngine, opts.plannerCustomEngine);
-    const coderEngine = validateAutoloopRole('coder', opts.coderEngine, opts.coderCustomEngine);
-    const reviewerEngine = validateAutoloopRole('reviewer', opts.reviewerEngine, opts.reviewerCustomEngine);
-    validateAutoloopEffort('planner', opts.plannerEffort);
-    validateAutoloopEffort('coder', opts.coderEffort);
-    validateAutoloopEffort('reviewer', opts.reviewerEffort);
-    for (const role of ['planner', 'coder', 'reviewer'] as const) {
-      const sessionName = `autoloop-${opts.runId}-${role}`;
-      if (this.sessions.has(sessionName) || this._pendingSessions.has(sessionName)) {
-        throw new Error(`Autoloop session name '${sessionName}' is already in use`);
-      }
-    }
-    const ledgerDir = path.join(opts.workspace, 'tasks', opts.runId);
-    if (opts._freshStart === true) {
-      applyAutoloopFreshStartBoundary(opts.workspace, opts.runId, { invalidRunId: 'refuse' });
-    }
-    if (!fs.existsSync(ledgerDir)) {
-      fs.mkdirSync(ledgerDir, { recursive: true });
-    }
-    // Non-fresh boots: restore typed progress from the contiguous closed ledger
-    // prefix before any dispatcher/runner/session work. Refusal throws here so
-    // no Planner start or checkpoint publish occurs.
-    let closedLedgerRestore: ClosedLedgerRestore | null = null;
-    if (opts._freshStart !== true) {
-      closedLedgerRestore = readClosedLedgerRestore(ledgerDir);
-    }
-    // Per-run policy object — mutable so Planner's update_push_policy is visible
-    // to the runner without re-wiring.
-    const pushPolicy: PushPolicy = JSON.parse(JSON.stringify(DEFAULT_PUSH_POLICY)) as PushPolicy;
-    const runId = opts.runId;
-    let runnerRef: AutoloopRunner | null = null;
-    let dispatcherRef: ClaudeAgentDispatcher | null = null;
-    const dispatcherConfig: ClaudeAgentDispatcherConfig = {
-      manager: this,
-      runId: opts.runId,
-      workspace: opts.workspace,
-      plannerPromptPath: opts.plannerPromptPath,
-      plannerEngine,
-      plannerModel: opts.plannerModel,
-      plannerEffort: opts.plannerEffort,
-      plannerCustomEngine: opts.plannerCustomEngine,
-      coderEngine,
-      coderModel: opts.coderModel,
-      coderEffort: opts.coderEffort,
-      coderCustomEngine: opts.coderCustomEngine,
-      reviewerEngine,
-      reviewerModel: opts.reviewerModel,
-      reviewerEffort: opts.reviewerEffort,
-      reviewerCustomEngine: opts.reviewerCustomEngine,
-      sendTimeoutMs: opts.sendTimeoutMs,
-      suppressFailedStartAudit: opts._resumeTimeoutMigration,
-      logger: this.logger,
-      pushPolicyRef: pushPolicy,
-      onSpawnSubagents: async (args) => {
-        this.logger.info?.(`[autoloop/${runId}] spawn_subagents starting Coder + Reviewer sessions`);
-        await dispatcherRef?.spawnSubagents(args);
-        runnerRef?.markSubagentsSpawned();
-      },
-      onRoleSelectionChanged: async (selection) => {
-        // Used to write a row into a private append-only registry file. The run
-        // record is the registry now, so this just refreshes the published
-        // payload the `autoloop_status` projection reads.
-        this._autoloopSelection.set(runId, selection);
-        this._autoloopPublishers.get(runId)?.();
-      },
-    };
-    const dispatcher = new ClaudeAgentDispatcher(dispatcherConfig);
-    dispatcherRef = dispatcher;
-    const runner = new AutoloopRunner({
-      run_id: opts.runId,
-      workspace: opts.workspace,
-      ledger_dir: ledgerDir,
-      persistCheckpoint: () => {
-        const publish = this._autoloopPublishers.get(runId);
-        return publish ? publish() : false;
-      },
-      push_policy: pushPolicy,
-      notifyUser: async (level: PushLevel, summary: string, detail, channel: PushChannel) => {
-        const result = await notifyUserFallbackChain({
-          level,
-          summary,
-          detail,
-          channel,
-          logger: this.logger,
-        });
-        appendPushLog(ledgerDir, {
-          ts: new Date().toISOString(),
-          level,
-          summary,
-          detail,
-          channel_requested: channel,
-          channel_used: result.channel_used,
-        });
-        this.logger.info?.(
-          `[autoloop/${runId}] push level=${level} channel=${channel}→${result.channel_used} summary="${summary.slice(0, 80)}"`,
-        );
-      },
-      dispatcher,
-      sendTimeoutMs: opts.sendTimeoutMs,
-      activityLeaseMs: opts.activityLeaseMs,
-      autoloopHardTimeoutMs: opts.autoloopHardTimeoutMs,
-    });
-    // Background resume/deadline/stall paths emit 'error' after a void catch.
-    // Without a listener, Node turns that into an unhandled rejection.
-    runner.on('error', (err: unknown) => {
-      this.logger.error?.(`[autoloop/${runId}] background runner task failed: ${boundedErrorReason(err)}`);
-    });
-    runnerRef = runner;
-    if (closedLedgerRestore) {
-      runner.state.iter = closedLedgerRestore.iter;
-      runner.state.metric_history = closedLedgerRestore.metric_history.slice();
-    }
-    if (opts._restoredInput) runner.loadRestoredInput(opts._restoredInput);
-    try {
-      await runner.start();
-      // A reconstructed migration becomes externally visible only after its
-      // Planner is ready and its prepared audit append has committed. Keeping
-      // this inside the startup try makes an append failure follow the same
-      // cleanup path as any other failed resume.
-      opts._commitTimeoutMigration?.();
-    } catch (err) {
-      try {
-        await dispatcher.shutdown('start-failed', {
-          purge: !opts._resumeTimeoutMigration,
-        });
-      } catch (cleanupErr) {
-        this.logger.warn?.(`[autoloop/${runId}] cleanup after failed start failed: ${(cleanupErr as Error).message}`);
-      }
-      runner.stop();
-      throw err;
-    }
-    // Committed-iteration recovery runs after publisher registration, the
-    // initial-publish check and notice reconciliation (see afterPublishReconcile
-    // in makeAutoloopExecutor) — never inside boot before that gate.
-    return {
-      runner,
-      dispatcher,
-      ledgerDir,
-      pushPolicy,
-      abort: () => runner.markCancelledByKernel(),
-      afterPublishReconcile: () =>
-        this._recoverCommittedCoderIteration(opts.workspace, ledgerDir, runId, runner, dispatcher),
-    };
-  }
-
-  /**
-   * If the durable ledger has a committed Coder iteration with no Reviewer
-   * verdict, and HEAD still names that iter, deliver it to Reviewer once.
-   * Git failure or a subject mismatch leaves this resume as a Planner-only boot.
-   */
-  private async _recoverCommittedCoderIteration(
-    workspace: string,
-    ledgerDir: string,
-    runId: string,
-    runner: AutoloopRunner,
-    dispatcher: ClaudeAgentDispatcher,
-  ): Promise<void> {
-    const iterRoot = path.join(ledgerDir, 'iter');
-    if (!fs.existsSync(iterRoot)) return;
-    const iters = fs
-      .readdirSync(iterRoot)
-      .filter((name) => /^\d+$/.test(name))
-      .map((name) => Number(name));
-    if (iters.length === 0) return;
-    const n = Math.max(...iters);
-    const artifacts = ['directive.json', 'eval_output.json', 'coder_summary.txt', 'diff.patch'];
-    const iterDir = path.join(iterRoot, String(n));
-    if (artifacts.some((name) => !fs.existsSync(path.join(iterDir, name)))) return;
-    if (fs.existsSync(path.join(iterDir, 'verdict.json'))) return;
-    for (let i = 0; i < n; i++) {
-      if (!fs.existsSync(path.join(iterRoot, String(i), 'verdict.json'))) return;
-    }
-    let subject: string;
-    try {
-      subject = execFileSync('git', ['-C', workspace, 'log', '-1', '--format=%s'], {
-        encoding: 'utf8',
-      }).trim();
-    } catch {
-      return;
-    }
-    if (!subject.startsWith(`autoloop/iter-${n}:`)) return;
-
-    this.logger.info?.(`[autoloop/${runId}] recovering committed iter ${n} into Reviewer`);
-    await dispatcher.ensureReviewerForCommittedRecovery();
-    // Keep a reconciled chat_notice_pending pause so Planner-bound follow-ups
-    // park until the notice is recorded; live spawn_subagents stays unchanged.
-    runner.markSubagentsSpawned({ preservePause: true });
-    runner.state.iter = n;
-    // Queue only — never await the physical Reviewer turn. Readiness and the
-    // cancellation observer must install before any model transport settles.
-    void runner
-      .send(
-        AutoloopMsg.reviewRequest(n, {
-          iter: n,
-          ledger_path: ledgerDir,
-          prior_metrics: runner.state.metric_history.slice(-10),
-        }),
-      )
-      .catch((err: unknown) => {
-        this.logger.warn?.(
-          `[autoloop/${runId}] recovered review_request failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
-  }
-
-  /**
-   * Start a v2 autoloop in chat mode. Creates the Planner persistent session,
-   * returns the run handle. Coder/Reviewer are NOT started until S3's
-   * spawn_subagents tool is called.
-   *
-   * The run is a kernel run whose single `autoloop` node holds the loop for as
-   * long as it lives. That is what replaced the `autoloops` map, the
-   * `autoloop-registry.jsonl` file with its four bespoke read/write helpers, and
-   * the two `Set`s that fenced start against delete: a run has one owner now,
-   * and `runId` collisions are refused by the run store rather than by a map
-   * lookup that only saw this process.
-   */
-  async autoloopStart(opts: {
-    runId: string;
-    workspace: string;
-    plannerPromptPath?: string;
-    plannerEngine?: EngineType;
-    plannerModel?: string;
-    plannerEffort?: EffortLevel;
-    plannerCustomEngine?: CustomEngineConfig;
-    coderEngine?: EngineType;
-    coderModel?: string;
-    coderEffort?: EffortLevel;
-    coderCustomEngine?: CustomEngineConfig;
-    reviewerEngine?: EngineType;
-    reviewerModel?: string;
-    reviewerEffort?: EffortLevel;
-    reviewerCustomEngine?: CustomEngineConfig;
-    sendTimeoutMs?: number;
-    activityLeaseMs?: number;
-    autoloopHardTimeoutMs?: number;
-  }): Promise<{ runId: string; plannerSession: string; state: AutoloopState }> {
-    // Fail before the run directory exists, so a rejected start leaves nothing.
-    validateAutoloopTimeoutConfig({
-      sendTimeoutMs: opts.sendTimeoutMs,
-      activityLeaseMs: opts.activityLeaseMs,
-      autoloopHardTimeoutMs: opts.autoloopHardTimeoutMs,
-    });
-    validateAutoloopRole('planner', opts.plannerEngine, opts.plannerCustomEngine);
-    validateAutoloopRole('coder', opts.coderEngine, opts.coderCustomEngine);
-    validateAutoloopRole('reviewer', opts.reviewerEngine, opts.reviewerCustomEngine);
-    validateAutoloopEffort('planner', opts.plannerEffort);
-    validateAutoloopEffort('coder', opts.coderEffort);
-    validateAutoloopEffort('reviewer', opts.reviewerEffort);
-    for (const role of ['planner', 'coder', 'reviewer'] as const) {
-      const sessionName = `autoloop-${opts.runId}-${role}`;
-      if (this.sessions.has(sessionName) || this._pendingSessions.has(sessionName)) {
-        throw new Error(`Autoloop session name '${sessionName}' is already in use`);
-      }
-    }
-
-    applyAutoloopFreshStartBoundary(opts.workspace, opts.runId, { invalidRunId: 'defer' });
-
-    const tag = `${opts.runId}:${randomUUID()}`;
-    const ready = new Promise<{ plannerSession: string; state: AutoloopState }>((resolve, reject) => {
-      this._autoloopReady.set(tag, { resolve, reject });
-    });
-    this._autoloopStarting.set(tag, opts.runId);
-    // Custom-engine configs hold credentials and the spec is written to disk, so
-    // they travel in memory. Without this split, `spec.json` contained the token
-    // from `CustomEngineConfig.env` in plain text.
-    const { plannerCustomEngine, coderCustomEngine, reviewerCustomEngine, ...persistable } = opts;
-    await this.kernel.start(
-      {
-        name: 'autoloop',
-        cwd: opts.workspace,
-        nodes: [
-          {
-            id: LEGACY_NODE,
-            kind: 'autoloop',
-            workspace: opts.workspace,
-            config: persistable as Record<string, unknown>,
-          },
-        ],
-      },
-      {
-        runId: opts.runId,
-        cwd: opts.workspace,
-        tag,
-        secrets: { plannerCustomEngine, coderCustomEngine, reviewerCustomEngine },
-      },
-    );
-    try {
-      const { plannerSession, state } = await ready;
-      return { runId: opts.runId, plannerSession, state };
-    } catch (err) {
-      // A start that never came up must not leave the id claimed. The store
-      // refuses to reuse a run id, so without this a failed Planner startup
-      // would make that id permanently unusable.
-      //
-      // Tag-guarded: by the time this runs, a retry may already hold the id, and
-      // deleting it would take out the run that replaced us.
-      this.kernel.delete(opts.runId, { expectTag: tag });
-      throw err;
-    } finally {
-      this._autoloopReady.delete(tag);
-      this._autoloopStarting.delete(tag);
-    }
-  }
-
-  /**
-   * Durably accept a chat message for a live run's Planner and return the
-   * envelope to deliver. Throws, with nothing accepted, when the run cannot
-   * checkpoint it. Internal: callers pass the result to `runner.send`.
-   */
-  acceptAutoloopChat(runId: string, text: string): AnyAutoloopMessage {
-    return this._liveAutoloop(runId).runner.acceptChat(text);
-  }
-
-  /**
-   * Inject a user chat message into a v2 run's Planner. Returns the Planner's
-   * natural-language reply.
-   */
-  async autoloopChat(runId: string, text: string): Promise<{ reply: string }> {
-    const ctx = this._liveAutoloop(runId);
-    const env = this.acceptAutoloopChat(runId, text);
-    let reply = '';
-    const onReply = (...args: unknown[]) => {
-      const t = args[0];
-      if (typeof t === 'string') reply = t;
-    };
-    ctx.dispatcher.on('planner_reply', onReply);
-    try {
-      await ctx.runner.send(env);
-    } finally {
-      ctx.dispatcher.off('planner_reply', onReply);
-    }
-    return { reply };
-  }
-
-  /**
-   * The running loop for a run, or a clear reason why there is not one.
-   *
-   * Chatting with a Planner needs the live dispatcher; a run that finished or
-   * belongs to another process has a readable record and no one to talk to.
-   */
-  private _liveAutoloop(runId: string): AutoloopHandle & {
-    runner: AutoloopRunner;
-    dispatcher: ClaudeAgentDispatcher;
-  } {
-    const handle = this.kernel.handle<AutoloopHandle & { runner: AutoloopRunner; dispatcher: ClaudeAgentDispatcher }>(
-      runId,
-      LEGACY_NODE,
-    );
-    if (handle) return handle;
-    const record = loadRun(runId);
-    if (!record || record.workflow !== 'autoloop') throw new Error(`Autoloop run '${runId}' not found`);
-    throw new Error(
-      `Autoloop run '${runId}' is ${record.state} and not running in this process — resume it before chatting`,
-    );
-  }
-
-  autoloopStatus(runId: string): AutoloopState | undefined {
-    const live = this.kernel.handle<AutoloopHandle>(runId, LEGACY_NODE)?.runner.state;
-    if (live) return live;
-    // Not running here. The record still holds the last state the loop
-    // published, so a historical run opens with its real iteration count and
-    // workspace instead of the all-zero stub the registry fallback produced.
-    const record = loadRun(runId);
-    if (!record || record.workflow !== 'autoloop') return undefined;
-    return autoloopStateFromRecord(record);
-  }
-
-  autoloopList(): AutoloopState[] {
-    return this.kernel
-      .list({ workflow: 'autoloop' })
-      .map((r) => this.autoloopStatus(r.runId))
-      .filter((s): s is AutoloopState => Boolean(s));
-  }
-
-  async autoloopResetAgent(
-    runId: string,
-    agent: 'planner' | 'coder' | 'reviewer',
-    opts: { force?: boolean; eagerRestart?: boolean } = {},
-  ): Promise<boolean> {
-    const ctx = this.kernel.handle<AutoloopHandle & { dispatcher: ClaudeAgentDispatcher }>(runId, LEGACY_NODE);
-    if (!ctx) return false;
-    await ctx.dispatcher.resetAgent(agent, opts);
-    return true;
-  }
-
-  async autoloopStop(runId: string, reason = 'user-stop'): Promise<boolean> {
-    const ctx = this.kernel.handle<AutoloopHandle & { runner: AutoloopRunner }>(runId, LEGACY_NODE);
-    if (!ctx) return false;
-    // Soft stop: a terminate envelope, so the three persistent agents shut down
-    // and the persisted sessions survive for a later resume. The node's exit
-    // watcher sees the status change and lets the run finish on its own.
-    await ctx.runner.send(AutoloopMsg.terminate(ctx.runner.state.iter, { reason }));
-    return true;
-  }
-
-  /**
-   * Re-attach a terminated run that lives in the registry but not in this
-   * process's in-memory map. Re-creates dispatcher + runner with the same
-   * run_id / workspace; ensurePlanner will pick up the Planner's claudeSessionId
-   * from persistedSessions (kept on disk because dispatcher.shutdown was
-   * called with keepPersisted) and Claude will resume the prior conversation.
-   *
-   * Returns the new in-memory state. Throws if the registry has no record
-   * of this run.
-   *
-   * Note: if persistedSessions for the planner is empty (older run that
-   * pre-dates this feature, OR the run was explicitly deleted), Claude will
-   * start a fresh session with the same system prompt — chat memory from
-   * Claude's own context is lost, but the chat.jsonl history we now persist
-   * is still served via /autoloop/<id>/chat_history so the dashboard can
-   * replay the conversation visually.
-   */
-  /**
-   * Which roles of a stored autoloop run need a custom-engine config before it
-   * can be resumed.
-   *
-   * Custom-engine configs are never persisted, so a resume has to be given them
-   * again — and a caller that cannot find out which roles need one can only
-   * guess. The dashboard's Resume button used to send an empty body
-   * unconditionally, which meant a custom-engine run could be resumed from the
-   * library and from the HTTP API but not from the UI that offers the button.
-   *
-   * Returns role names only. Nothing here is sensitive: the engine kind is
-   * already in `spec.json`, and the answer is a list of roles, not credentials.
-   */
-  autoloopResumeRequirements(runId: string): { runId: string; rolesNeedingCustomEngine: AutoloopRoleName[] } {
-    const record = loadRun(runId);
-    if (!record || record.workflow !== 'autoloop') throw new Error(`Autoloop run '${runId}' not found`);
-    const config = (record.spec.nodes.find((n) => n.id === LEGACY_NODE) as { config?: Record<string, unknown> })
-      ?.config;
-    const roles: AutoloopRoleName[] = [];
-    for (const role of ['planner', 'coder', 'reviewer'] as AutoloopRoleName[]) {
-      if (config?.[`${role}Engine`] === 'custom') roles.push(role);
-    }
-    return { runId, rolesNeedingCustomEngine: roles };
-  }
-
-  async autoloopResume(
-    runId: string,
-    opts: {
-      plannerCustomEngine?: CustomEngineConfig;
-      coderCustomEngine?: CustomEngineConfig;
-      reviewerCustomEngine?: CustomEngineConfig;
-      /** Optional I4 migration. Omission preserves the historical resume path. */
-      sendTimeoutMs?: number;
-      /** Guards the exact I3 logical dispatch being advanced, when supplied. */
-      pendingDispatchId?: string;
-    } = {},
-  ): Promise<AutoloopState> {
-    const hasTimeoutIncrease = opts.sendTimeoutMs !== undefined;
-    if (!hasTimeoutIncrease && opts.pendingDispatchId !== undefined) {
-      throw new Error('pendingDispatchId requires a sendTimeoutMs increase');
-    }
-    if (
-      opts.pendingDispatchId !== undefined &&
-      (typeof opts.pendingDispatchId !== 'string' || opts.pendingDispatchId.length === 0)
-    ) {
-      throw new Error('pendingDispatchId must be a non-empty string');
-    }
-
-    const live = this.kernel.handle<AutoloopHandle & { runner: AutoloopRunner; dispatcher: ClaudeAgentDispatcher }>(
-      runId,
-      LEGACY_NODE,
-    );
-    if (live) {
-      if (!hasTimeoutIncrease) {
-        // Ordinary and activity-lease pauses have no uncertain in-flight
-        // dispatch. A pending send timeout stays the historical no-op until
-        // an explicit timeout increase names that dispatch.
-        if (live.runner.state.status === 'paused' && live.runner.state.pending_dispatch === null) {
-          live.runner.resumePaused();
-          this._autoloopPublishers.get(runId)?.();
-        }
-        return live.runner.state;
-      }
-
-      const pending = live.runner.state.pending_dispatch;
-      if (live.runner.state.status !== 'paused' || !pending) {
-        throw new Error(`Autoloop run '${runId}' is not awaiting a recoverable send timeout`);
-      }
-      if (opts.pendingDispatchId === undefined) {
-        throw new Error(`pendingDispatchId is required to resume timed-out dispatch '${pending.dispatch_id}'`);
-      }
-      const current = live.dispatcher.effectiveSendTimeoutMs;
-      validateSendTimeoutIncrease(opts.sendTimeoutMs, current);
-      if (opts.pendingDispatchId !== undefined && opts.pendingDispatchId !== pending.dispatch_id) {
-        throw new Error(
-          `pending dispatch '${opts.pendingDispatchId}' does not match current dispatch '${pending.dispatch_id}'`,
-        );
-      }
-
-      // The checks above and the three operations below are synchronous. Audit
-      // first, so an append failure leaves both the dispatcher and runner
-      // untouched; after that no asynchronous work can swap the pending id.
-      appendSendTimeoutMigration(live.runner.state.workspace, {
-        runId,
-        field: 'sendTimeoutMs',
-        oldValue: current,
-        newValue: opts.sendTimeoutMs,
-        reason: 'recoverable_send_timeout_resume',
-        pendingDispatchId: pending.dispatch_id,
-      });
-      live.dispatcher.increaseSendTimeoutMs(opts.sendTimeoutMs);
-      if (!live.runner.resumeTimedOutDispatch(pending.dispatch_id)) {
-        throw new Error(`Autoloop run '${runId}' pending dispatch changed during resume`);
-      }
-      this._autoloopPublishers.get(runId)?.();
-      return live.runner.state;
-    }
-
-    const record = loadRun(runId);
-    if (!record || record.workflow !== 'autoloop') throw new Error(`Autoloop run '${runId}' not found`);
-    const config = (record.spec.nodes.find((n) => n.id === LEGACY_NODE) as { config?: Record<string, unknown> })
-      ?.config;
-    if (!config) throw new Error(`Autoloop run '${runId}' has no stored configuration to restart from`);
-
-    // Validate the full restart configuration before touching anything. The
-    // spec is the immutable record of how the run was started, so a resume
-    // reproduces it exactly instead of reconstructing it from a registry row
-    // whose older versions omitted the engine fields entirely.
-    validateAutoloopRole('planner', config.plannerEngine as EngineType | undefined, opts.plannerCustomEngine);
-    validateAutoloopRole('coder', config.coderEngine as EngineType | undefined, opts.coderCustomEngine);
-    validateAutoloopRole('reviewer', config.reviewerEngine as EngineType | undefined, opts.reviewerCustomEngine);
-    validateAutoloopEffort('planner', config.plannerEffort as EffortLevel | undefined);
-    validateAutoloopEffort('coder', config.coderEffort as EffortLevel | undefined);
-    validateAutoloopEffort('reviewer', config.reviewerEffort as EffortLevel | undefined);
-
-    const workspace = typeof config.workspace === 'string' ? config.workspace : record.cwd;
-    const storedContext = readStoredAutoloopResumeContext(workspace, runId, config.sendTimeoutMs);
-    const nodeState = (record.nodes[LEGACY_NODE]?.data as { state?: AutoloopState } | undefined)?.state;
-    const recordCarriesPending = nodeState
-      ? Object.prototype.hasOwnProperty.call(nodeState, 'pending_dispatch')
-      : false;
-    const pending = recordCarriesPending
-      ? isSendTimeoutPayload(nodeState?.pending_dispatch)
-        ? nodeState.pending_dispatch
-        : null
-      : storedContext.pendingDispatch;
-
-    if (hasTimeoutIncrease && pending && opts.pendingDispatchId === undefined) {
-      throw new Error(`pendingDispatchId is required to resume timed-out dispatch '${pending.dispatch_id}'`);
-    }
-    if (opts.pendingDispatchId !== undefined) {
-      if (!pending) {
-        throw new Error(`Autoloop run '${runId}' has no pending dispatch to match '${opts.pendingDispatchId}'`);
-      }
-      if (opts.pendingDispatchId !== pending.dispatch_id) {
-        throw new Error(
-          `pending dispatch '${opts.pendingDispatchId}' does not match stored dispatch '${pending.dispatch_id}'`,
-        );
-      }
-    }
-
-    const nextSendTimeoutMs = opts.sendTimeoutMs ?? storedContext.effectiveSendTimeoutMs;
-    if (hasTimeoutIncrease) validateSendTimeoutIncrease(nextSendTimeoutMs, storedContext.effectiveSendTimeoutMs);
-
-    const migration: Omit<SendTimeoutMigrationAuditRecord, 'ts' | 'timestamp' | 'kind' | 'actor'> | undefined =
-      hasTimeoutIncrease
-        ? {
-            runId,
-            field: 'sendTimeoutMs',
-            oldValue: storedContext.effectiveSendTimeoutMs,
-            newValue: nextSendTimeoutMs,
-            reason: pending ? 'recoverable_send_timeout_resume' : 'stored_run_resume',
-            ...(pending ? { pendingDispatchId: pending.dispatch_id } : {}),
-          }
-        : undefined;
-    const preparedMigration = migration ? prepareSendTimeoutMigrationAppend(workspace, migration) : undefined;
-    let migrationCommitted = false;
-    try {
-      // Custom-engine configs are never persisted (they can carry secrets), so
-      // a resume must be given them again by the caller.
-      return await this._resumeAutoloopRun(
-        runId,
-        {
-          ...config,
-          // Effective migrations are replayed from append-only audit rather
-          // than written back into the immutable original spec.
-          sendTimeoutMs: nextSendTimeoutMs,
-          plannerCustomEngine: opts.plannerCustomEngine,
-          coderCustomEngine: opts.coderCustomEngine,
-          reviewerCustomEngine: opts.reviewerCustomEngine,
-        } as Parameters<SessionManager['_bootAutoloop']>[0],
-        {
-          timeoutMigration: hasTimeoutIncrease,
-          commitTimeoutMigration: preparedMigration
-            ? () => {
-                if (migrationCommitted) return;
-                commitPreparedSendTimeoutMigration(preparedMigration);
-                migrationCommitted = true;
-              }
-            : undefined,
-        },
-      );
-    } finally {
-      if (preparedMigration) {
-        try {
-          fs.closeSync(preparedMigration.fd);
-        } catch (err) {
-          // Descriptor cleanup cannot retroactively turn a committed append
-          // and successful startup into a failed migration.
-          this.logger.warn?.(`[autoloop/${runId}] failed to close migration audit: ${(err as Error).message}`);
-        }
-      }
-    }
-  }
-
-  /** Re-attach a stored autoloop run: same run id, same spec, fresh engine. */
-  private async _resumeAutoloopRun(
-    runId: string,
-    config: Parameters<SessionManager['_bootAutoloop']>[0],
-    opts: { timeoutMigration?: boolean; commitTimeoutMigration?: () => void } = {},
-  ): Promise<AutoloopState> {
-    const tag = `${runId}:${randomUUID()}`;
-    const ready = new Promise<{ plannerSession: string; state: AutoloopState }>((resolve, reject) => {
-      this._autoloopReady.set(tag, { resolve, reject });
-    });
-    this._autoloopStarting.set(tag, runId);
-    // The custom-engine configs the caller re-supplied go into the run's secret
-    // bag, which is where the node reads them from. They used to be stashed in a
-    // separate map the executor no longer consulted, so a resume in a fresh
-    // process — the case that matters — silently got none of them.
-    const secrets = {
-      plannerCustomEngine: config.plannerCustomEngine,
-      coderCustomEngine: config.coderCustomEngine,
-      reviewerCustomEngine: config.reviewerCustomEngine,
-      // Resume-only effective value. This travels in the in-memory bag so the
-      // immutable spec continues to describe the run's original configuration.
-      sendTimeoutMs: config.sendTimeoutMs,
-      _resumeTimeoutMigration: opts.timeoutMigration || undefined,
-      _commitTimeoutMigration: opts.commitTimeoutMigration,
-    };
-    try {
-      // `restart: true` because an autoloop resume means "bring the loop back
-      // up", not "carry on from where the kernel left off" — the run is
-      // normally terminated when someone resumes it.
-      const record = await this.kernel.resume(runId, { restart: true, secrets, tag });
-      // Race readiness against the run ending: a node that fails before it
-      // publishes would otherwise leave this awaiting a signal that is never
-      // coming.
-      const finished = this.kernel
-        .wait(record.runId)
-        .then((r) => Promise.reject(new Error(r?.error ?? `autoloop run '${runId}' ended before it came up`)));
-      const { state } = await Promise.race([ready, finished]);
-      return state;
-    } finally {
-      this._autoloopReady.delete(tag);
-      this._autoloopStarting.delete(tag);
-    }
-  }
-
-  /**
-   * Delete a run: really gone, not paused.
-   *
-   * The two `Set` fences this used to open with — one refusing a delete while a
-   * start was in flight, one blocking a concurrent start during the async
-   * teardown — protected a shared `Map` that no longer exists. Cancelling the
-   * run is what stops it, and the run store refuses to recreate a live id.
-   */
-  async autoloopDelete(runId: string): Promise<boolean> {
-    // Refuse to tear down a run that is still coming up: its Planner session is
-    // mid-startSession, so deleting now would drop the run and orphan a session
-    // that finishes starting a moment later. `_autoloopReady` holds an entry for
-    // exactly the window between "run created" and "engine up", which is the
-    // window that used to need a dedicated `_startingAutoloops` Set.
-    if ([...this._autoloopStarting.values()].includes(runId)) {
-      throw new Error(`Autoloop with id '${runId}' is still starting`);
-    }
-    const ctx = this.kernel.handle<AutoloopHandle & { runner: AutoloopRunner; dispatcher: ClaudeAgentDispatcher }>(
-      runId,
-      LEGACY_NODE,
-    );
-    let touched = false;
-    if (ctx) {
-      // Delete = "really gone". Call dispatcher.shutdown directly with
-      // purge:true so persistedSessions entries are removed too —
-      // otherwise the Claude Planner conversation lingers on disk and the
-      // run could be /resume'd back to life. Bypassing runner.send is
-      // intentional: the runner's terminate path is meant to be the
-      // soft-pause we use for autoloopStop / autoloopResume, which keeps
-      // persisted state intact.
-      try {
-        await ctx.dispatcher.shutdown('user-delete', { purge: true });
-      } catch (err) {
-        this.logger.warn?.(`[autoloop/${runId}] dispatcher shutdown during delete failed: ${(err as Error).message}`);
-      }
-      try {
-        ctx.runner.stop();
-      } catch {
-        /* runner may already be stopped */
-      }
-      this.kernel.cancel(runId);
-      touched = true;
-    } else {
-      // Disk-only run: ensure any leftover persistedSessions entry for the
-      // Planner is cleaned up so it isn't resumed by accident later.
-      try {
-        await this.stopSession(`autoloop-${runId}-planner`);
-      } catch {
-        /* session not in memory — fine */
-      }
-      for (const role of ['planner', 'coder', 'reviewer']) this._forgetPersisted(`autoloop-${runId}-${role}`);
-      this._savePersisted();
-    }
-    // No registry to scrub: the run record IS the registry, and removing it is
-    // the delete. The ledger directory under tasks/<runId>/ is deliberately left
-    // alone — postmortem artifacts (chat history, push log, plan.md) outlive the
-    // run, exactly as before.
-    if (loadRun(runId)) {
-      this.kernel.delete(runId);
-      touched = true;
-    }
-    return touched;
-  }
-
-  /** Used by embedded-server to attach SSE listeners. Live runs only. */
-  getAutoloop(runId: string): { runner: AutoloopRunner; dispatcher: ClaudeAgentDispatcher } | undefined {
-    const handle = this.kernel.handle<{ runner: AutoloopRunner; dispatcher: ClaudeAgentDispatcher }>(
-      runId,
-      LEGACY_NODE,
-    );
-    return handle ? { runner: handle.runner, dispatcher: handle.dispatcher } : undefined;
   }
 
   private _cleanupIdleSessions(): void {

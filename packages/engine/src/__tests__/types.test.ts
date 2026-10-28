@@ -136,33 +136,9 @@ describe('engineHasNativeConversation', () => {
   // silently dropped; treat a thread-resuming engine as if it forgot, and that
   // same content is re-sent every turn until the thread overflows its window.
   it('reports engines that carry the conversation themselves', () => {
-    for (const engine of ['claude', 'codex', 'codex-app', 'agy'] as const) {
+    for (const engine of ['claude', 'codex-app', 'acp'] as const) {
       expect(engineHasNativeConversation(engine), engine).toBe(true);
     }
-  });
-
-  it('reports engines that start from scratch on every send', () => {
-    for (const engine of ['gemini'] as const) {
-      expect(engineHasNativeConversation(engine), engine).toBe(false);
-    }
-  });
-
-  // opencode and cursor were on the amnesiac side of this for a long time, which
-  // was never true of the CLIs: `opencode run --session <id>` and
-  // `agent -p --resume <chatId>` both continue an existing conversation, and the
-  // wrappers were already capturing the id without passing it back. Verified by
-  // a two-turn recall against the real binaries (opencode 1.18.18, cursor
-  // 2026.08.11): before the fix turn 2 answered "you never asked me to remember
-  // anything"; after it, turn 2 returns the word from turn 1.
-  it('counts opencode and cursor, which resume by id', () => {
-    expect(engineHasNativeConversation('opencode')).toBe(true);
-    expect(engineHasNativeConversation('cursor')).toBe(true);
-  });
-
-  it('keys custom engines off the persistent flag', () => {
-    expect(engineHasNativeConversation('custom', { name: 'x', command: 'x', persistent: true })).toBe(true);
-    expect(engineHasNativeConversation('custom', { name: 'x', command: 'x', persistent: false })).toBe(false);
-    expect(engineHasNativeConversation('custom')).toBe(false);
   });
 
   it('classifies every registered engine type', () => {

@@ -218,14 +218,6 @@ describe('Circuit Breaker', () => {
   });
 });
 
-describe('Rate Limiter (unit logic)', () => {
-  it('RATE_LIMIT_MAX_REQUESTS and RATE_LIMIT_WINDOW_MS are positive', async () => {
-    const { RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_MS } = await import('../constants.js');
-    expect(RATE_LIMIT_MAX_REQUESTS).toBeGreaterThan(0);
-    expect(RATE_LIMIT_WINDOW_MS).toBeGreaterThan(0);
-  });
-});
-
 describe('CircuitBreaker (direct)', () => {
   it('caps failure count at CIRCUIT_BREAKER_MAX_COUNT', async () => {
     const { CircuitBreaker } = await import('../circuit-breaker.js');

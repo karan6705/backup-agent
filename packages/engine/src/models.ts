@@ -5,7 +5,12 @@
  * To add a model: add one entry to MODELS[]. Everything else auto-generates.
  */
 
-import type { EngineType } from './types.js';
+/**
+ * Which vendor's CLI a model belongs to. Kept wider than `EngineType`: pricing
+ * and routing still need to name models whose wrappers were removed.
+ */
+export type ModelFamily = 'claude' | 'codex' | 'gemini' | 'agy' | 'cursor' | 'grok' | 'opencode';
+
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -21,7 +26,7 @@ export interface ModelDef {
   /** Canonical model ID, e.g. 'claude-opus-4-6' */
   id: string;
   /** Which CLI engine to use */
-  engine: EngineType;
+  engine: ModelFamily;
   /** Upstream provider for API routing */
   provider: ProviderName;
   /** Token pricing */
@@ -584,7 +589,7 @@ export function resolveAlias(alias: string): string {
 }
 
 /** Resolve model string to engine + canonical model. Pattern fallback for unknown models. */
-export function resolveEngineAndModel(model: string): { engine: EngineType; model: string } {
+export function resolveEngineAndModel(model: string): { engine: ModelFamily; model: string } {
   // The `agy/` vendor prefix pins the Antigravity engine (mirroring the strip
   // lists in resolveProvider/getContextWindow/getModelPricing). It must win
   // over both the registry and the pattern heuristics: agy proxies Claude and

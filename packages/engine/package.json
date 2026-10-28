@@ -1,132 +1,39 @@
 {
-  "name": "@enderfga/claw-orchestrator",
-  "version": "7.15.0",
-  "description": "Claw Orchestrator — run Claude Code, Codex, Antigravity, Grok Build, OpenCode, any ACP agent and custom coding CLIs as one unified runtime. Drop into Hermes Agent, Claude Desktop, Cursor, Cline, Continue, Zed, Windsurf, Goose or any Model Context Protocol (MCP) host, serve editors as an ACP agent, install as an OpenClaw plugin, or run standalone. Persistent sessions, durable resumable workflows, acceptance checks the runtime runs itself, fan-out, multi-agent council, Codex /goal runs, autoloop, ultraplan, ultrareview, and a per-turn cost ledger with spend caps.",
+  "name": "@agent-rooms/engine",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Agent session wrappers, workflow kernel and verification plane. Forked from claw-orchestrator v7.15.0.",
   "type": "module",
-  "main": "./dist/src/index.js",
-  "types": "./dist/src/index.d.ts",
-  "bin": {
-    "clawo": "./dist/bin/cli.js",
-    "clawo-mcp": "./dist/bin/mcp-server.js",
-    "clawo-acp": "./dist/bin/acp-server.js"
-  },
-  "openclaw": {
-    "extensions": [
-      "./dist/src/index.js"
-    ],
-    "hooks": {}
-  },
-  "files": [
-    "dist/",
-    "configs/",
-    "skills/",
-    "openclaw.plugin.json",
-    "README.md",
-    "LICENSE"
-  ],
-  "scripts": {
-    "build": "rm -rf dist && tsc && node scripts/postbuild.mjs",
-    "dev": "tsx src/index.ts",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage",
-    "lint": "eslint src/ bin/",
-    "lint:fix": "eslint src/ bin/ --fix",
-    "typecheck:tests": "tsc -p tsconfig.test.json",
-    "format": "prettier --write 'src/**/*.ts' 'bin/**/*.ts'",
-    "format:check": "prettier --check 'src/**/*.ts' 'bin/**/*.ts'",
-    "prepublishOnly": "npm run build"
-  },
+  "license": "MIT",
+  "main": "./dist/src/session-manager.js",
+  "types": "./dist/src/session-manager.d.ts",
   "engines": {
     "node": ">=22.0.0"
   },
-  "keywords": [
-    "claw",
-    "openclaw",
-    "claw-orchestrator",
-    "claude-code",
-    "codex",
-    "cursor",
-    "opencode",
-    "grok",
-    "grok-build",
-    "kimi-code",
-    "coding-agent",
-    "ai-agent",
-    "agent-orchestration",
-    "agent-council",
-    "multi-agent",
-    "multi-engine",
-    "persistent-sessions",
-    "session-management",
-    "tool-orchestration",
-    "cli",
-    "typescript",
-    "mcp",
-    "mcp-server",
-    "model-context-protocol",
-    "modelcontextprotocol",
-    "hermes",
-    "hermes-agent",
-    "nous-research",
-    "claude-desktop",
-    "claude-mcp",
-    "cursor-mcp",
-    "cline",
-    "continue-dev",
-    "zed",
-    "windsurf",
-    "goose",
-    "anthropic",
-    "openai",
-    "acp",
-    "agent-client-protocol",
-    "acp-agent",
-    "jetbrains",
-    "neovim",
-    "antigravity",
-    "coding-agent-protocol",
-    "deepseek-harness",
-    "durable-workflow",
-    "verification",
-    "acceptance-tests",
-    "fan-out",
-    "codex-goal",
-    "cost-tracking"
-  ],
-  "author": "enderfga",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/Enderfga/claw-orchestrator.git"
+  "scripts": {
+    "build": "rm -rf dist && tsc",
+    "test": "vitest run",
+    "lint": "eslint src/",
+    "typecheck:tests": "tsc -p tsconfig.test.json"
   },
-  "homepage": "https://github.com/Enderfga/claw-orchestrator#readme",
-  "bugs": {
-    "url": "https://github.com/Enderfga/claw-orchestrator/issues"
-  },
-  "license": "MIT",
   "dependencies": {
-    "@agentclientprotocol/sdk": "1.3.0",
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "commander": "^12.1.0",
+    "@agentclientprotocol/sdk": "catalog:",
+    "@modelcontextprotocol/sdk": "catalog:",
     "cross-spawn": "^7.0.6",
     "diff": "^9.0.0",
     "re2": "^1.24.1"
   },
-  "peerDependencies": {
-    "openclaw": ">=2026.3.0"
-  },
   "devDependencies": {
-    "@eslint/js": "^9.15.0",
+    "@eslint/js": "catalog:",
     "@types/cross-spawn": "^6.0.6",
     "@types/diff": "^7.0.2",
-    "@types/node": "^22.10.0",
-    "@vitest/coverage-v8": "^3.1.0",
-    "eslint": "^9.15.0",
-    "eslint-config-prettier": "^10.1.0",
-    "prettier": "^3.5.0",
-    "tsx": "^4.19.0",
-    "typescript": "^5.7.0",
-    "typescript-eslint": "^8.20.0",
-    "vitest": "^3.1.0"
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "eslint-config-prettier": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:",
+    "vitest": "catalog:"
   }
 }

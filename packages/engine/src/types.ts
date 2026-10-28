@@ -43,18 +43,11 @@ export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 // ─── Engine ─────────────────────────────────────────────────────────────────
 
-export const ENGINE_TYPES = [
-  'claude',
-  'codex',
-  'codex-app',
-  'gemini',
-  'agy',
-  'cursor',
-  'grok',
-  'opencode',
-  'custom',
-  'acp',
-] as const;
+/**
+ * Grok and OpenCode run as ACP agents (`engine: 'acp'` with a preset), not as
+ * engines of their own: the one-shot wrappers could not relay permission requests.
+ */
+export const ENGINE_TYPES = ['claude', 'codex-app', 'acp'] as const;
 export type EngineType = (typeof ENGINE_TYPES)[number];
 
 /** Common execution binding shared by every directly configured agent. */
@@ -71,62 +64,31 @@ export interface AgentBinding {
 }
 
 /**
- * The executables the built-in engines actually spawn — the defaults in each
- * `persistent-*-session.ts` (`CODEX_BIN || 'codex'` and friends). Not derivable
- * from ENGINE_TYPES: `codex-app` runs the `codex` binary and `cursor` runs
- * `cursor-agent`. `custom` names its own and so cannot appear here.
+ * The executables the built-in engines and ACP presets actually spawn. Not
+ * derivable from ENGINE_TYPES: `codex-app` runs the `codex` binary, and `acp`
+ * runs whichever agent its preset names.
  *
  * Kept as one list because orphan reaping matches a live process against it, and
  * a name missing from that match is a CLI that survives a crash forever: `grok`
  * was added as an engine without being added there.
  */
-export const ENGINE_BINARY_NAMES = ['claude', 'codex', 'gemini', 'agy', 'cursor-agent', 'grok', 'opencode'] as const;
+export const ENGINE_BINARY_NAMES = ['claude', 'codex', 'grok', 'opencode'] as const;
 
 /**
- * Does this engine carry conversation across sends on its own?
- *
- * claude keeps one subprocess alive. The one-shot engines each resume their own
- * conversation by id: codex / codex-app via `exec resume <thread>`, agy via
- * `--conversation <uuid>`, opencode via `--session <id>`, cursor via
- * `--resume <chatId>`. Only gemini and one-shot custom engines are genuinely
- * amnesiac, having no resume surface to drive.
- *
- * The distinction decides who owns the conversation history. For an engine that
- * carries it, anything injected into a turn stays in the transcript forever, so
- * per-turn boilerplate accumulates and eventually overflows the context window.
- * For an engine that does not, the same content has to be re-sent every turn or
- * it is simply gone.
- *
- * opencode and cursor sat on the `false` side of this for a long time, which was
- * never a property of those CLIs — both have always had a resume flag, and our
- * wrappers even captured the id; they just never passed it back. While that
- * lasted, the autoloop replayed a character-capped (therefore truncating)
- * transcript to them on every turn, and the openai-compat bridge re-sent the
- * whole tool schema block, every tool result, and the system prompt every turn.
- * grok resumes by its own session UUID (`--resume <id>`), verified the same way
- * against 1.0.5: turn 2 answered with the number turn 1 was asked to remember.
- *
- * This is an engine-capability claim, so check an entry with a real two-turn
- * recall test against the binary before trusting it.
+ * Does this engine carry conversation across sends on its own? All three do:
+ * claude keeps one subprocess alive, codex-app keeps a thread, and an ACP agent
+ * keeps its session. The function stays so callers need not assume that.
  */
 export function engineHasNativeConversation(
   engine: EngineType | undefined,
   customEngine?: CustomEngineConfig,
 ): boolean {
+  void customEngine;
   switch (engine) {
     case 'claude':
-    case 'codex':
     case 'codex-app':
-    case 'agy':
-    case 'opencode':
-    case 'cursor':
-    case 'grok':
     case 'acp':
       return true;
-    case 'custom':
-      // A persistent custom engine is a long-running stdin/stdout process, so it
-      // keeps context the same way claude does. One-shot ones do not.
-      return customEngine?.persistent === true;
     default:
       return false;
   }
@@ -604,19 +566,6 @@ export interface HookConfig {
   onStopFailure?: string;
 }
 
-// ─── Active Session ──────────────────────────────────────────────────────────
-
-export interface ActiveSession {
-  config: SessionConfig;
-  claudeSessionId?: string;
-  created: string;
-  stats: SessionStats;
-  hooks: HookConfig;
-  paused: boolean;
-  busy: boolean;
-  currentEffort?: EffortLevel;
-}
-
 // ─── Send Options ────────────────────────────────────────────────────────────
 
 export interface SendOptions {
@@ -735,26 +684,6 @@ export interface GrepMatch {
   content: string;
 }
 
-export interface AgentInfo {
-  name: string;
-  file: string;
-  description: string;
-}
-
-export interface SkillInfo {
-  name: string;
-  hasSkillMd: boolean;
-  description: string;
-}
-
-export interface RuleInfo {
-  name: string;
-  file: string;
-  description: string;
-  paths: string;
-  condition: string;
-}
-
 // ─── Session Send Types (used by ISession) ──────────────────────────────────
 
 export interface SessionSendOptions {
@@ -843,188 +772,6 @@ export interface PluginConfig {
   defaultEffort: EffortLevel;
   maxConcurrentSessions: number;
   sessionTtlMinutes: number;
-  proxy?: ProxyConfig;
   /** Override or extend model pricing at runtime without a new release. */
   pricingOverrides?: Record<string, Partial<ModelPricing>>;
-}
-
-export interface ProxyConfig {
-  /** Register the proxy routes on the gateway. On unless this is `false`. */
-  enabled: boolean;
-}
-
-// ─── Inbox Types ────────────────────────────────────────────────────────────
-
-export interface InboxMessage {
-  from: string;
-  text: string;
-  timestamp: string;
-  read: boolean;
-  summary?: string;
-}
-
-export interface UltraplanResult {
-  id: string;
-  status: 'running' | 'completed' | 'error' | 'timeout';
-  plan?: string;
-  sessionName: string;
-  startTime: string;
-  endTime?: string;
-  error?: string;
-}
-
-export interface UltrareviewResult {
-  id: string;
-  status: 'running' | 'completed' | 'error';
-  councilId: string;
-  findings?: string;
-  agentCount: number;
-  startTime: string;
-  endTime?: string;
-  error?: string;
-}
-
-// ─── Council Types ──────────────────────────────────────────────────────────
-
-export type CouncilEventType =
-  | 'session-start'
-  | 'round-start'
-  | 'agent-start'
-  | 'agent-chunk'
-  | 'agent-tool'
-  | 'agent-complete'
-  | 'round-end'
-  | 'complete'
-  | 'error';
-
-export interface CouncilEvent {
-  type: CouncilEventType;
-  sessionId: string;
-  timestamp: string;
-  round?: number;
-  agent?: string;
-  content?: string;
-  consensus?: boolean;
-  status?: string;
-  task?: string;
-  error?: string;
-  tool?: string;
-  toolInput?: string;
-  toolStatus?: 'start' | 'end';
-}
-
-export interface AgentPersona extends AgentBinding {
-  name: string;
-  emoji: string;
-  persona: string;
-  role?: string;
-  baseUrl?: string;
-  permissionMode?: PermissionMode;
-  customEngine?: CustomEngineConfig;
-  /** Per-agent reasoning effort passed to the agent's session. */
-  /** Per-agent ultracode / dynamic workflows (council, claude engine only). */
-  ultracode?: boolean;
-}
-
-export interface CouncilConfig {
-  name?: string;
-  /**
-   * Identity for this run, supplied by the kernel. Omitted, the council mints
-   * its own UUID — which then appears as the ledger's `parentRunId` instead of
-   * the run id everything else uses.
-   */
-  runId?: string;
-  agents: AgentPersona[];
-  maxRounds: number;
-  projectDir: string;
-  agentTimeoutMs?: number;
-  maxTurnsPerAgent?: number;
-  maxBudgetUsd?: number;
-  defaultPermissionMode?: PermissionMode;
-  /** Polled like `abort()`; set by the kernel so a cancelled or timed-out run stops opening sessions. */
-  signal?: { aborted: boolean };
-}
-
-export interface AgentResponse {
-  agent: string;
-  round: number;
-  content: string;
-  consensus: boolean;
-  sessionKey: string;
-  timestamp: string;
-}
-
-export interface CouncilSession {
-  id: string;
-  task: string;
-  config: CouncilConfig;
-  responses: AgentResponse[];
-  status: 'running' | 'consensus' | 'awaiting_user' | 'max_rounds' | 'error' | 'accepted' | 'rejected';
-  startTime: string;
-  endTime?: string;
-  finalSummary?: string;
-  compactContext?: string;
-  /** Why the run failed, when it did — a refused task or directory, a worktree that could not be made. */
-  error?: string;
-  /** Every agent turn summed, as each send measured it — the council's share of its run's cost. */
-  costUsd?: number;
-}
-
-// ─── Council Post-Processing Types ─────────────────────────────────────────
-
-/**
- * A reviewer's assessment of a changed file. This is a judgement, not a git
- * fact — nothing in the orchestrator can compute it, and it is populated only
- * when a reviewer supplies one.
- */
-export type CouncilFileStatus = 'clean' | 'needs_rework' | 'redundant' | 'missing';
-
-/** What git says happened to the file. Computed, unlike `status`. */
-export type CouncilFileChange = 'added' | 'modified' | 'deleted';
-
-export interface CouncilChangedFile {
-  file: string;
-  /**
-   * Absent until a reviewer assesses the file.
-   *
-   * Through 5.1.0 this was hardcoded to `'clean'` for every entry, which read as
-   * "the council reviewed this and found nothing wrong" when in fact nothing had
-   * looked at it at all. An unassessed file now says so by being undefined.
-   */
-  status?: CouncilFileStatus;
-  /** Git's own account of the change. */
-  change?: CouncilFileChange;
-  insertions: number;
-  deletions: number;
-  note?: string;
-}
-
-export interface CouncilReviewResult {
-  councilId: string;
-  projectDir: string;
-  status: 'consensus' | 'max_rounds' | 'error';
-  rounds: number;
-  planExists: boolean;
-  planContent?: string;
-  changedFiles: CouncilChangedFile[];
-  branches: string[];
-  worktrees: string[];
-  reviews: string[];
-  agentSummaries: Array<{ agent: string; consensus: boolean; preview: string }>;
-  /** Reviewer guidance loaded from configs/council-reviewer-prompt.md */
-  reviewerGuidance: string;
-}
-
-export interface CouncilAcceptResult {
-  councilId: string;
-  branchesDeleted: string[];
-  worktreesRemoved: string[];
-  planDeleted: boolean;
-  reviewsDeleted: boolean;
-}
-
-export interface CouncilRejectResult {
-  councilId: string;
-  planRewritten: boolean;
-  feedback: string;
 }

@@ -46,7 +46,16 @@ import type {
 import { getModelPricing, resolveAlias, getContextWindow } from './models.js';
 import { SESSION_EVENT, MAX_HISTORY_ITEMS, DEFAULT_HISTORY_LIMIT } from './constants.js';
 import { sanitizeSecrets } from './sanitize.js';
-import { codexReasoningEffort } from './persistent-codex-session.js';
+
+/**
+ * Codex's `model_reasoning_effort` value for an engine-agnostic effort, or
+ * undefined to leave it to codex. `auto` means "leave it to the engine".
+ * Inlined from the removed codex exec wrapper.
+ */
+export function codexReasoningEffort(effort: EffortLevel | undefined): string | undefined {
+  const known: ReadonlySet<string> = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+  return effort && known.has(effort) ? effort : undefined;
+}
 
 // ─── Hand-translated protocol types (subset we use) ────────────────────────
 //
