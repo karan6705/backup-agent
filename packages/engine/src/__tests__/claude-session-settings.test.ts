@@ -199,14 +199,6 @@ describe('PersistentClaudeSession --settings / ultracode', () => {
     expect(argv).not.toContain('--permission-prompt-tool');
   });
 
-  it('leaves prompts to the prompt tool when one is configured', async () => {
-    const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', permissionPromptTool: 'mcp__x__ask' });
-    await startReady(session, mockProc);
-    const argv = mockSpawn.mock.calls[0][1] as string[];
-    expect(argv[argv.indexOf('--permission-prompt-tool') + 1]).toBe('mcp__x__ask');
-    expect(argv).not.toContain('--permission-prompts');
-  });
-
   it('joins a fallbackModel array into a comma-separated --fallback-model', async () => {
     const session = new PersistentClaudeSession({ name: 't', cwd: '/tmp', fallbackModel: ['opus', 'sonnet', 'haiku'] });
     await startReady(session, mockProc);

@@ -1,7 +1,7 @@
 /**
  * Structured logging interface with level control.
  *
- * Default implementation logs to console, filtered by OPENCLAW_LOG_LEVEL env var.
+ * Default implementation logs to console, filtered by AR_LOG_LEVEL env var.
  * Valid levels: debug, info, warn, error. Default: info.
  */
 
@@ -22,7 +22,7 @@ function parseLevel(envVal?: string): LogLevel {
 
 /** Create a console-backed logger with optional prefix and env-var level control. */
 export function createConsoleLogger(prefix?: string): Logger {
-  const level = parseLevel(process.env.OPENCLAW_LOG_LEVEL);
+  const level = parseLevel(process.env.AR_LOG_LEVEL);
   const threshold = LEVELS[level];
   const pfx = prefix ? `[${prefix}] ` : '';
 
@@ -43,12 +43,12 @@ export function createConsoleLogger(prefix?: string): Logger {
 }
 
 /**
- * Every level to stderr, filtered by OPENCLAW_LOG_LEVEL like the console logger.
+ * Every level to stderr, filtered by AR_LOG_LEVEL like the console logger.
  *
  * For the stdio servers, whose stdout carries nothing but protocol frames.
  */
 export function createStderrLogger(prefix?: string): Logger {
-  const threshold = LEVELS[parseLevel(process.env.OPENCLAW_LOG_LEVEL)];
+  const threshold = LEVELS[parseLevel(process.env.AR_LOG_LEVEL)];
   const pfx = prefix ? `[${prefix}] ` : '';
   const at =
     (level: LogLevel) =>

@@ -20,6 +20,8 @@ import * as path from 'node:path';
 const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'clawo-test-home-'));
 process.env.HOME = home;
 process.env.USERPROFILE = home;
+// A data dir set in the developer's shell would point the engine back at real state.
+delete process.env.AR_DATA_DIR;
 process.env.CLAWO_RUNS_DIR = path.join(home, '.claw-orchestrator', 'runs');
 process.env.CLAWO_WF_DIR = path.join(home, '.claw-orchestrator', 'wf');
 

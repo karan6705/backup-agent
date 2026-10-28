@@ -27,11 +27,60 @@ export const MODEL_ALIASES: Record<string, string> = getAliases();
 
 // ─── Permission & Effort ─────────────────────────────────────────────────────
 
-// 'manual' is the CLI 2.1.200+ name for what used to be 'default'; the CLI
-// accepts both, so we do too. 'delegate' was removed — the claude CLI now
-// hard-rejects it at spawn ("Allowed choices are acceptEdits, auto,
-// bypassPermissions, manual, dontAsk, plan"), verified against 2.1.206.
-export type PermissionMode = 'acceptEdits' | 'bypassPermissions' | 'default' | 'manual' | 'dontAsk' | 'plan' | 'auto';
+// Only the modes that keep every risky action behind our policy engine. The
+// CLI also accepts `bypassPermissions` and `auto` (and `default` as a hidden
+// alias of `manual`); CLAUDE.md rule 8 forbids the first two, so they are not
+// representable here. `manual` is the CLI 2.1.200+ name for `default`.
+export const PERMISSION_MODES = ['plan', 'manual', 'acceptEdits', 'dontAsk'] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
+/** Runtime check for values that arrive as plain strings (stored specs, config files). */
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return typeof value === 'string' && (PERMISSION_MODES as readonly string[]).includes(value);
+}
+
+/** Where a permission request came from, in the engine's own terms. */
+export type PermissionRequestKind = 'tool' | 'command' | 'file_change' | 'permissions';
+
+/**
+ * A request an engine raised to run something, handed to the policy engine.
+ * `input` is the vendor's own payload, untrusted and unmodified.
+ */
+export interface PermissionRequest {
+  engine: EngineType;
+  /** The SessionManager name of the session that asked, when known. */
+  session?: string;
+  kind: PermissionRequestKind;
+  /** Tool or method name as the engine reported it. */
+  tool: string;
+  input: unknown;
+  cwd?: string;
+  /** The engine's id for the request (tool_use_id, item id, ACP toolCallId). */
+  vendorRef: string;
+}
+
+/** Only allow-once or deny. Vendor "always" grants are never used (rule 8). */
+export type PermissionDecision = { outcome: 'allow' } | { outcome: 'deny'; reason?: string };
+
+/**
+ * The policy engine's entry point, called on every permission path. With no
+ * broker configured, or when it throws, the engine denies (rule 4).
+ */
+export type PermissionBroker = (request: PermissionRequest) => Promise<PermissionDecision>;
+
+/** Ask the broker, denying when there is none or it fails. */
+export async function decidePermission(
+  broker: PermissionBroker | undefined,
+  request: PermissionRequest,
+): Promise<PermissionDecision> {
+  if (!broker) return { outcome: 'deny', reason: 'no policy engine configured' };
+  try {
+    const decision = await broker(request);
+    return decision?.outcome === 'allow' ? { outcome: 'allow' } : { outcome: 'deny', reason: decision?.reason };
+  } catch (err) {
+    return { outcome: 'deny', reason: `policy engine failed: ${(err as Error).message}` };
+  }
+}
 
 // Engines do not share one ladder, so a level is requested here and clamped by
 // whichever wrapper receives it. Claude Code takes low|medium|high|xhigh|max,
@@ -237,6 +286,20 @@ export interface AcpAgentConfig {
   contextWindow?: number;
   /** Price per million tokens, used only when the agent reports no cost. */
   pricing?: { input: number; output: number; cached?: number };
+  /**
+   * The `authenticate` method id to call after `initialize`, e.g. `xai.api_key`.
+   * Never chosen automatically: an agent may also offer a cached vendor login,
+   * which only a subscription-mode feature flag may select (CLAUDE.md rule 1).
+   */
+  authMethod?: string;
+}
+
+/** A stdio MCP server handed to an ACP agent on `session/new` (ACP `McpServerStdio`). */
+export interface AcpMcpServerStdio {
+  name: string;
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
 }
 
 // ─── Session Config ──────────────────────────────────────────────────────────
@@ -266,8 +329,11 @@ export interface SessionConfig {
   cwd: string;
   engine?: EngineType;
   model?: string;
-  baseUrl?: string;
   permissionMode: PermissionMode;
+  /** Called for every permission request the engine raises. Absent means deny. */
+  permissionBroker?: PermissionBroker;
+  /** MCP servers an ACP agent gets on `session/new`, `session/load` and `session/resume`. */
+  acpMcpServers?: AcpMcpServerStdio[];
   // Tool control
   allowedTools?: string[];
   disallowedTools?: string[];
@@ -285,8 +351,6 @@ export interface SessionConfig {
   // System prompts
   systemPrompt?: string;
   appendSystemPrompt?: string;
-  // Permissions
-  dangerouslySkipPermissions?: boolean;
   // Agents
   agents?: Record<string, AgentDefinition>;
   agent?: string;
@@ -301,7 +365,6 @@ export interface SessionConfig {
   // Effort & model
   effort?: EffortLevel;
   modelOverrides?: Record<string, string>;
-  enableAutoMode?: boolean;
   resolvedModel?: string;
   // New CLI flags
   bare?: boolean;
@@ -365,27 +428,12 @@ export interface SessionConfig {
    * fan out (ultracode, agent teams) surface no intermediate output.
    */
   forwardSubagentText?: boolean;
-  /**
-   * Give the session the user's Chrome through the Claude in Chrome extension
-   * (`--chrome`, Claude engine). It acts with the browser's own sign-ins, so it
-   * is off unless asked for. Needs Chrome running with the extension installed
-   * and a claude.ai login; the CLI turns it off for API-key logins.
-   */
-  chrome?: boolean;
-  /** Delegate permission prompts to an MCP tool for non-interactive use */
-  permissionPromptTool?: string;
   /** Move cwd/env/git status from system prompt to user message for better prompt cache hits */
   excludeDynamicSystemPromptSections?: boolean;
   /** Enable debug output for specific categories (e.g. "api", "mcp") */
   debug?: string | string[];
   /** Write debug output to file instead of stderr */
   debugFile?: string;
-  /** Resume session linked to a GitHub PR number or URL */
-  fromPr?: string;
-  /** MCP channel subscriptions (research preview) */
-  channels?: string | string[];
-  /** Load development MCP channels */
-  dangerouslyLoadDevelopmentChannels?: string | string[];
   /** Enable 1-hour prompt cache TTL (vs default 5-min) */
   enablePromptCaching1H?: boolean;
   // CLI 2.1.121 features
@@ -403,20 +451,14 @@ export interface SessionConfig {
    * Only effective when routing through Bedrock. Values: 'default' | 'flex' | 'priority'.
    */
   bedrockServiceTier?: 'default' | 'flex' | 'priority';
-  // CLI 2.1.129 features
-  /**
-   * Fetch additional plugin .zip archive(s) from URL(s) for this session.
-   * Each value is passed as `--plugin-url <url>` to Claude Code (2.1.129+).
-   * Accepts a single URL or array. No effect when engine is not 'claude'.
-   */
-  pluginUrl?: string | string[];
   // ─── Sandbox policy ───────────────────────────────────────────────────
   /**
-   * Sandbox policy. Codex supports all values; other built-in engines consume
-   * `read-only` as their native plan/read-only mode when available.
-   * Defaults to 'workspace-write' for Codex.
+   * Sandbox policy. Codex supports both values; other built-in engines consume
+   * `read-only` as their native plan/read-only mode when available. Codex's
+   * `danger-full-access` is not representable (rule 8). Defaults to
+   * 'workspace-write' for Codex.
    */
-  sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access';
+  sandboxMode?: 'read-only' | 'workspace-write';
   /**
    * Argv prefix the engine binary runs under, e.g. a sandbox wrapper:
    * `['/opt/task/sandbox.sh', 'task', '0 1']`. Set by the caller that owns the

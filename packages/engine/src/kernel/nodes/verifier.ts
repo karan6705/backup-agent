@@ -29,12 +29,10 @@ function makeFixer(ctx: NodeContext, nodeId: string): FixerSpawner | undefined {
       sessionName: `${ctx.runId}-${nodeId}-v${visit}a${ctx.attempt}-fix-${round}`,
       parentRunId: ctx.runId,
       logger: ctx.logger,
-      config: { cwd, permissionMode: 'bypassPermissions' },
+      config: { cwd, permissionMode: 'manual' },
       // The tail is the output of a command that ran against code an agent
-      // wrote, so it is untrusted input being handed to an agent with
-      // `bypassPermissions`. Frame it explicitly as data. UltraApp's own fixer
-      // did this and the generic one did not, so moving UltraApp's build stage
-      // onto this node would have quietly dropped the mitigation.
+      // wrote, so it is untrusted input being handed to an agent. Frame it
+      // explicitly as data.
       prompt:
         `An acceptance check is failing in this working tree. Fix the underlying cause.\n\n` +
         `Failing check: ${failingCheck}\n\n` +

@@ -1,0 +1,18 @@
+{
+  "id": "grok",
+  "tier": "community",
+  "description": "xAI Grok Build served over the Agent Client Protocol (`grok --no-auto-update agent stdio`). Start with engine 'acp'. Authenticates with XAI_API_KEY only.",
+  "provenance": {
+    "maintainer": "agent-rooms",
+    "verifiedAgainst": "unverified: from xAI docs, not yet run (Phase 0 step 9)",
+    "verifiedOn": "2026-10-28",
+    "sourceUrl": "https://docs.x.ai/build/cli/headless-scripting"
+  },
+  "acp": {
+    "name": "grok",
+    "command": "grok",
+    "commandEnv": "GROK_BIN",
+    "args": ["--no-auto-update", "agent", "stdio"],
+    "authMethod": "xai.api_key"
+  }
+}

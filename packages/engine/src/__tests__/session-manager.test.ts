@@ -1206,14 +1206,6 @@ describe('SessionManager', () => {
       expect(createdConfigs.at(-1)).toMatchObject({ engine: 'cursor', autoCompactPercent: 85 });
     });
 
-    it('persists and restores chrome', async () => {
-      await mgr.startSession({ name: 'chrome-persist', cwd: '/tmp', engine: 'cursor', chrome: true });
-      await mgr.stopSession('chrome-persist', { keepPersisted: true });
-      await mgr.startSession({ name: 'chrome-persist', cwd: '/tmp' });
-
-      expect(createdConfigs.at(-1)).toMatchObject({ engine: 'cursor', chrome: true });
-    });
-
   });
 
   // ─── Council ────────────────────────────────────────────────────────

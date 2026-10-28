@@ -87,7 +87,7 @@ export async function runAgentStep(args: AgentStepArgs): Promise<AgentStepResult
     if (!args.reuseSession) {
       await manager.startSession({
         name: sessionName,
-        permissionMode: 'bypassPermissions',
+        permissionMode: 'manual',
         ...args.config,
       });
       started = true;

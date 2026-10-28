@@ -45,6 +45,7 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { createConsoleLogger, type Logger } from '../logger.js';
+import { isPermissionMode } from '../types.js';
 import { normalizeContract, type AcceptanceContract } from '../verify/contract.js';
 import { captureBaseline, treeFingerprint } from '../verify/baseline.js';
 import { needsTestSnapshot, snapshotTests, type TestSnapshot } from '../verify/protected-tests.js';
@@ -413,6 +414,11 @@ export function validateSpec(spec: WorkflowSpec): void {
     }
     if (node.timeoutMs !== undefined && (!Number.isFinite(node.timeoutMs) || node.timeoutMs <= 0)) {
       throw new Error(`Node '${node.id}': timeoutMs must be a positive number`);
+    }
+    // A spec can come from disk or a caller as plain JSON, so the type is not
+    // enough: a bypass mode must not reach a session (rule 8).
+    if (node.kind === 'agent' && node.permissionMode !== undefined && !isPermissionMode(node.permissionMode)) {
+      throw new Error(`Node '${node.id}': permissionMode '${String(node.permissionMode)}' is not allowed`);
     }
   }
 

@@ -1,0 +1,20 @@
+{
+  "id": "opencode",
+  "tier": "community",
+  "description": "OpenCode served over the Agent Client Protocol (`opencode acp`). Start with engine 'acp'. Edits, shell and web fetches are set to ask, so each one reaches the permission broker.",
+  "provenance": {
+    "maintainer": "agent-rooms",
+    "verifiedAgainst": "unverified: from OpenCode docs, not yet run (Phase 0 step 9)",
+    "verifiedOn": "2026-10-28",
+    "sourceUrl": "https://opencode.ai/docs/acp/"
+  },
+  "acp": {
+    "name": "opencode",
+    "command": "opencode",
+    "commandEnv": "OPENCODE_BIN",
+    "args": ["acp"],
+    "env": {
+      "OPENCODE_CONFIG_CONTENT": "{\"permission\":{\"edit\":\"ask\",\"bash\":\"ask\",\"webfetch\":\"ask\",\"external_directory\":\"deny\"}}"
+    }
+  }
+}

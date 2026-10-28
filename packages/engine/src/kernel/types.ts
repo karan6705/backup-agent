@@ -15,7 +15,7 @@
 
 import type { TestSnapshot } from '../verify/protected-tests.js';
 import type { AcceptanceContract } from '../verify/contract.js';
-import type { AgentBinding } from '../types.js';
+import type { AgentBinding, PermissionMode } from '../types.js';
 
 // ─── Run + node state ───────────────────────────────────────────────────────
 
@@ -60,7 +60,7 @@ export interface AgentNode extends NodeBase, AgentBinding {
   cwd?: string;
   /** Reuse a named session across nodes; omitted means one session per attempt. */
   sessionName?: string;
-  permissionMode?: string;
+  permissionMode?: PermissionMode;
   /** Standing instructions for the session, appended to its system prompt. */
   appendSystemPrompt?: string;
 }

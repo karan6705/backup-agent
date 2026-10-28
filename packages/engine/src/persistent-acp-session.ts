@@ -27,6 +27,7 @@ import * as acp from '@agentclientprotocol/sdk';
 
 import { killEngineTree, spawnEngine } from './engine-spawn.js';
 import { resolveAcpAgent } from './engine-presets.js';
+import { decidePermission } from './types.js';
 import { resolveAlias } from './models.js';
 import { SESSION_EVENT, MAX_HISTORY_ITEMS, DEFAULT_HISTORY_LIMIT } from './constants.js';
 import type {
@@ -44,8 +45,6 @@ import { sanitizeSecrets } from './sanitize.js';
 
 const DEFAULT_TURN_TIMEOUT_MS = 600_000;
 
-/** Permission modes under which the agent may act without asking. */
-const ALLOWING_MODES = new Set(['bypassPermissions', 'acceptEdits', 'auto', 'dontAsk']);
 
 export class PersistentAcpSession extends EventEmitter implements ISession {
   private readonly options: SessionConfig;
@@ -103,7 +102,7 @@ export class PersistentAcpSession extends EventEmitter implements ISession {
       );
     }
     this.agent = agent;
-    this.options = { ...config, permissionMode: config.permissionMode || 'bypassPermissions' };
+    this.options = { ...config, permissionMode: config.permissionMode || 'manual' };
   }
 
   // ── Property accessors ─────────────────────────────────────────────────
@@ -162,7 +161,7 @@ export class PersistentAcpSession extends EventEmitter implements ISession {
       Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>,
     );
     this.conn = acp
-      .client({ name: 'claw-orchestrator' })
+      .client({ name: 'agent-rooms' })
       .onRequest(acp.methods.client.session.requestPermission, (ctx) => this._answerPermission(ctx.params))
       .onNotification(acp.methods.client.session.update, (ctx) => this._onUpdate(ctx.params))
       .connect(stream);
@@ -177,11 +176,21 @@ export class PersistentAcpSession extends EventEmitter implements ISession {
       agent.request(acp.methods.agent.initialize, {
         protocolVersion: acp.PROTOCOL_VERSION,
         clientCapabilities: {},
-        clientInfo: { name: 'claw-orchestrator', version: '1' },
+        clientInfo: { name: 'agent-rooms', version: '1' },
       }),
       exited,
     ]);
     const caps = init.agentCapabilities ?? {};
+
+    if (this.agent.authMethod) {
+      const offered = (init.authMethods ?? []).some((m) => m.id === this.agent.authMethod);
+      if (!offered) {
+        this.stop();
+        throw new Error(`ACP agent ${this.agent.name} does not offer auth method '${this.agent.authMethod}'`);
+      }
+      await Promise.race([agent.request(acp.methods.agent.authenticate, { methodId: this.agent.authMethod }), exited]);
+    }
+    const mcpServers: acp.McpServer[] = this.options.acpMcpServers ?? [];
 
     const resumeId = this.options.resumeSessionId;
     if (resumeId) {
@@ -190,12 +199,12 @@ export class PersistentAcpSession extends EventEmitter implements ISession {
       // drop everything it knew.
       if (caps.sessionCapabilities?.resume) {
         await Promise.race([
-          agent.request(acp.methods.agent.session.resume, { sessionId: resumeId, cwd, mcpServers: [] }),
+          agent.request(acp.methods.agent.session.resume, { sessionId: resumeId, cwd, mcpServers }),
           exited,
         ]);
       } else if (caps.loadSession) {
         await Promise.race([
-          agent.request(acp.methods.agent.session.load, { sessionId: resumeId, cwd, mcpServers: [] }),
+          agent.request(acp.methods.agent.session.load, { sessionId: resumeId, cwd, mcpServers }),
           exited,
         ]);
       } else {
@@ -208,7 +217,7 @@ export class PersistentAcpSession extends EventEmitter implements ISession {
       this.acpSessionId = resumeId;
     } else {
       const created = await Promise.race([
-        agent.request(acp.methods.agent.session.new, { cwd, mcpServers: [] }),
+        agent.request(acp.methods.agent.session.new, { cwd, mcpServers }),
         exited,
       ]);
       this.acpSessionId = created.sessionId;
@@ -335,9 +344,25 @@ export class PersistentAcpSession extends EventEmitter implements ISession {
 
   // ── Agent → client ─────────────────────────────────────────────────────
 
-  private _answerPermission(params: acp.RequestPermissionRequest): acp.RequestPermissionResponse {
-    const allow = ALLOWING_MODES.has(this.options.permissionMode ?? '');
-    const kinds = allow ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
+  /**
+   * Every request goes to the permission broker, except in plan mode, which is
+   * read-only and rejects without asking. Allow is `allow_once` only: an
+   * `allow_always` grant would let the agent skip our policy engine (rule 8).
+   */
+  private async _answerPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> {
+    const decision =
+      this.options.permissionMode === 'plan'
+        ? ({ outcome: 'deny', reason: 'plan mode is read-only' } as const)
+        : await decidePermission(this.options.permissionBroker, {
+            engine: 'acp',
+            session: this.options.name,
+            kind: 'tool',
+            tool: params.toolCall.title ?? params.toolCall.kind ?? 'unknown',
+            input: params.toolCall,
+            cwd: this.options.cwd,
+            vendorRef: params.toolCall.toolCallId,
+          });
+    const kinds = decision.outcome === 'allow' ? ['allow_once'] : ['reject_once', 'reject_always'];
     const option = kinds.map((k) => params.options.find((o) => o.kind === k)).find(Boolean);
     this._addHistory({
       time: new Date().toISOString(),

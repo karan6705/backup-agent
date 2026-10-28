@@ -245,12 +245,12 @@ describe('an ACP agent is named on every surface that can start one', () => {
     const record = await mgr.workflowStart({
       name: 'acp-node',
       cwd,
-      nodes: [{ id: 'work', kind: 'agent', prompt: 'do it', engine: 'acp', acpAgent: 'dsh' }],
+      nodes: [{ id: 'work', kind: 'agent', prompt: 'do it', engine: 'acp', acpAgent: 'opencode' }],
     } as never);
     await wait(record.runId);
     expect(observed.find((o) => o.config.name?.includes('-work-'))!.config).toMatchObject({
       engine: 'acp',
-      acpAgent: 'dsh',
+      acpAgent: 'opencode',
     });
     fs.rmSync(cwd, { recursive: true, force: true });
   });
@@ -260,12 +260,12 @@ describe('an ACP agent is named on every surface that can start one', () => {
     const spec = solveWorkflow({
       task: 't',
       cwd: os.tmpdir(),
-      triage: { engine: 'acp', acpAgent: 'kimi-code' },
-      implementer: { engine: 'acp', acpAgent: 'dsh' },
+      triage: { engine: 'acp', acpAgent: 'grok' },
+      implementer: { engine: 'acp', acpAgent: 'opencode' },
     });
     const nodes = spec.nodes as Array<{ id: string; acpAgent?: string }>;
-    expect(nodes.find((n) => n.id === 'implement')!.acpAgent).toBe('dsh');
-    expect(nodes.find((n) => n.id === 'triage')!.acpAgent).toBe('kimi-code');
+    expect(nodes.find((n) => n.id === 'implement')!.acpAgent).toBe('opencode');
+    expect(nodes.find((n) => n.id === 'triage')!.acpAgent).toBe('grok');
   });
 
 });

@@ -1,7 +1,7 @@
 /**
  * Cross-process PID file safety tests.
  *
- * The PID file at ~/.openclaw/session-pids.json is shared between any
+ * The PID file at ~/.agent-rooms/engine/session-pids.json is shared between any
  * SessionManager instances running on the host (gateway plugin, standalone
  * serve, tests, etc.). The previous implementation overwrote the file on
  * save and treated every live coding CLI as an orphan on construction —
@@ -16,7 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { SessionManager } from '../session-manager.js';
 
-const PID_FILE = path.join(os.homedir(), '.openclaw', 'session-pids.json');
+const PID_FILE = path.join(os.homedir(), '.agent-rooms', 'engine', 'session-pids.json');
 
 describe('SessionManager PID-file cross-process safety', () => {
   let backup: string | null = null;

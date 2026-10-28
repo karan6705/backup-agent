@@ -174,19 +174,6 @@ describe('PersistentClaudeSession', () => {
       expect(JSON.parse(json)).toEqual(agents);
     });
 
-    it('routes non-Claude model through proxy when baseUrl is set', async () => {
-      session = new PersistentClaudeSession(makeConfig({ model: 'gpt-5.4', baseUrl: 'http://localhost:3000' }));
-      const { spawnEngine: spawn } = await import('../engine-spawn.js');
-      const startPromise = session.start();
-      emitInitEvent(mockProc);
-      await startPromise;
-
-      const args = vi.mocked(spawn).mock.calls.at(-1)![1] as string[];
-      // Non-Claude model with baseUrl should set _realModel and use 'opus' as the CLI model
-      expect(args).toContain('--model');
-      expect(args).toContain('opus');
-    });
-
     it('drops an inherited ANTHROPIC_API_KEY when no baseUrl is configured', async () => {
       vi.stubEnv('ANTHROPIC_API_KEY', 'proxy-key-not-for-official-api');
       session = new PersistentClaudeSession(makeConfig());
@@ -209,19 +196,6 @@ describe('PersistentClaudeSession', () => {
 
       const opts = vi.mocked(spawn).mock.calls.at(-1)![2] as { env: NodeJS.ProcessEnv };
       expect(opts.env.ANTHROPIC_API_KEY).toBe('sk-ant-api03-real-key');
-    });
-
-    it('keeps ANTHROPIC_API_KEY when a baseUrl is configured', async () => {
-      vi.stubEnv('ANTHROPIC_API_KEY', 'proxy-key');
-      session = new PersistentClaudeSession(makeConfig({ baseUrl: 'http://localhost:3000' }));
-      const { spawnEngine: spawn } = await import('../engine-spawn.js');
-      const startPromise = session.start();
-      emitInitEvent(mockProc);
-      await startPromise;
-
-      const opts = vi.mocked(spawn).mock.calls.at(-1)![2] as { env: NodeJS.ProcessEnv };
-      expect(opts.env.ANTHROPIC_API_KEY).toBe('proxy-key');
-      expect(opts.env.ANTHROPIC_BASE_URL).toBe('http://localhost:3000');
     });
 
     it('keeps ANTHROPIC_API_KEY when the environment already sets ANTHROPIC_BASE_URL', async () => {
@@ -257,21 +231,6 @@ describe('PersistentClaudeSession', () => {
       expect(args).toContain('--forward-subagent-text');
     });
 
-    it('passes --chrome only when asked', async () => {
-      const { spawnEngine: spawn } = await import('../engine-spawn.js');
-      session = new PersistentClaudeSession(makeConfig({ chrome: true }));
-      let started = session.start();
-      emitInitEvent(mockProc);
-      await started;
-      expect(vi.mocked(spawn).mock.calls.at(-1)![1] as string[]).toContain('--chrome');
-
-      session = new PersistentClaudeSession(makeConfig({}));
-      started = session.start();
-      emitInitEvent(mockProc);
-      await started;
-      expect(vi.mocked(spawn).mock.calls.at(-1)![1] as string[]).not.toContain('--chrome');
-    });
-
     it('omits --forward-subagent-text by default', async () => {
       session = new PersistentClaudeSession(makeConfig({}));
       const { spawnEngine: spawn } = await import('../engine-spawn.js');
@@ -280,17 +239,6 @@ describe('PersistentClaudeSession', () => {
       await startPromise;
       const args = vi.mocked(spawn).mock.calls.at(-1)![1] as string[];
       expect(args).not.toContain('--forward-subagent-text');
-    });
-
-    it('includes --permission-prompt-tool when set', async () => {
-      session = new PersistentClaudeSession(makeConfig({ permissionPromptTool: 'mcp__auth__decide' }));
-      const { spawnEngine: spawn } = await import('../engine-spawn.js');
-      const startPromise = session.start();
-      emitInitEvent(mockProc);
-      await startPromise;
-      const args = vi.mocked(spawn).mock.calls.at(-1)![1] as string[];
-      expect(args).toContain('--permission-prompt-tool');
-      expect(args).toContain('mcp__auth__decide');
     });
 
     it('includes --exclude-dynamic-system-prompt-sections when set', async () => {
@@ -343,39 +291,6 @@ describe('PersistentClaudeSession', () => {
       const args = vi.mocked(spawn).mock.calls.at(-1)![1] as string[];
       expect(args).toContain('--debug-file');
       expect(args).toContain('/tmp/debug.log');
-    });
-
-    it('includes --from-pr when set', async () => {
-      session = new PersistentClaudeSession(makeConfig({ fromPr: '42' }));
-      const { spawnEngine: spawn } = await import('../engine-spawn.js');
-      const startPromise = session.start();
-      emitInitEvent(mockProc);
-      await startPromise;
-      const args = vi.mocked(spawn).mock.calls.at(-1)![1] as string[];
-      expect(args).toContain('--from-pr');
-      expect(args).toContain('42');
-    });
-
-    it('includes --channels for each entry', async () => {
-      session = new PersistentClaudeSession(makeConfig({ channels: ['plugin:a@market', 'plugin:b@market'] }));
-      const { spawnEngine: spawn } = await import('../engine-spawn.js');
-      const startPromise = session.start();
-      emitInitEvent(mockProc);
-      await startPromise;
-      const args = vi.mocked(spawn).mock.calls.at(-1)![1] as string[];
-      expect(args).toContain('plugin:a@market');
-      expect(args).toContain('plugin:b@market');
-    });
-
-    it('includes --dangerously-load-development-channels when set', async () => {
-      session = new PersistentClaudeSession(makeConfig({ dangerouslyLoadDevelopmentChannels: 'server:test' }));
-      const { spawnEngine: spawn } = await import('../engine-spawn.js');
-      const startPromise = session.start();
-      emitInitEvent(mockProc);
-      await startPromise;
-      const args = vi.mocked(spawn).mock.calls.at(-1)![1] as string[];
-      expect(args).toContain('--dangerously-load-development-channels');
-      expect(args).toContain('server:test');
     });
 
     it('sets ENABLE_PROMPT_CACHING_1H env var when enablePromptCaching1H is true', async () => {
@@ -1018,13 +933,6 @@ describe('PersistentClaudeSession', () => {
       expect(payload.type).toBe('user');
       expect(payload.message.role).toBe('user');
       expect(payload.message.content[0].text).toBe('hello');
-    });
-
-    it('prepends ultrathink for high effort', async () => {
-      await session.send('test', { effort: 'high' });
-      const written = mockProc.stdin.write.mock.calls.at(-1)![0] as string;
-      const payload = JSON.parse(written.trim());
-      expect(payload.message.content[0].text).toContain('ultrathink');
     });
 
     it('prepends planning instruction for plan mode', async () => {

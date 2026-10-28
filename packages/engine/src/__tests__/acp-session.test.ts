@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PersistentAcpSession } from '../persistent-acp-session.js';
 import { validatePreset, resolveAcpAgent, resolveCustomEngine, _resetEnginePresetCache } from '../engine-presets.js';
-import type { AcpAgentConfig, SessionConfig, TurnResult } from '../types.js';
+import type { AcpAgentConfig, PermissionRequest, SessionConfig, TurnResult } from '../types.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url));
 const live: PersistentAcpSession[] = [];
@@ -106,11 +106,47 @@ describe('acp engine', () => {
     });
   });
 
-  it('answers a permission request from the permission mode, without waiting', async () => {
-    const allowing = await open({ permissionMode: 'bypassPermissions' });
-    expect((await turn(allowing, 'PERMISSION')).text).toContain('permission=yes');
-    const planning = await open({ permissionMode: 'plan' });
-    expect((await turn(planning, 'PERMISSION')).text).toContain('permission=no');
+  it('asks the permission broker and allows once only when it says allow', async () => {
+    const seen: PermissionRequest[] = [];
+    const s = await open({
+      permissionBroker: async (req) => {
+        seen.push(req);
+        return { outcome: 'allow' };
+      },
+    });
+    expect((await turn(s, 'PERMISSION')).text).toContain('permission=yes');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ engine: 'acp', kind: 'tool', tool: 'write file', vendorRef: 'perm-1' });
+  });
+
+  it('denies when there is no broker, or the broker fails or says deny', async () => {
+    expect((await turn(await open(), 'PERMISSION')).text).toContain('permission=no');
+    const failing = await open({
+      permissionBroker: async () => {
+        throw new Error('policy down');
+      },
+    });
+    expect((await turn(failing, 'PERMISSION')).text).toContain('permission=no');
+    const denying = await open({ permissionBroker: async () => ({ outcome: 'deny' }) });
+    expect((await turn(denying, 'PERMISSION')).text).toContain('permission=no');
+  });
+
+  it('rejects in plan mode without asking the broker', async () => {
+    let asked = false;
+    const s = await open({
+      permissionMode: 'plan',
+      permissionBroker: async () => {
+        asked = true;
+        return { outcome: 'allow' };
+      },
+    });
+    expect((await turn(s, 'PERMISSION')).text).toContain('permission=no');
+    expect(asked).toBe(false);
+  });
+
+  it('never picks a standing allow_always grant, even when the broker allows', async () => {
+    const s = await open({ permissionBroker: async () => ({ outcome: 'allow' }) });
+    expect((await turn(s, 'PERMISSION ALWAYS')).text).toContain('permission=cancelled');
   });
 
   it('fails a turn the agent did not end normally, and counts it', async () => {
@@ -154,7 +190,7 @@ describe('acp engine', () => {
   });
 });
 
-describe('acp presets and the HTTP rule', () => {
+describe('acp presets', () => {
   const provenance = { maintainer: 'someone', verifiedAgainst: '1.0.0', verifiedOn: '2026-10-24' };
 
   it('validates an ACP preset and keeps the two kinds apart', () => {
@@ -190,11 +226,29 @@ describe('acp presets and the HTTP rule', () => {
     ).toThrow(/exactly one/);
   });
 
-  it('resolves the bundled ACP presets, and neither kind as the other', () => {
+  it('resolves the bundled ACP presets, and not as custom engines', () => {
     _resetEnginePresetCache();
-    expect(resolveAcpAgent('kimi-code')).toMatchObject({ command: 'kimi', args: ['acp'] });
-    expect(() => resolveCustomEngine('kimi-code')).toThrow(/ACP agent/);
-    expect(() => resolveAcpAgent('zcode')).toThrow(/custom engine/);
+    expect(resolveAcpAgent('grok')).toMatchObject({
+      command: 'grok',
+      args: ['--no-auto-update', 'agent', 'stdio'],
+      authMethod: 'xai.api_key',
+    });
+    expect(resolveAcpAgent('opencode')).toMatchObject({ command: 'opencode', args: ['acp'] });
+    expect(() => resolveCustomEngine('grok')).toThrow(/ACP agent/);
   });
 
+  it('makes opencode ask before edits, shell and web fetches', () => {
+    _resetEnginePresetCache();
+    const config = JSON.parse(resolveAcpAgent('opencode')!.env!.OPENCODE_CONFIG_CONTENT!);
+    expect(config.permission).toMatchObject({ edit: 'ask', bash: 'ask', webfetch: 'ask' });
+  });
+
+  it('rejects an authMethod that is not a string', () => {
+    expect(() =>
+      validatePreset(
+        { id: 'demo-acp', tier: 'community', description: 'd', provenance, acp: { name: 'x', command: 'x', authMethod: 1 } },
+        'f',
+      ),
+    ).toThrow(/authMethod/);
+  });
 });

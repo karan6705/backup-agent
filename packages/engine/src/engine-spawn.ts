@@ -109,6 +109,49 @@ function prepareArgs(bin: string, args: string[], env: NodeJS.ProcessEnv, cwd: s
 }
 
 /**
+ * Flags that hand an engine's permission decisions back to the engine, which
+ * CLAUDE.md rule 8 forbids. Checked on every spawn, whichever wrapper built the
+ * argv, so a new code path cannot reintroduce one by accident.
+ */
+const FORBIDDEN_FLAGS: ReadonlySet<string> = new Set([
+  '--dangerously-skip-permissions',
+  '--allow-dangerously-skip-permissions',
+  '--enable-auto-mode',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--full-auto',
+  '--always-approve',
+  '--yolo',
+]);
+
+/** Flags whose value decides the permission policy, and the values we refuse. */
+const FORBIDDEN_VALUES: Readonly<Record<string, ReadonlySet<string>>> = {
+  '--permission-mode': new Set(['bypassPermissions', 'auto']),
+  '--sandbox': new Set(['danger-full-access']),
+  '--ask-for-approval': new Set(['never']),
+  '--approval-mode': new Set(['yolo']),
+};
+
+/** Codex `-c key=value` overrides that would do the same. */
+const FORBIDDEN_CONFIG = /^\s*(sandbox_mode\s*=\s*"?danger-full-access|approval_policy\s*=\s*"?never)/;
+
+/** Throw if an argv would let the engine skip our policy engine. */
+export function assertSafeArgv(args: readonly string[]): void {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const flag = eq > 0 ? arg.slice(0, eq) : arg;
+    const value = eq > 0 ? arg.slice(eq + 1) : args[i + 1];
+    if (FORBIDDEN_FLAGS.has(flag)) throw new Error(`Refusing to spawn with ${flag}: bypass modes are not allowed`);
+    if (value !== undefined && FORBIDDEN_VALUES[flag]?.has(value)) {
+      throw new Error(`Refusing to spawn with ${flag} ${value}: bypass modes are not allowed`);
+    }
+    if ((flag === '-c' || flag === '--config') && value !== undefined && FORBIDDEN_CONFIG.test(value)) {
+      throw new Error(`Refusing to spawn with config override '${value}': bypass modes are not allowed`);
+    }
+  }
+}
+
+/**
  * End an engine process and everything it started. On Windows `kill` ends only
  * the process it is given — for an npm shim that is `cmd.exe`, and the engine
  * under it keeps running — so `taskkill /T` takes the tree. It is synchronous
@@ -149,6 +192,7 @@ export function spawnEngine(
   options: SpawnOptions & { launcher?: readonly string[] },
 ): ChildProcess {
   const { launcher, ...spawnOptions } = options;
+  assertSafeArgv([...(launcher ?? []), bin, ...args]);
   const cwd = typeof spawnOptions.cwd === 'string' ? spawnOptions.cwd : undefined;
   // `cwd` moves the process but leaves the inherited PWD naming the parent's
   // directory, and some engines trust PWD: opencode resolves its project from
@@ -184,6 +228,7 @@ export interface ExecEngineResult {
  */
 export function execEngine(bin: string, args: string[], opts: ExecEngineOptions = {}): Promise<ExecEngineResult> {
   const { cwd, env, timeout = 0, maxBuffer = 32 * 1024 * 1024 } = opts;
+  assertSafeArgv([bin, ...args]);
   return new Promise<ExecEngineResult>((resolve, reject) => {
     let stdout = '';
     let stderr = '';

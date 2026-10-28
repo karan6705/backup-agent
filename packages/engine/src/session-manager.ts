@@ -7,7 +7,6 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import RE2 from 're2';
@@ -34,7 +33,7 @@ function getPluginVersion(): string {
 // ─── Persistence ─────────────────────────────────────────────────────────────
 
 // CLAWO_SESSIONS_DIR relocates the file, so tests never touch the real one.
-const PERSIST_DIR = process.env.CLAWO_SESSIONS_DIR || path.join(os.homedir(), '.openclaw');
+const PERSIST_DIR = process.env.CLAWO_SESSIONS_DIR || engineDataDir();
 const PERSIST_FILE = path.join(PERSIST_DIR, 'claude-sessions.json');
 // PERSIST_DISK_TTL_MS imported from ./constants.js
 
@@ -46,7 +45,6 @@ interface PersistedSession {
   engine?: EngineType;
   sandboxMode?: SessionConfig['sandboxMode'];
   autoCompactPercent?: number;
-  chrome?: boolean;
   originalCreated: string;
   lastResumed: string;
   lastActivity: number;
@@ -124,6 +122,7 @@ function makeDebounced(fn: () => void, ms: number): () => void {
 }
 
 import { type Logger, createConsoleLogger } from './logger.js';
+import { engineDataDir } from './paths.js';
 import { CircuitBreaker } from './circuit-breaker.js';
 import { detectRepoLang } from './kernel/repo.js';
 import { RunKernel, runDir as kernelRunDir } from './kernel/engine.js';
@@ -147,7 +146,6 @@ import { withFileLock } from './kernel/file-lock.js';
 import { PersistentClaudeSession } from './persistent-session.js';
 import { PersistentCodexAppServerSession } from './persistent-codex-app-session.js';
 import { PersistentAcpSession } from './persistent-acp-session.js';
-import { resolveCustomEngine } from './engine-presets.js';
 import {
   type SessionConfig,
   type SessionInfo,
@@ -303,7 +301,7 @@ export class SessionManager {
     this.pluginConfig = {
       claudeBin: config?.claudeBin || 'claude',
       defaultModel: config?.defaultModel,
-      defaultPermissionMode: config?.defaultPermissionMode || 'acceptEdits',
+      defaultPermissionMode: config?.defaultPermissionMode || 'manual',
       defaultEffort: config?.defaultEffort || 'auto',
       maxConcurrentSessions: config?.maxConcurrentSessions || 5,
       sessionTtlMinutes: config?.sessionTtlMinutes || 120,
@@ -418,7 +416,6 @@ export class SessionManager {
       model: config.model || persisted?.model || this._defaultModelFor(engine),
       sandboxMode: config.sandboxMode ?? persisted?.sandboxMode,
       autoCompactPercent: config.autoCompactPercent ?? persisted?.autoCompactPercent,
-      chrome: config.chrome ?? persisted?.chrome,
       ...config,
       ...(resumeId ? { resumeSessionId: resumeId } : {}),
     };
@@ -1377,7 +1374,6 @@ export class SessionManager {
       engine: managed.config.engine,
       sandboxMode: managed.config.sandboxMode,
       autoCompactPercent: managed.config.autoCompactPercent,
-      chrome: managed.config.chrome,
       originalCreated: existing?.originalCreated || managed.created,
       lastResumed: new Date().toISOString(),
       lastActivity: managed.lastActivity,
@@ -1387,7 +1383,7 @@ export class SessionManager {
 
   // ─── PID Tracking ──────────────────────────────────────────────────────
 
-  private static PID_FILE = path.join(os.homedir(), '.openclaw', 'session-pids.json');
+  private static PID_FILE = path.join(engineDataDir(), 'session-pids.json');
 
   private _forgetPid(name: string): void {
     const pid = this._activePids.get(name);
@@ -1639,13 +1635,6 @@ export class SessionManager {
   }
 
   private _createSession(engine: EngineType, config: SessionConfig): ISession {
-    // A `customEngine` given as a preset id is expanded here, once, so every
-    // consumer downstream sees a config object rather than having to know both
-    // shapes. An unknown id throws instead of falling through to the default
-    // engine, which would silently run something the caller did not ask for.
-    if (typeof config.customEngine === 'string') {
-      config = { ...config, customEngine: resolveCustomEngine(config.customEngine) };
-    }
     switch (engine) {
       case 'codex-app':
         return new PersistentCodexAppServerSession(config, process.env.CODEX_BIN);

@@ -19,9 +19,9 @@
  */
 
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import type { Logger } from './logger.js';
+import { engineDataDir } from './paths.js';
 import type { EngineType } from './types.js';
 
 // ─── Row shape ──────────────────────────────────────────────────────────────
@@ -127,7 +127,7 @@ export interface RunLedgerSummary {
  * user's cost history is not ours to do automatically.
  */
 export function runsDir(): string {
-  return process.env.CLAWO_RUNS_DIR || path.join(os.homedir(), '.claw-orchestrator', 'runs');
+  return process.env.CLAWO_RUNS_DIR || path.join(engineDataDir(), 'runs');
 }
 
 function shardFor(ts: string): string {

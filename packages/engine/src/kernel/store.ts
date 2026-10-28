@@ -1,7 +1,7 @@
 /**
  * Durable run store.
  *
- * Layout, one directory per run under `~/.claw-orchestrator/wf/<runId>/`:
+ * Layout, one directory per run under `<engineDataDir>/wf/<runId>/`:
  *
  *   spec.json      the WorkflowSpec, written once at creation, never mutated
  *   run.json       the mutable checkpoint, rewritten atomically on every transition
@@ -39,11 +39,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Logger } from '../logger.js';
+import { engineDataDir } from '../paths.js';
 import { withFileLock, type LockResult } from './file-lock.js';
 import type { KernelEvent, NodeRecord, RunRecord, RunState, WorkflowSpec } from './types.js';
 
 export function wfDir(): string {
-  return process.env.CLAWO_WF_DIR || path.join(os.homedir(), '.claw-orchestrator', 'wf');
+  return process.env.CLAWO_WF_DIR || path.join(engineDataDir(), 'wf');
 }
 
 /**

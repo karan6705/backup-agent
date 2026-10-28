@@ -26,7 +26,7 @@ import {
   type CostBreakdown,
   getModelPricing,
 } from './types.js';
-import { resolveAlias, getContextWindow, isClaudeModel } from './models.js';
+import { resolveAlias, getContextWindow } from './models.js';
 import { sanitizeSecrets } from './sanitize.js';
 
 import {
@@ -77,7 +77,6 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
   private currentRequestId = 0;
   private _streamCallbacks: StreamCallbacks | null = null;
   private _contextHighFired = false;
-  private _realModel: string | null = null;
   /**
    * Usage already applied for the assistant message being streamed. Its
    * `message_delta` events carry that message's running total, so each one
@@ -233,15 +232,10 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
     }
     if (this.options.customSessionId) args.push('--session-id', this.options.customSessionId);
 
-    // Model — proxy mode mapping
+    // Model. A provider-qualified id (`anthropic/claude-…`) is passed as its bare id.
     if (this.options.model) {
-      if (!isClaudeModel(this.options.model!) && this.options.baseUrl) {
-        this._realModel = this.options.model;
-        args.push('--model', 'opus');
-      } else {
-        const cliModel = this.options.model.includes('/') ? this.options.model.split('/').pop()! : this.options.model;
-        args.push('--model', cliModel);
-      }
+      const cliModel = this.options.model.includes('/') ? this.options.model.split('/').pop()! : this.options.model;
+      args.push('--model', cliModel);
     }
 
     // Tool control
@@ -259,9 +253,6 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
     // Limits
     if (this.options.maxTurns) args.push('--max-turns', String(this.options.maxTurns));
     if (this.options.maxBudgetUsd) args.push('--max-budget-usd', String(this.options.maxBudgetUsd));
-
-    // Permissions
-    if (this.options.dangerouslySkipPermissions) args.push('--dangerously-skip-permissions');
 
     // Agents
     if (this.options.agents) {
@@ -286,9 +277,6 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
     // Restricted mode. Structural rather than cooperative: the command-running
     // tools are removed from the session instead of being denied on request.
     if (this.options.restricted) args.push('--restricted');
-
-    // Auto mode
-    if (this.options.enableAutoMode || this.options.permissionMode === 'auto') args.push('--enable-auto-mode');
 
     // Session name
     if (this.options.sessionName) args.push('-n', this.options.sessionName);
@@ -323,18 +311,11 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
     if (this.options.includeHookEvents) args.push('--include-hook-events');
     // CLI 2.1.211+: surface subagent output in the parent stream.
     if (this.options.forwardSubagentText) args.push('--forward-subagent-text');
-    if (this.options.chrome) args.push('--chrome');
-    if (this.options.permissionPromptTool) {
-      args.push('--permission-prompt-tool', this.options.permissionPromptTool);
-    } else {
-      // Nobody is attached to answer a prompt in this spawn shape: no TTY, and
-      // no prompt tool. Before CLI 2.1.259 a tool call the permission mode did
-      // not already decide would sit waiting for an answer that could never
-      // come — the session hung until its turn timeout. `none` makes that
-      // deterministic: the call is denied, the model sees the denial and can
-      // adapt, and the permission mode still decides everything else.
-      args.push('--permission-prompts', 'none');
-    }
+    // Nobody is attached to answer a prompt in this spawn shape: no TTY, and no
+    // prompt tool. Our policy engine decides through the PreToolUse hook the
+    // caller passes in `settings`; anything still left to a prompt is denied
+    // (`none`) rather than left hanging until the turn times out.
+    args.push('--permission-prompts', 'none');
 
     // Smart default: bare mode auto-enables exclude-dynamic-system-prompt-sections for better cache hits
     const shouldExcludeDynamic =
@@ -347,22 +328,6 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
       args.push('--debug', cats);
     }
     if (this.options.debugFile) args.push('--debug-file', this.options.debugFile);
-    if (this.options.fromPr) args.push('--from-pr', this.options.fromPr);
-    if (this.options.channels) {
-      const ch = Array.isArray(this.options.channels) ? this.options.channels : [this.options.channels];
-      for (const c of ch) args.push('--channels', c);
-    }
-    if (this.options.dangerouslyLoadDevelopmentChannels) {
-      const ch = Array.isArray(this.options.dangerouslyLoadDevelopmentChannels)
-        ? this.options.dangerouslyLoadDevelopmentChannels
-        : [this.options.dangerouslyLoadDevelopmentChannels];
-      for (const c of ch) args.push('--dangerously-load-development-channels', c);
-    }
-    // CLI 2.1.129 features
-    if (this.options.pluginUrl) {
-      const urls = Array.isArray(this.options.pluginUrl) ? this.options.pluginUrl : [this.options.pluginUrl];
-      for (const u of urls) args.push('--plugin-url', u);
-    }
 
     // Ensure CWD exists (normalize to prevent path traversal)
     if (this.options.cwd) {
@@ -379,19 +344,13 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
       ...process.env,
       PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
     };
-    // Without a baseUrl the child talks to the official API — an inherited
-    // proxy-scoped ANTHROPIC_API_KEY (not sk-ant-*) would take precedence over the
-    // CLI's own login there and 401. Official-format keys are left untouched.
+    // The child talks to the official API unless the user configured their own
+    // ANTHROPIC_BASE_URL — an inherited non-official ANTHROPIC_API_KEY (not
+    // sk-ant-*) would take precedence over the CLI's own login there and 401.
     const inheritedKey = spawnEnv.ANTHROPIC_API_KEY;
-    if (
-      inheritedKey &&
-      !inheritedKey.startsWith('sk-ant-') &&
-      !this.options.baseUrl &&
-      !process.env.ANTHROPIC_BASE_URL
-    ) {
+    if (inheritedKey && !inheritedKey.startsWith('sk-ant-') && !process.env.ANTHROPIC_BASE_URL) {
       delete spawnEnv.ANTHROPIC_API_KEY;
     }
-    if (this.options.baseUrl) spawnEnv.ANTHROPIC_BASE_URL = this.options.baseUrl;
     if (this.options.enableAgentTeams) spawnEnv.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = 'true';
     // Smart default: bare mode auto-enables 1H prompt caching
     if (
@@ -407,10 +366,6 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
     if (this.options.otelLogRawApiBodies) spawnEnv.OTEL_LOG_RAW_API_BODIES = '1';
     // CLI 2.1.122 features
     if (this.options.bedrockServiceTier) spawnEnv.ANTHROPIC_BEDROCK_SERVICE_TIER = this.options.bedrockServiceTier;
-    if (this._realModel && this.options.baseUrl) {
-      const base = this.options.baseUrl.replace(/\/$/, '');
-      spawnEnv.ANTHROPIC_BASE_URL = `${base}/real/${this._realModel}`;
-    }
 
     // Spawn
     // A new process answers none of the old one's messages.
@@ -742,14 +697,6 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
 
     let finalMessage = typeof message === 'string' ? message : message;
     if (typeof finalMessage === 'string') {
-      if (
-        options.effort === 'high' ||
-        options.effort === 'xhigh' ||
-        options.effort === 'max' ||
-        options.effort === 'ultra'
-      ) {
-        finalMessage = `ultrathink\n\n${finalMessage}`;
-      }
       if (options.plan) {
         // /plan slash command is unreliable across Claude Code versions and environments.
         // Instruction-based planning is universally compatible; actual plan permission
@@ -1153,11 +1100,6 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
    */
   private _applyReportedCost(reported: unknown): void {
     if (typeof reported !== 'number' || !Number.isFinite(reported) || reported < 0) return;
-    // In proxy mode the CLI is pointed at another provider's model while being
-    // told it is running `opus`, so the figure it computes is Opus list price
-    // for someone else's tokens. Fall back to the registry, which at least
-    // knows which model was really asked for.
-    if (this._realModel) return;
     const previous = this._lastReportedCost;
     if (this._costBaselinePending) {
       this._costBaselinePending = false;

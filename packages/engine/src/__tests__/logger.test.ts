@@ -7,11 +7,11 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createStderrLogger } from '../logger.js';
 
 describe('createStderrLogger', () => {
-  const saved = process.env.OPENCLAW_LOG_LEVEL;
+  const saved = process.env.AR_LOG_LEVEL;
   afterEach(() => {
     vi.restoreAllMocks();
-    if (saved === undefined) delete process.env.OPENCLAW_LOG_LEVEL;
-    else process.env.OPENCLAW_LOG_LEVEL = saved;
+    if (saved === undefined) delete process.env.AR_LOG_LEVEL;
+    else process.env.AR_LOG_LEVEL = saved;
   });
 
   const capture = () => ({
@@ -21,7 +21,7 @@ describe('createStderrLogger', () => {
   });
 
   it('writes every level to stderr and nothing to stdout', () => {
-    process.env.OPENCLAW_LOG_LEVEL = 'debug';
+    process.env.AR_LOG_LEVEL = 'debug';
     const { out, warn, err } = capture();
     const log = createStderrLogger('clawo-acp');
     log.debug('d');
@@ -38,8 +38,8 @@ describe('createStderrLogger', () => {
     ]);
   });
 
-  it('drops the levels below OPENCLAW_LOG_LEVEL', () => {
-    process.env.OPENCLAW_LOG_LEVEL = 'warn';
+  it('drops the levels below AR_LOG_LEVEL', () => {
+    process.env.AR_LOG_LEVEL = 'warn';
     const { err } = capture();
     const log = createStderrLogger('clawo-acp');
     log.debug('d');
@@ -50,7 +50,7 @@ describe('createStderrLogger', () => {
   });
 
   it('defaults to info', () => {
-    delete process.env.OPENCLAW_LOG_LEVEL;
+    delete process.env.AR_LOG_LEVEL;
     const { err } = capture();
     const log = createStderrLogger();
     log.debug('d');

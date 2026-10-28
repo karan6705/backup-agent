@@ -115,6 +115,9 @@ export function validatePreset(raw: unknown, source: string): EnginePreset {
     if (acp.args !== undefined && (!Array.isArray(acp.args) || acp.args.some((a) => typeof a !== 'string'))) {
       fail('`acp.args` must be an array of strings');
     }
+    if (acp.authMethod !== undefined && (typeof acp.authMethod !== 'string' || !acp.authMethod.trim())) {
+      fail('`acp.authMethod` must be a method id string');
+    }
     return p as unknown as EnginePreset;
   }
 

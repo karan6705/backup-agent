@@ -42,7 +42,9 @@ import type {
   SessionSendOptions,
   TurnResult,
   CostBreakdown,
+  PermissionRequestKind,
 } from './types.js';
+import { decidePermission } from './types.js';
 import { getModelPricing, resolveAlias, getContextWindow } from './models.js';
 import { SESSION_EVENT, MAX_HISTORY_ITEMS, DEFAULT_HISTORY_LIMIT } from './constants.js';
 import { sanitizeSecrets } from './sanitize.js';
@@ -63,7 +65,19 @@ export function codexReasoningEffort(effort: EffortLevel | undefined): string | 
 // touch a small slice; if upstream churn becomes painful, swap in the full
 // generated bindings under `src/generated/codex-app/`.
 
-type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';
+type SandboxMode = 'read-only' | 'workspace-write';
+
+/**
+ * Server-to-client approval requests, by the kind of permission each asks for.
+ * Method names and reply shapes are from the app-server docs; Phase 0 step 8
+ * checks them against `codex app-server generate-ts` for the pinned version.
+ * Any other server request gets -32601, which codex treats as a refusal.
+ */
+const APPROVAL_METHODS: Readonly<Record<string, PermissionRequestKind>> = {
+  'item/commandExecution/requestApproval': 'command',
+  'item/fileChange/requestApproval': 'file_change',
+  'item/permissions/requestApproval': 'permissions',
+};
 export type ThreadGoalStatus = 'active' | 'paused' | 'blocked' | 'usageLimited' | 'budgetLimited' | 'complete';
 
 export interface ThreadGoal {
@@ -204,7 +218,7 @@ export class PersistentCodexAppServerSession extends EventEmitter implements ISe
   constructor(config: SessionConfig, codexBin?: string) {
     super();
     this.codexBin = codexBin || process.env.CODEX_BIN || 'codex';
-    this.options = { ...config, permissionMode: config.permissionMode || 'bypassPermissions' };
+    this.options = { ...config, permissionMode: config.permissionMode || 'manual' };
   }
 
   // ── Property Accessors ─────────────────────────────────────────────────
@@ -287,11 +301,9 @@ export class PersistentCodexAppServerSession extends EventEmitter implements ISe
       cwd: this.options.cwd,
       model: this.options.model,
       sandbox: (this.options.sandboxMode || 'workspace-write') as SandboxMode,
-      // Nothing here can answer an approval prompt, so none may be asked: with
-      // the server's default (the user's config, often `on-request`) a command
-      // that wanted approval left the turn waiting forever. The sandbox mode is
-      // the boundary instead.
-      approvalPolicy: 'never',
+      // Codex asks before anything outside the sandbox, and every ask goes to
+      // the permission broker (see APPROVAL_METHODS). Never `never` (rule 8).
+      approvalPolicy: 'on-request',
       // On the thread, not only on `turn/start`: the goal loop starts its own
       // turns, and those read the thread's config.
       ...(effort ? { config: { model_reasoning_effort: effort } } : {}),
@@ -397,8 +409,15 @@ export class PersistentCodexAppServerSession extends EventEmitter implements ISe
     return {
       threadId: this.threadId,
       input: [{ type: 'text', text, text_elements: [] }],
+      sandboxPolicy: this._sandboxPolicy(),
       ...(effort ? { effort } : {}),
     };
+  }
+
+  /** Writes only inside the session's cwd, and no network unless an approval grants it. */
+  private _sandboxPolicy(): Record<string, unknown> {
+    if (this.options.sandboxMode === 'read-only') return { type: 'readOnly' };
+    return { type: 'workspaceWrite', writableRoots: [this.options.cwd], networkAccess: false };
   }
 
   private async _runTurn(text: string, options: SessionSendOptions): Promise<TurnResult> {
@@ -464,6 +483,42 @@ export class PersistentCodexAppServerSession extends EventEmitter implements ISe
     this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, error }) + '\n');
   }
 
+  private _replyResult(id: number | string, result: unknown): void {
+    if (!this.proc?.stdin?.writable) return;
+    this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+  }
+
+  /**
+   * Answer an approval request from the permission broker. Allow is once only:
+   * `acceptForSession` and execpolicy amendments are never sent (rule 8).
+   */
+  private async _answerApproval(
+    id: number | string,
+    method: string,
+    kind: PermissionRequestKind,
+    params: unknown,
+  ): Promise<void> {
+    const p = (params ?? {}) as { itemId?: unknown; permissions?: unknown };
+    const decision = await decidePermission(this.options.permissionBroker, {
+      engine: 'codex-app',
+      session: this.options.name,
+      kind,
+      tool: method,
+      input: params,
+      cwd: this.options.cwd,
+      vendorRef: typeof p.itemId === 'string' ? p.itemId : String(id),
+    });
+    const allowed = decision.outcome === 'allow';
+    this.emit(SESSION_EVENT.LOG, `[codex-app] ${allowed ? 'allowed' : 'declined'} ${method}`);
+    if (kind === 'permissions') {
+      // The reply lists the granted subset; an empty object grants nothing. A
+      // grant without `scope` lasts for this turn only.
+      this._replyResult(id, { permissions: allowed ? (p.permissions ?? {}) : {} });
+    } else {
+      this._replyResult(id, { decision: allowed ? 'accept' : 'decline' });
+    }
+  }
+
   private _handleLine(line: string): void {
     const trimmed = line.trim();
     if (!trimmed) return;
@@ -497,10 +552,16 @@ export class PersistentCodexAppServerSession extends EventEmitter implements ISe
       return;
     }
 
-    // Request from the server (has method and id): approvals, user input,
-    // client-side tool calls. None is supported here, and an unanswered request
-    // blocks the turn that sent it, so each gets an error reply at once.
+    // Request from the server (has method and id). Approvals go to the
+    // permission broker; anything else (user input, client-side tool calls) is
+    // unsupported, and an unanswered request blocks the turn that sent it, so
+    // each gets an error reply at once.
     if (msg.method && msg.id !== undefined && msg.id !== null) {
+      const kind = APPROVAL_METHODS[msg.method];
+      if (kind) {
+        void this._answerApproval(msg.id, msg.method, kind, msg.params);
+        return;
+      }
       this.emit(SESSION_EVENT.LOG, `[codex-app] declined server request ${msg.method}`);
       this._reply(msg.id, { code: -32601, message: `${msg.method} is not supported by this client` });
       return;

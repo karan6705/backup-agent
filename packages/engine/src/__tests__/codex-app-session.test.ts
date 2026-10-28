@@ -19,6 +19,7 @@ vi.mock('../engine-spawn.js', async (importOriginal) => ({
 }));
 
 const { PersistentCodexAppServerSession } = await import('../persistent-codex-app-session.js');
+import type { PermissionRequest, SessionConfig } from '../types.js';
 
 interface WrittenMsg {
   id?: number;
@@ -624,13 +625,38 @@ describe('PersistentCodexAppServerSession — goals', () => {
 // An unattended thread cannot stop for a person. Both halves are needed: the
 // policy keeps the server from asking, and a request that comes anyway is
 // answered, because an unanswered one blocks its turn for good.
-describe('PersistentCodexAppServerSession — no approval prompts', () => {
+describe('PersistentCodexAppServerSession — approvals go to the permission broker', () => {
   beforeEach(() => mockSpawn.mockReset());
 
-  it('opens and resumes threads with approvalPolicy "never"', async () => {
+  async function startWith(broker?: SessionConfig['permissionBroker']) {
     const proc = createMockProc(defaultResponder());
-    await startSession(proc);
-    expect(proc.written.find((m) => m.method === 'thread/start')?.params).toMatchObject({ approvalPolicy: 'never' });
+    mockSpawn.mockReturnValue(proc);
+    const session = new PersistentCodexAppServerSession({
+      name: 't',
+      cwd: '/tmp/wt',
+      engine: 'codex-app',
+      permissionBroker: broker,
+    } as SessionConfig);
+    await session.start();
+    return proc;
+  }
+
+  function serverRequest(proc: ReturnType<typeof createMockProc>, id: string, method: string, params: unknown) {
+    proc.stdout.push(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  }
+
+  async function replyTo(proc: ReturnType<typeof createMockProc>, id: string) {
+    for (let i = 0; i < 50; i++) {
+      const reply = proc.written.find((m) => (m as { id?: unknown }).id === id && !('method' in m));
+      if (reply) return reply as { result?: Record<string, unknown>; error?: { message?: string } };
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    throw new Error(`no reply to ${id}`);
+  }
+
+  it('opens and resumes threads with approvalPolicy "on-request", never "never"', async () => {
+    const proc = await startWith();
+    expect(proc.written.find((m) => m.method === 'thread/start')?.params).toMatchObject({ approvalPolicy: 'on-request' });
 
     const resumed = createMockProc(
       defaultResponder((m) => (m.method === 'thread/resume' ? { thread: { id: 't7' } } : undefined)),
@@ -643,25 +669,68 @@ describe('PersistentCodexAppServerSession — no approval prompts', () => {
       resumeSessionId: 't7',
     }).start();
     expect(resumed.written.find((m) => m.method === 'thread/resume')?.params).toMatchObject({
-      approvalPolicy: 'never',
+      approvalPolicy: 'on-request',
     });
   });
 
-  it('answers a server request it cannot handle instead of leaving the turn waiting', async () => {
+  it('confines turns to the session cwd with no network', async () => {
     const proc = createMockProc(defaultResponder());
-    await startSession(proc);
-    proc.stdout.push(
-      JSON.stringify({
-        jsonrpc: '2.0',
-        id: 'srv-1',
-        method: 'item/commandExecution/requestApproval',
-        params: { threadId: 't1', turnId: 'x', itemId: 'i', command: 'rm -rf /' },
-      }) + '\n',
-    );
+    mockSpawn.mockReturnValue(proc);
+    const session = new PersistentCodexAppServerSession({ name: 'w', cwd: '/tmp/wt', engine: 'codex-app' });
+    await session.start();
+    void session.send('hi', { waitForComplete: false });
     await new Promise((r) => setTimeout(r, 5));
-    const reply = proc.written.find((m) => (m as { id?: unknown }).id === 'srv-1') as
-      | { error?: { message?: string } }
-      | undefined;
-    expect(reply?.error?.message).toContain('not supported');
+    expect(proc.written.find((m) => m.method === 'turn/start')?.params).toMatchObject({
+      sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/tmp/wt'], networkAccess: false },
+    });
+  });
+
+  it('accepts a command once when the broker allows it, and tells the broker what was asked', async () => {
+    const seen: PermissionRequest[] = [];
+    const proc = await startWith(async (req) => {
+      seen.push(req);
+      return { outcome: 'allow' };
+    });
+    serverRequest(proc, 'srv-1', 'item/commandExecution/requestApproval', { itemId: 'i1', command: 'npm i x' });
+    expect((await replyTo(proc, 'srv-1')).result).toEqual({ decision: 'accept' });
+    expect(seen[0]).toMatchObject({ engine: 'codex-app', kind: 'command', vendorRef: 'i1', cwd: '/tmp/wt' });
+  });
+
+  it('declines a command with no broker, a failing broker, or a deny', async () => {
+    for (const broker of [
+      undefined,
+      async () => {
+        throw new Error('down');
+      },
+      async () => ({ outcome: 'deny' as const }),
+    ]) {
+      const proc = await startWith(broker);
+      serverRequest(proc, 'srv-2', 'item/commandExecution/requestApproval', { itemId: 'i2', command: 'rm -rf /' });
+      expect((await replyTo(proc, 'srv-2')).result).toEqual({ decision: 'decline' });
+    }
+  });
+
+  it('never sends acceptForSession, for file changes either', async () => {
+    const proc = await startWith(async () => ({ outcome: 'allow' }));
+    serverRequest(proc, 'srv-3', 'item/fileChange/requestApproval', { itemId: 'i3' });
+    expect((await replyTo(proc, 'srv-3')).result).toEqual({ decision: 'accept' });
+  });
+
+  it('grants requested permissions for one turn only, and nothing on deny', async () => {
+    const want = { network: { enabled: true } };
+    const allow = await startWith(async () => ({ outcome: 'allow' }));
+    serverRequest(allow, 'srv-4', 'item/permissions/requestApproval', { itemId: 'i4', permissions: want });
+    expect((await replyTo(allow, 'srv-4')).result).toEqual({ permissions: want });
+
+    const deny = await startWith(async () => ({ outcome: 'deny' }));
+    serverRequest(deny, 'srv-5', 'item/permissions/requestApproval', { itemId: 'i5', permissions: want });
+    expect((await replyTo(deny, 'srv-5')).result).toEqual({ permissions: {} });
+  });
+
+  it('answers a server request it cannot handle instead of leaving the turn waiting', async () => {
+    const proc = await startWith(async () => ({ outcome: 'allow' }));
+    serverRequest(proc, 'srv-6', 'item/tool/call', { name: 'x' });
+    expect((await replyTo(proc, 'srv-6')).error?.message).toContain('not supported');
   });
 });
+

@@ -60,10 +60,16 @@ const app = acp
       const r = await ctx.client.request('session/request_permission', {
         sessionId: id,
         toolCall: { toolCallId: 'perm-1', title: 'write file' },
-        options: [
-          { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
-          { optionId: 'no', name: 'Reject', kind: 'reject_once' },
-        ],
+        // ALWAYS offers only a standing grant, which the client must never pick.
+        options: text.includes('ALWAYS')
+          ? [
+              { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+              { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+            ]
+          : [
+              { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
+              { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+            ],
       });
       answer = ` permission=${r.outcome.outcome === 'selected' ? r.outcome.optionId : 'cancelled'}`;
     }
