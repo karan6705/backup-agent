@@ -1,0 +1,202 @@
+/**
+ * Event payloads, one schema per event type. Every object is strict: an
+ * unknown key is a validation error, not something carried along unread.
+ */
+
+import { z } from 'zod';
+import { AGENT_ID_RE, UUID_RE } from './ids.js';
+
+export const AgentId = z.string().regex(AGENT_ID_RE, 'agent id must match ^[a-z][a-z0-9-]{0,31}$');
+export const Uuid = z.string().regex(UUID_RE, 'must be a lower-case UUID');
+export const IsoTime = z.iso.datetime({ offset: false });
+
+/** 32 KiB of text. Bodies are untrusted and scrubbed before they are stored. */
+export const MAX_BODY_CHARS = 32_768;
+const Body = z.string().max(MAX_BODY_CHARS);
+
+/** A glob relative to the worktree root, e.g. `src/**`. Never absolute, never escaping. */
+export const RepoGlob = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine((g) => !g.startsWith('/') && !g.split('/').includes('..'), 'glob must stay inside the worktree');
+
+// ─── message ────────────────────────────────────────────────────────────────
+
+export const MessagePayload = z.strictObject({
+  kind: z.enum(['board', 'chat', 'system']),
+  from: z.union([AgentId, z.literal('owner'), z.literal('coordinator')]),
+  to: z.union([AgentId, z.literal('all'), z.literal('owner')]),
+  body: Body,
+  thread_id: Uuid.optional(),
+  /** Only an owner message may interrupt a turn; everything else waits for the boundary. */
+  urgent: z.boolean().optional(),
+});
+
+// ─── plan ───────────────────────────────────────────────────────────────────
+
+/** An acceptance check the integrator runs. Mirrors the engine's verify contract. */
+export const AcceptanceCheck = z.strictObject({
+  id: z.string().max(64).optional(),
+  required: z.boolean().optional(),
+  spec: z.discriminatedUnion('type', [
+    z.strictObject({
+      type: z.literal('command'),
+      cmd: z.string().min(1).max(256),
+      args: z.array(z.string().max(4096)).max(64),
+      timeoutMs: z.number().int().positive().optional(),
+    }),
+    z.strictObject({
+      type: z.literal('http'),
+      url: z.url(),
+      expectStatus: z.number().int().optional(),
+    }),
+    z.strictObject({
+      type: z.literal('file'),
+      path: z.string().min(1).max(512),
+      exists: z.boolean().optional(),
+      matches: z.string().max(1024).optional(),
+    }),
+    z.strictObject({
+      type: z.literal('diff_policy'),
+      maxFiles: z.number().int().positive().optional(),
+      forbidPaths: z.array(RepoGlob).optional(),
+      requirePaths: z.array(RepoGlob).optional(),
+    }),
+  ]),
+});
+
+export const PlanTask = z.strictObject({
+  id: Uuid,
+  title: z.string().min(1).max(200),
+  owner_agent: AgentId,
+  allowed_globs: z.array(RepoGlob).min(1).max(64),
+  depends_on: z.array(Uuid).max(64),
+  acceptance_checks: z.array(AcceptanceCheck).max(32),
+});
+
+export const PlanPayload = z.strictObject({
+  action: z.enum(['proposed', 'edited', 'approved', 'rejected']),
+  plan_id: Uuid,
+  version: z.number().int().positive(),
+  tasks: z.array(PlanTask).max(100),
+});
+
+// ─── task ───────────────────────────────────────────────────────────────────
+
+export const TaskPayload = z.strictObject({
+  action: z.enum(['created', 'claimed', 'started', 'handed_off', 'done', 'failed']),
+  task_id: Uuid,
+  agent: AgentId.optional(),
+  to: AgentId.optional(),
+  note: Body.optional(),
+  summary: Body.optional(),
+});
+
+// ─── lease ──────────────────────────────────────────────────────────────────
+
+export const LeasePayload = z.strictObject({
+  action: z.enum(['requested', 'granted', 'denied', 'released', 'expired']),
+  lease_id: Uuid,
+  task_id: Uuid.optional(),
+  agent: AgentId,
+  globs: z.array(RepoGlob).min(1).max(64),
+  mode: z.enum(['read', 'write']),
+  expires_at: IsoTime.optional(),
+});
+
+// ─── tool_request / decision / approval ─────────────────────────────────────
+
+export const ACTION_CLASSES = [
+  'file_read',
+  'file_write',
+  'shell',
+  'network',
+  'package_install',
+  'secret',
+  'merge',
+  'push',
+  'mcp',
+  'other',
+] as const;
+export const ActionClass = z.enum(ACTION_CLASSES);
+
+export const ToolRequestPayload = z.strictObject({
+  request_id: Uuid,
+  agent: AgentId,
+  engine: z.enum(['claude', 'codex', 'acp']),
+  /** The engine's own id for the call: tool_use_id, item id or ACP toolCallId. */
+  vendor_ref: z.string().min(1).max(256),
+  action_class: ActionClass,
+  tool: z.string().min(1).max(256),
+  /** Present when the request is a command we could split into argv. */
+  argv: z.array(z.string().max(4096)).max(256).optional(),
+  /** What the approval card shows. Untrusted agent text. */
+  display: Body,
+  cwd: z.string().min(1).max(4096),
+  paths: z.array(z.string().max(4096)).max(256).optional(),
+  /** The vendor payload as JSON text, cut to fit. For audit, never parsed back into an action. */
+  raw_truncated: Body,
+});
+
+export const TrustLevel = z.enum(['own', 'collab', 'delegate']);
+export const Taint = z.enum(['local', 'remote']);
+
+export const DecisionPayload = z.strictObject({
+  request_id: Uuid,
+  outcome: z.enum(['allow', 'deny', 'ask', 'ask_typed']),
+  rule_id: z.string().min(1).max(128),
+  reason: z.string().max(1024),
+  trust: TrustLevel,
+  taint: Taint,
+});
+
+export const ApprovalPayload = z.strictObject({
+  action: z.enum(['requested', 'granted', 'denied', 'expired']),
+  request_id: Uuid,
+  expires_at: IsoTime,
+  approver: z
+    .strictObject({
+      kind: z.enum(['cli', 'device']),
+      id: z.string().min(1).max(128),
+    })
+    .optional(),
+  scope: z.enum(['once', 'room']),
+  typed_confirm: z.boolean().optional(),
+  /** Phase 1: the mobile device that signed a granted or denied approval. */
+  device_id: z.string().max(128).optional(),
+  /** Phase 1: Ed25519 signature over the approval, base64url. */
+  signature: z.string().max(256).optional(),
+});
+
+// ─── agent ──────────────────────────────────────────────────────────────────
+
+export const AgentPayload = z.strictObject({
+  action: z.enum(['started', 'stopped', 'turn_completed', 'error']),
+  agent: AgentId,
+  engine: z.enum(['claude', 'codex', 'acp']),
+  /** The vendor's session or thread id. The transcript stays in the vendor's own store. */
+  vendor_session_ref: z.string().max(256).optional(),
+  usage: z
+    .strictObject({
+      input: z.number().int().nonnegative(),
+      output: z.number().int().nonnegative(),
+      cost_usd: z.number().nonnegative(),
+    })
+    .optional(),
+  error: z.string().max(1024).optional(),
+});
+
+export type MessagePayload = z.infer<typeof MessagePayload>;
+export type PlanPayload = z.infer<typeof PlanPayload>;
+export type PlanTask = z.infer<typeof PlanTask>;
+export type AcceptanceCheck = z.infer<typeof AcceptanceCheck>;
+export type TaskPayload = z.infer<typeof TaskPayload>;
+export type LeasePayload = z.infer<typeof LeasePayload>;
+export type ToolRequestPayload = z.infer<typeof ToolRequestPayload>;
+export type ActionClass = z.infer<typeof ActionClass>;
+export type DecisionPayload = z.infer<typeof DecisionPayload>;
+export type ApprovalPayload = z.infer<typeof ApprovalPayload>;
+export type AgentPayload = z.infer<typeof AgentPayload>;
+export type TrustLevel = z.infer<typeof TrustLevel>;
+export type Taint = z.infer<typeof Taint>;
