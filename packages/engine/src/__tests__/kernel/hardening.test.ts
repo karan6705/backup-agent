@@ -19,7 +19,7 @@ import { RunKernel } from '../../kernel/engine.js';
 import { registerDefaultExecutors } from '../../kernel/nodes/index.js';
 import { createAndAcquire, deleteRunDir, isValidRunId, listRunIds, loadRun, runDir } from '../../kernel/store.js';
 import { exec } from '../../kernel/exec.js';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import type { WorkflowSpec } from '../../kernel/types.js';
 
 let tmp: string;
@@ -336,11 +336,12 @@ describe('subflow', () => {
   const initRepo = (name: string): string => {
     const repo = path.join(tmp, name);
     fs.mkdirSync(repo, { recursive: true });
-    execSync('git init -q -b main', { cwd: repo, stdio: 'pipe' });
-    execSync('git config user.email t@t.com', { cwd: repo, stdio: 'pipe' });
-    execSync('git config user.name T', { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.email', 't@t.com'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.name', 'T'], { cwd: repo, stdio: 'pipe' });
     fs.writeFileSync(path.join(repo, 'seed.txt'), 'seed\n');
-    execSync('git add -A && git commit -qm init', { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['add', '-A'], { cwd: repo, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: repo, stdio: 'pipe' });
     return repo;
   };
 
@@ -436,11 +437,12 @@ describe('subflow', () => {
 describe('verdict staleness across a verifier with its own cwd', () => {
   const repo = (dir: string): string => {
     fs.mkdirSync(dir, { recursive: true });
-    execSync('git init -q -b main', { cwd: dir, stdio: 'pipe' });
-    execSync('git config user.email t@t.com', { cwd: dir, stdio: 'pipe' });
-    execSync('git config user.name T', { cwd: dir, stdio: 'pipe' });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.email', 't@t.com'], { cwd: dir, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.name', 'T'], { cwd: dir, stdio: 'pipe' });
     fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed\n');
-    execSync('git add -A && git commit -qm init', { cwd: dir, stdio: 'pipe' });
+    execFileSync('git', ['add', '-A'], { cwd: dir, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir, stdio: 'pipe' });
     return dir;
   };
 

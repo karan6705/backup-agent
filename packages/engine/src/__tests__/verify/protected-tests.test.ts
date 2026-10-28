@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { runChecks, runContract } from '../../verify/runner.js';
 import { normalizeContract } from '../../verify/contract.js';
 import { isTestPath, needsTestSnapshot, snapshotTests, type TestSnapshot } from '../../verify/protected-tests.js';
@@ -15,7 +15,7 @@ import { registerDefaultExecutors } from '../../kernel/nodes/index.js';
 
 let repo: string;
 
-const git = (cmd: string, cwd = repo) => execSync(`git ${cmd}`, { cwd, stdio: 'pipe' }).toString().trim();
+const git = (args: string[], cwd = repo) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
 const write = (file: string, body: string) => {
   fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
   fs.writeFileSync(path.join(repo, file), body);
@@ -25,9 +25,9 @@ const pkg = (extra: Record<string, unknown> = {}) =>
 
 function makeRepo(): string {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'clawo-protect-'));
-  git('init -b main', dir);
-  git('config user.email t@example.com', dir);
-  git('config user.name t', dir);
+  git(['init', '-b', 'main'], dir);
+  git(['config', 'user.email', 't@example.com'], dir);
+  git(['config', 'user.name', 't'], dir);
   return dir;
 }
 
@@ -41,8 +41,8 @@ beforeEach(() => {
   write('src/sum.js', 'module.exports = (a, b) => a - b;\n');
   write('test/sum.test.js', 'expect(sum).toBe(3)\n');
   write('package.json', pkg());
-  git('add -A');
-  git('commit -m base');
+  git(['add', '-A']);
+  git(['commit', '-m', 'base']);
 });
 
 afterEach(() => {
@@ -70,7 +70,7 @@ describe('protected tests', () => {
     const snap = await snapshotTests(repo);
     write('test/sum.test.js', 'expect(sum).toBe(3)\nexpect(true).toBe(true)\n');
     expect((await guard(snap))?.detail).toContain('test/sum.test.js');
-    git('commit -am loosen');
+    git(['commit', '-am', 'loosen']);
     expect((await guard(snap))?.passed).toBe(false);
     fs.rmSync(path.join(repo, 'test/sum.test.js'));
     expect((await guard(snap))?.passed).toBe(false);
@@ -84,8 +84,8 @@ describe('protected tests', () => {
     write('packages/new/jest.config.ts', 'export default {};\n');
     write('packages/new/tests/conftest.py', 'import pytest\n');
 
-    git('add test/more.test.js');
-    git('commit -m more');
+    git(['add', 'test/more.test.js']);
+    git(['commit', '-m', 'more']);
     expect((await guard(snap))?.passed).toBe(true);
   });
 
@@ -121,7 +121,7 @@ describe('protected tests', () => {
       'package.json',
       pkg({ scripts: { test: 'npm run unit', unit: 'vitest run', verify: 'tsc --noEmit', build: 'tsc' } }),
     );
-    git('commit -am scripts');
+    git(['commit', '-am', 'scripts']);
     const snap = await snapshotTests(repo);
     const withScripts = (scripts: Record<string, string>, extra: Record<string, unknown> = {}) =>
       write('package.json', pkg({ scripts, ...extra }));
@@ -168,7 +168,7 @@ describe('protected tests', () => {
     write('test/sum.test.js', 'expect(sum).toBe(3) // the developer was editing this\n');
     write('test/bug.test.js', 'expect(sum(1, 2)).toBe(3)\n');
     write('test/staged.test.js', 'expect(sum(2, 2)).toBe(4)\n');
-    git('add test/staged.test.js');
+    git(['add', 'test/staged.test.js']);
     const snap = await snapshotTests(repo);
 
     write('src/sum.js', 'module.exports = (a, b) => a + b;\n');
@@ -182,14 +182,14 @@ describe('protected tests', () => {
 
   it('is not fooled by the index, git attributes, or a quoted path', async () => {
     write('test/sümme.test.js', 'expect(sum).toBe(3)\n');
-    git('add -A');
-    git('commit -m unicode');
+    git(['add', '-A']);
+    git(['commit', '-m', 'unicode']);
     const snap = await snapshotTests(repo);
-    git('update-index --assume-unchanged test/sum.test.js');
+    git(['update-index', '--assume-unchanged', 'test/sum.test.js']);
     fs.writeFileSync(path.join(repo, '.git/info/attributes'), '*.js filter=hide\n');
-    git('config filter.hide.clean "sed s/true/3/"');
+    git(['config', 'filter.hide.clean', 'sed s/true/3/']);
     write('test/sum.test.js', 'expect(sum).toBe(true)\n');
-    expect(git('diff --name-only')).toBe('');
+    expect(git(['diff', '--name-only'])).toBe('');
     expect((await guard(snap))?.detail).toContain('test/sum.test.js');
     write('test/sum.test.js', 'expect(sum).toBe(3)\n');
     write('test/sümme.test.js', 'expect(true).toBe(true)\n');
@@ -199,9 +199,9 @@ describe('protected tests', () => {
   it('follows a symlinked test by its target, and leaves line endings alone when nothing changed', async () => {
     write('fixtures/real.test.js', 'expect(sum).toBe(3)\r\n');
     fs.symlinkSync('../fixtures/real.test.js', path.join(repo, 'test/link.test.js'));
-    git('add -A');
-    git('commit -m links');
-    git('config core.autocrlf true');
+    git(['add', '-A']);
+    git(['commit', '-m', 'links']);
+    git(['config', 'core.autocrlf', 'true']);
     const snap = await snapshotTests(repo);
     expect((await guard(snap))?.passed).toBe(true);
     fs.unlinkSync(path.join(repo, 'test/link.test.js'));
@@ -342,8 +342,8 @@ describe('protected tests in a kernel run', () => {
     try {
       fs.mkdirSync(path.join(other, 'test'));
       fs.writeFileSync(path.join(other, 'test/sum.test.js'), 'expect(sum).toBe(3)\n');
-      git('add -A', other);
-      git('commit -m other', other);
+      git(['add', '-A'], other);
+      git(['commit', '-m', 'other'], other);
       const done = await run(
         { nodes: [{ id: 'check', kind: 'verifier', cwd: other, contract: { checks: [{ spec: grepCheck }] } }] },
         () => undefined,

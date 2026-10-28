@@ -144,9 +144,10 @@ describe('acp engine', () => {
     expect(asked).toBe(false);
   });
 
-  it('never picks a standing allow_always grant, even when the broker allows', async () => {
-    const s = await open({ permissionBroker: async () => ({ outcome: 'allow' }) });
+  it('never picks a standing allow_always grant, even for a room-scoped allow', async () => {
+    const s = await open({ permissionBroker: async () => ({ outcome: 'allow', scope: 'room' }) });
     expect((await turn(s, 'PERMISSION ALWAYS')).text).toContain('permission=cancelled');
+    expect((await turn(s, 'PERMISSION')).text).toContain('permission=yes');
   });
 
   it('fails a turn the agent did not end normally, and counts it', async () => {

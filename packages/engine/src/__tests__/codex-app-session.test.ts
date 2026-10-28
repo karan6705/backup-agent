@@ -710,8 +710,8 @@ describe('PersistentCodexAppServerSession — approvals go to the permission bro
     }
   });
 
-  it('never sends acceptForSession, for file changes either', async () => {
-    const proc = await startWith(async () => ({ outcome: 'allow' }));
+  it('never sends acceptForSession, even for a room-scoped grant', async () => {
+    const proc = await startWith(async () => ({ outcome: 'allow', scope: 'room' }));
     serverRequest(proc, 'srv-3', 'item/fileChange/requestApproval', { itemId: 'i3' });
     expect((await replyTo(proc, 'srv-3')).result).toEqual({ decision: 'accept' });
   });

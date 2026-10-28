@@ -94,7 +94,18 @@ describe('decidePermission defaults to deny', () => {
     expect(await decidePermission(async () => undefined as never, request)).toMatchObject({ outcome: 'deny' });
   });
 
-  it('allows only on an explicit allow', async () => {
-    expect(await decidePermission(async () => ({ outcome: 'allow' }), request)).toEqual({ outcome: 'allow' });
+  it('allows only on an explicit allow, once unless the policy engine says room', async () => {
+    expect(await decidePermission(async () => ({ outcome: 'allow' }), request)).toEqual({
+      outcome: 'allow',
+      scope: 'once',
+    });
+    expect(await decidePermission(async () => ({ outcome: 'allow', scope: 'room' }), request)).toEqual({
+      outcome: 'allow',
+      scope: 'room',
+    });
+    expect(await decidePermission(async () => ({ outcome: 'allow', scope: 'forever' }) as never, request)).toEqual({
+      outcome: 'allow',
+      scope: 'once',
+    });
   });
 });

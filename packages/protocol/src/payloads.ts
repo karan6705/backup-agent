@@ -142,14 +142,32 @@ export const ToolRequestPayload = z.strictObject({
 export const TrustLevel = z.enum(['own', 'collab', 'delegate']);
 export const Taint = z.enum(['local', 'remote']);
 
-export const DecisionPayload = z.strictObject({
-  request_id: Uuid,
-  outcome: z.enum(['allow', 'deny', 'ask', 'ask_typed']),
-  rule_id: z.string().min(1).max(128),
-  reason: z.string().max(1024),
-  trust: TrustLevel,
-  taint: Taint,
-});
+/**
+ * How long an allow lasts. Only the policy engine sets it, on a coordinator
+ * decision event; nothing an agent sends carries a scope. `room` grants come
+ * from the approval matrix (e.g. a package install approved once per room).
+ */
+export const GrantScope = z.enum(['once', 'room']);
+
+export const DecisionPayload = z
+  .strictObject({
+    request_id: Uuid,
+    outcome: z.enum(['allow', 'deny', 'ask', 'ask_typed']),
+    rule_id: z.string().min(1).max(128),
+    reason: z.string().max(1024),
+    trust: TrustLevel,
+    taint: Taint,
+    /** Present on an allow. */
+    scope: GrantScope.optional(),
+    /** The approval event whose room grant this allow relies on, if any. */
+    grant_id: Uuid.optional(),
+  })
+  .refine((d) => d.outcome === 'allow' || (d.scope === undefined && d.grant_id === undefined), {
+    message: 'only an allow carries a scope or a grant',
+  })
+  .refine((d) => d.grant_id === undefined || d.scope === 'room', {
+    message: 'an allow that relies on a grant is room-scoped',
+  });
 
 export const ApprovalPayload = z.strictObject({
   action: z.enum(['requested', 'granted', 'denied', 'expired']),
@@ -161,7 +179,7 @@ export const ApprovalPayload = z.strictObject({
       id: z.string().min(1).max(128),
     })
     .optional(),
-  scope: z.enum(['once', 'room']),
+  scope: GrantScope,
   typed_confirm: z.boolean().optional(),
   /** Phase 1: the mobile device that signed a granted or denied approval. */
   device_id: z.string().max(128).optional(),
@@ -200,3 +218,4 @@ export type ApprovalPayload = z.infer<typeof ApprovalPayload>;
 export type AgentPayload = z.infer<typeof AgentPayload>;
 export type TrustLevel = z.infer<typeof TrustLevel>;
 export type Taint = z.infer<typeof Taint>;
+export type GrantScope = z.infer<typeof GrantScope>;

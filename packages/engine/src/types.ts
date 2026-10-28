@@ -59,14 +59,25 @@ export interface PermissionRequest {
   vendorRef: string;
 }
 
-/** Only allow-once or deny. Vendor "always" grants are never used (rule 8). */
-export type PermissionDecision = { outcome: 'allow' } | { outcome: 'deny'; reason?: string };
+/**
+ * How long an allow lasts, as the policy engine decided it. `room` is a
+ * room-scoped grant from the approval matrix (e.g. package installs approved
+ * once per room); the policy engine remembers it and answers matching
+ * requests itself. Engines still reply allow-once to the vendor either way:
+ * vendor "always" grants are never used (rule 8), and nothing in a
+ * PermissionRequest lets an agent ask for a scope.
+ */
+export type PermissionScope = 'once' | 'room';
+
+export type PermissionDecision = { outcome: 'allow'; scope: PermissionScope } | { outcome: 'deny'; reason?: string };
 
 /**
  * The policy engine's entry point, called on every permission path. With no
  * broker configured, or when it throws, the engine denies (rule 4).
  */
-export type PermissionBroker = (request: PermissionRequest) => Promise<PermissionDecision>;
+export type PermissionBroker = (
+  request: PermissionRequest,
+) => Promise<{ outcome: 'allow'; scope?: PermissionScope } | { outcome: 'deny'; reason?: string }>;
 
 /** Ask the broker, denying when there is none or it fails. */
 export async function decidePermission(
@@ -76,7 +87,9 @@ export async function decidePermission(
   if (!broker) return { outcome: 'deny', reason: 'no policy engine configured' };
   try {
     const decision = await broker(request);
-    return decision?.outcome === 'allow' ? { outcome: 'allow' } : { outcome: 'deny', reason: decision?.reason };
+    if (decision?.outcome !== 'allow') return { outcome: 'deny', reason: decision?.reason };
+    // Anything but an explicit room grant is once.
+    return { outcome: 'allow', scope: decision.scope === 'room' ? 'room' : 'once' };
   } catch (err) {
     return { outcome: 'deny', reason: `policy engine failed: ${(err as Error).message}` };
   }

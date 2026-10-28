@@ -70,6 +70,39 @@ describe('authority', () => {
     expect(EventInput.safeParse({ ...decision, actor: owner }).success).toBe(false);
   });
 
+  it('carries a room scope only on a coordinator allow, never from an agent', () => {
+    const allow = { ...decision, payload: { ...decision.payload, outcome: 'allow', scope: 'room', grant_id: reqId } };
+    expect(EventInput.safeParse(allow).success).toBe(true);
+    expect(EventInput.safeParse({ ...allow, actor: codex, origin: 'own_agent' }).success).toBe(false);
+    const denyWithScope = { ...decision, payload: { ...decision.payload, outcome: 'deny', scope: 'room' } };
+    expect(EventInput.safeParse(denyWithScope).success).toBe(false);
+    const onceWithGrant = { ...allow, payload: { ...allow.payload, scope: 'once' } };
+    expect(EventInput.safeParse(onceWithGrant).success).toBe(false);
+  });
+
+  it('gives an agent no way to ask for a scope on its tool request', () => {
+    const request = {
+      room_id: room,
+      type: 'tool_request',
+      origin: 'own_agent',
+      actor: codex,
+      causal_chain: [],
+      payload: {
+        request_id: reqId,
+        agent: 'codex',
+        engine: 'codex',
+        vendor_ref: 'i1',
+        action_class: 'package_install',
+        tool: 'item/commandExecution/requestApproval',
+        display: 'npm install left-pad',
+        cwd: '/tmp/wt',
+        raw_truncated: '{}',
+      },
+    };
+    expect(EventInput.safeParse(request).success).toBe(true);
+    expect(EventInput.safeParse({ ...request, payload: { ...request.payload, scope: 'room' } }).success).toBe(false);
+  });
+
   it('lets only a human grant or deny an approval', () => {
     expect(EventInput.safeParse(approval('granted', owner)).success).toBe(true);
     expect(EventInput.safeParse(approval('denied', owner)).success).toBe(true);
