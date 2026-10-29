@@ -4,7 +4,9 @@
  */
 
 import { z } from 'zod';
+import { globError } from './globs.js';
 import { AGENT_ID_RE, UUID_RE } from './ids.js';
+import { findUnsafePathChar, isDaemonBranchName } from './validators.js';
 
 export const AgentId = z.string().regex(AGENT_ID_RE, 'agent id must match ^[a-z][a-z0-9-]{0,31}$');
 export const Uuid = z.string().regex(UUID_RE, 'must be a lower-case UUID');
@@ -14,12 +16,11 @@ export const IsoTime = z.iso.datetime({ offset: false });
 export const MAX_BODY_CHARS = 32_768;
 const Body = z.string().max(MAX_BODY_CHARS);
 
-/** A glob relative to the worktree root, e.g. `src/**`. Never absolute, never escaping. */
-export const RepoGlob = z
-  .string()
-  .min(1)
-  .max(512)
-  .refine((g) => !g.startsWith('/') && !g.split('/').includes('..'), 'glob must stay inside the worktree');
+/** A glob relative to the worktree root, e.g. `src/**`, in the grammar of globs.ts. */
+export const RepoGlob = z.string().superRefine((glob, ctx) => {
+  const error = globError(glob);
+  if (error) ctx.addIssue({ code: 'custom', message: error });
+});
 
 // ─── message ────────────────────────────────────────────────────────────────
 
@@ -85,7 +86,7 @@ export const PlanPayload = z.strictObject({
 // ─── task ───────────────────────────────────────────────────────────────────
 
 export const TaskPayload = z.strictObject({
-  action: z.enum(['created', 'claimed', 'started', 'handed_off', 'done', 'failed']),
+  action: z.enum(['created', 'claimed', 'started', 'handed_off', 'done', 'failed', 'cancelled']),
   task_id: Uuid,
   agent: AgentId.optional(),
   to: AgentId.optional(),
@@ -95,14 +96,55 @@ export const TaskPayload = z.strictObject({
 
 // ─── lease ──────────────────────────────────────────────────────────────────
 
-export const LeasePayload = z.strictObject({
-  action: z.enum(['requested', 'granted', 'denied', 'released', 'expired']),
-  lease_id: Uuid,
-  task_id: Uuid.optional(),
+export const LeasePayload = z
+  .strictObject({
+    action: z.enum(['requested', 'granted', 'denied', 'released', 'expired']),
+    lease_id: Uuid,
+    task_id: Uuid.optional(),
+    agent: AgentId,
+    globs: z.array(RepoGlob).min(1).max(64),
+    mode: z.enum(['read', 'write']),
+    expires_at: IsoTime.optional(),
+    /** On a denial: the held leases the request overlapped. */
+    conflicts_with: z.array(Uuid).max(64).optional(),
+  })
+  .refine((l) => l.conflicts_with === undefined || l.action === 'denied', {
+    message: 'only a denied lease names conflicts',
+  })
+  .refine((l) => l.action !== 'granted' || l.expires_at !== undefined, {
+    message: 'a granted lease has an expiry',
+  });
+
+// ─── worktree ───────────────────────────────────────────────────────────────
+
+/** A full git object id: 40 hex digits (SHA-1) or 64 (SHA-256). */
+export const CommitSha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'must be a full git object id');
+
+/** An absolute local path the daemon passes to git, free of the characters rule 7 refuses. */
+export const LocalPath = z
+  .string()
+  .min(1)
+  .max(4096)
+  .superRefine((p, ctx) => {
+    if (!p.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(p)) ctx.addIssue({ code: 'custom', message: 'path must be absolute' });
+    const bad = findUnsafePathChar(p);
+    if (bad) ctx.addIssue({ code: 'custom', message: `path contains a refused character (${bad})` });
+  });
+
+/**
+ * A task's git worktree and branch. `allocated` is written before git runs and
+ * `created` after, so a crash in between leaves a record that startup cleans up.
+ * `removed` means the worktree folder and the branch are both gone.
+ */
+export const WorktreePayload = z.strictObject({
+  action: z.enum(['allocated', 'created', 'removed']),
+  task_id: Uuid,
   agent: AgentId,
-  globs: z.array(RepoGlob).min(1).max(64),
-  mode: z.enum(['read', 'write']),
-  expires_at: IsoTime.optional(),
+  branch: z.string().refine(isDaemonBranchName, 'branch must be room/<room>/<agent>/<task>'),
+  path: LocalPath,
+  repo: LocalPath,
+  base_commit: CommitSha,
+  reason: z.string().max(1024).optional(),
 });
 
 // ─── tool_request / decision / approval ─────────────────────────────────────
@@ -211,6 +253,7 @@ export type PlanTask = z.infer<typeof PlanTask>;
 export type AcceptanceCheck = z.infer<typeof AcceptanceCheck>;
 export type TaskPayload = z.infer<typeof TaskPayload>;
 export type LeasePayload = z.infer<typeof LeasePayload>;
+export type WorktreePayload = z.infer<typeof WorktreePayload>;
 export type ToolRequestPayload = z.infer<typeof ToolRequestPayload>;
 export type ActionClass = z.infer<typeof ActionClass>;
 export type DecisionPayload = z.infer<typeof DecisionPayload>;

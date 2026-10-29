@@ -8,7 +8,7 @@
 import { sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type { StoredEvent } from '@agent-rooms/protocol';
-import { agents, approvals, budgets, leases, messages, tasks } from './schema.js';
+import { agents, approvals, budgets, leases, messages, tasks, worktrees } from './schema.js';
 
 type Tx = BetterSQLite3Database<Record<string, never>>;
 
@@ -63,6 +63,7 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
         handed_off: 'claimed',
         done: 'done',
         failed: 'failed',
+        cancelled: 'cancelled',
       }[p.action];
       const agent = p.action === 'handed_off' ? p.to : p.agent;
       const set = {
@@ -108,6 +109,23 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
           updatedSeq: e.seq,
         })
         .onConflictDoUpdate({ target: leases.leaseId, set })
+        .run();
+      return;
+    }
+
+    case 'worktree': {
+      const p = e.payload;
+      const row = {
+        branch: p.branch,
+        path: p.path,
+        repo: p.repo,
+        baseCommit: p.base_commit,
+        status: p.action,
+        updatedSeq: e.seq,
+      };
+      db.insert(worktrees)
+        .values({ roomId: e.room_id, agent: p.agent, taskId: p.task_id, ...row })
+        .onConflictDoUpdate({ target: [worktrees.roomId, worktrees.agent, worktrees.taskId], set: row })
         .run();
       return;
     }

@@ -31,21 +31,43 @@ const REFUSED_RANGES: ReadonlyArray<readonly [number, number]> = [
 /** ASCII characters a shell, git or a glob would treat specially. */
 const SHELL_META = new Set(';|$`&<>(){}[]\\\'"*?!~#');
 
-function codePointLabel(cp: number): string {
+export function codePointLabel(cp: number): string {
   return `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`;
 }
 
-/** The first refused character in `value`, as a code point like `U+3000`, or undefined. */
-export function findUnsafeChar(value: string): string | undefined {
+function firstRefused(value: string, meta: ReadonlySet<string>): string | undefined {
   for (const ch of value) {
     const cp = ch.codePointAt(0)!;
-    if (SHELL_META.has(ch) || REFUSED_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi)) return codePointLabel(cp);
+    if (meta.has(ch) || REFUSED_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi)) return codePointLabel(cp);
   }
   return undefined;
 }
 
+/** The first refused character in `value`, as a code point like `U+3000`, or undefined. */
+export function findUnsafeChar(value: string): string | undefined {
+  return firstRefused(value, SHELL_META);
+}
+
 export function assertSafeText(value: string, what: string): void {
   const bad = findUnsafeChar(value);
+  if (bad) throw new Error(`${what} contains a refused character (${bad})`);
+}
+
+/**
+ * The characters rule 7 names, for local paths bound for git: controls,
+ * non-ASCII spaces and format characters, `;`, `|`, `$` and backticks. A path
+ * keeps ordinary punctuation such as spaces and parentheses, which a user's
+ * folder names can hold and an argv element carries safely.
+ */
+const PATH_META = new Set(';|$`');
+
+/** The first refused character in a local path, as a code point, or undefined. */
+export function findUnsafePathChar(value: string): string | undefined {
+  return firstRefused(value, PATH_META);
+}
+
+export function assertSafePath(value: string, what: string): void {
+  const bad = findUnsafePathChar(value);
   if (bad) throw new Error(`${what} contains a refused character (${bad})`);
 }
 

@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import { scrubDeep } from '../security/scrub.js';
 import { openDatabase, type Db } from './db.js';
 import { applyEvent } from './projections.js';
+import { createReadModel, type ReadModel } from './read-model.js';
 import { PROJECTION_DDL, PROJECTION_KEYS, PROJECTION_TABLES } from './schema.js';
 
 export class ChainBrokenError extends Error {
@@ -72,6 +73,8 @@ interface EventRow {
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 export class EventStore {
+  /** Typed, read-only access to the projections. */
+  readonly read: ReadModel;
   private readonly orm;
   private readonly now: () => Date;
   private readonly stmts;
@@ -82,6 +85,7 @@ export class EventStore {
     options: EventStoreOptions,
   ) {
     this.orm = drizzle(db);
+    this.read = createReadModel(this.orm);
     this.now = options.now ?? (() => new Date());
     this.stmts = {
       head: db.prepare<[string], { seq: number; hash: string }>(
@@ -145,6 +149,14 @@ export class EventStore {
       })
       .immediate();
     return { event: stored, redactions };
+  }
+
+  /**
+   * Run `fn` in one transaction: every append inside it commits together or
+   * not at all, and nothing else writes in between. `fn` must be synchronous.
+   */
+  transaction<T>(fn: () => T): T {
+    return this.db.transaction(fn).immediate();
   }
 
   /**

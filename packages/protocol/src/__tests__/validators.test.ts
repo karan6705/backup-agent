@@ -1,6 +1,6 @@
 /** Rule 7: values bound for git or a shell. */
 import { describe, it, expect } from 'vitest';
-import { assertSafeText, branchName, findUnsafeChar, isDaemonBranchName } from '../validators.js';
+import { assertSafePath, assertSafeText, branchName, findUnsafeChar, findUnsafePathChar, isDaemonBranchName } from '../validators.js';
 import { uuidv7, UUID_V7_RE } from '../ids.js';
 
 const room = '0192f1a2-7b3c-7d4e-8f5a-6b7c8d9e0f1a';
@@ -76,6 +76,25 @@ describe('findUnsafeChar', () => {
 
   it('names the field and the character when it throws', () => {
     expect(() => assertSafeText('a;b', 'commit message')).toThrow(/commit message.*U\+003B/);
+  });
+});
+
+describe('findUnsafePathChar', () => {
+  it('keeps the punctuation real folder names hold', () => {
+    expect(findUnsafePathChar("/Users/me/My Projects (old)/it's-fine/todo")).toBeUndefined();
+  });
+
+  it.each([
+    [';', '/tmp/a;b', 'U+003B'],
+    ['|', '/tmp/a|b', 'U+007C'],
+    ['$', '/tmp/$HOME', 'U+0024'],
+    ['a backtick', '/tmp/`id`', 'U+0060'],
+    ['U+3000', '/tmp/a\u3000b', 'U+3000'],
+    ['a newline', '/tmp/a\nb', 'U+000A'],
+    ['NUL', '/tmp/a\u0000b', 'U+0000'],
+  ])('refuses %s', (_what, path, label) => {
+    expect(findUnsafePathChar(path)).toBe(label);
+    expect(() => assertSafePath(path, 'worktree path')).toThrow(label);
   });
 });
 

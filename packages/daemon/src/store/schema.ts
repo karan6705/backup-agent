@@ -12,7 +12,8 @@
 
 import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
-export const DB_SCHEMA_VERSION = 1;
+/** 2 added the worktrees projection; a version-1 database gains the empty table on open. */
+export const DB_SCHEMA_VERSION = 2;
 
 export const EVENTS_DDL = `
 CREATE TABLE IF NOT EXISTS events (
@@ -67,6 +68,18 @@ CREATE TABLE IF NOT EXISTS leases (
   expires_at  TEXT,
   updated_seq INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS worktrees (
+  room_id     TEXT NOT NULL,
+  agent       TEXT NOT NULL,
+  task_id     TEXT NOT NULL,
+  branch      TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  repo        TEXT NOT NULL,
+  base_commit TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  updated_seq INTEGER NOT NULL,
+  PRIMARY KEY (room_id, agent, task_id)
+);
 CREATE TABLE IF NOT EXISTS approvals (
   request_id    TEXT PRIMARY KEY,
   room_id       TEXT NOT NULL,
@@ -104,7 +117,7 @@ CREATE TABLE IF NOT EXISTS budgets (
 );
 `;
 
-export const PROJECTION_TABLES = ['tasks', 'messages', 'leases', 'approvals', 'agents', 'budgets'] as const;
+export const PROJECTION_TABLES = ['tasks', 'messages', 'leases', 'worktrees', 'approvals', 'agents', 'budgets'] as const;
 export type ProjectionTable = (typeof PROJECTION_TABLES)[number];
 
 /** Primary key columns, in order, for stable snapshots. */
@@ -112,6 +125,7 @@ export const PROJECTION_KEYS: Record<ProjectionTable, readonly string[]> = {
   tasks: ['task_id'],
   messages: ['event_id'],
   leases: ['lease_id'],
+  worktrees: ['room_id', 'agent', 'task_id'],
   approvals: ['request_id'],
   agents: ['room_id', 'agent'],
   budgets: ['room_id', 'agent'],
@@ -168,6 +182,22 @@ export const leases = sqliteTable('leases', {
   updatedSeq: integer('updated_seq').notNull(),
 });
 
+export const worktrees = sqliteTable(
+  'worktrees',
+  {
+    roomId: text('room_id').notNull(),
+    agent: text('agent').notNull(),
+    taskId: text('task_id').notNull(),
+    branch: text('branch').notNull(),
+    path: text('path').notNull(),
+    repo: text('repo').notNull(),
+    baseCommit: text('base_commit').notNull(),
+    status: text('status').notNull(),
+    updatedSeq: integer('updated_seq').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.roomId, t.agent, t.taskId] })],
+);
+
 export const approvals = sqliteTable('approvals', {
   requestId: text('request_id').primaryKey(),
   roomId: text('room_id').notNull(),
@@ -212,4 +242,4 @@ export const budgets = sqliteTable(
   (t) => [primaryKey({ columns: [t.roomId, t.agent] })],
 );
 
-export const projectionSchema = { tasks, messages, leases, approvals, agents, budgets };
+export const projectionSchema = { tasks, messages, leases, worktrees, approvals, agents, budgets };

@@ -12,6 +12,7 @@
 
 import { z } from 'zod';
 import { AGENT_ID_RE, UUID_V7_RE } from './ids.js';
+import { branchName } from './validators.js';
 import {
   AgentPayload,
   ApprovalPayload,
@@ -24,6 +25,7 @@ import {
   ToolRequestPayload,
   Uuid,
   IsoTime,
+  WorktreePayload,
 } from './payloads.js';
 
 export const SCHEMA_VERSION = 1;
@@ -32,7 +34,17 @@ export const ORIGINS = ['owner', 'own_agent', 'remote_user', 'remote_agent'] as 
 export const Origin = z.enum(ORIGINS);
 export type Origin = z.infer<typeof Origin>;
 
-export const EVENT_TYPES = ['message', 'plan', 'task', 'lease', 'tool_request', 'decision', 'approval', 'agent'] as const;
+export const EVENT_TYPES = [
+  'message',
+  'plan',
+  'task',
+  'lease',
+  'worktree',
+  'tool_request',
+  'decision',
+  'approval',
+  'agent',
+] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 /** `owner` is this machine's user; a remote user is `user-<id>` (Phase 2). */
@@ -71,7 +83,7 @@ function storedVariant<T extends EventType, P extends z.ZodType>(type: T, payloa
   return z.strictObject({ ...base, ...stored, type: z.literal(type), payload });
 }
 
-type Shape = { type: EventType; origin: Origin; actor: Actor; payload: object };
+type Shape = { room_id: string; type: EventType; origin: Origin; actor: Actor; payload: object };
 
 /**
  * Who may produce what. Rule 5: an agent never decides, approves its own
@@ -94,6 +106,7 @@ function checkAuthority(event: Shape, ctx: z.RefinementCtx): void {
   switch (type) {
     case 'decision':
     case 'agent':
+    case 'worktree':
       if (!coordinator) fail(`${type} events come from the coordinator`);
       break;
     case 'approval':
@@ -117,6 +130,7 @@ function checkAuthority(event: Shape, ctx: z.RefinementCtx): void {
       break;
     case 'task':
       if (action === 'created' && !coordinator) fail('tasks are created by the coordinator from an approved plan');
+      if (action === 'cancelled' && !coordinator) fail('only the coordinator cancels a task');
       if (human) fail('task progress comes from agents or the coordinator');
       break;
     case 'tool_request':
@@ -127,18 +141,37 @@ function checkAuthority(event: Shape, ctx: z.RefinementCtx): void {
   }
 }
 
+/** A worktree's branch is the one its room, agent and task produce, never a name carried in from elsewhere. */
+function checkWorktreeBranch(event: Shape, ctx: z.RefinementCtx): void {
+  if (event.type !== 'worktree') return;
+  const { agent, task_id, branch } = event.payload as WorktreePayload;
+  let expected: string | undefined;
+  try {
+    expected = branchName(event.room_id, agent, task_id);
+  } catch {
+    // The payload schema has already reported the bad id.
+  }
+  if (branch !== expected) ctx.addIssue({ code: 'custom', message: 'branch does not match the room, agent and task', path: ['payload', 'branch'] });
+}
+
+function checkEvent(event: Shape, ctx: z.RefinementCtx): void {
+  checkAuthority(event, ctx);
+  checkWorktreeBranch(event, ctx);
+}
+
 export const EventInput = z
   .discriminatedUnion('type', [
     variant('message', MessagePayload),
     variant('plan', PlanPayload),
     variant('task', TaskPayload),
     variant('lease', LeasePayload),
+    variant('worktree', WorktreePayload),
     variant('tool_request', ToolRequestPayload),
     variant('decision', DecisionPayload),
     variant('approval', ApprovalPayload),
     variant('agent', AgentPayload),
   ])
-  .superRefine(checkAuthority);
+  .superRefine(checkEvent);
 export type EventInput = z.infer<typeof EventInput>;
 
 export const StoredEvent = z
@@ -147,12 +180,13 @@ export const StoredEvent = z
     storedVariant('plan', PlanPayload),
     storedVariant('task', TaskPayload),
     storedVariant('lease', LeasePayload),
+    storedVariant('worktree', WorktreePayload),
     storedVariant('tool_request', ToolRequestPayload),
     storedVariant('decision', DecisionPayload),
     storedVariant('approval', ApprovalPayload),
     storedVariant('agent', AgentPayload),
   ])
-  .superRefine(checkAuthority);
+  .superRefine(checkEvent);
 export type StoredEvent = z.infer<typeof StoredEvent>;
 
 /** A stored event of one type, e.g. `EventOf<'lease'>`. */

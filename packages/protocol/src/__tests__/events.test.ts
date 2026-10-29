@@ -8,6 +8,7 @@ const owner = { kind: 'human', id: 'owner' } as const;
 const coordinator = { kind: 'coordinator', id: 'coordinator' } as const;
 const codex = { kind: 'agent', id: 'codex' } as const;
 const reqId = '0192f1a2-7b3c-7d4e-9f5a-6b7c8d9e0f1b';
+const taskId = '0192f1a2-7b3c-7d4e-af5a-6b7c8d9e0f1c';
 
 const message = {
   room_id: room,
@@ -137,7 +138,7 @@ describe('authority', () => {
       origin,
       actor,
       causal_chain: [],
-      payload: { action, lease_id: reqId, agent: 'codex', globs: ['src/**'], mode: 'write' },
+      payload: { action, lease_id: reqId, agent: 'codex', globs: ['src/**'], mode: 'write', expires_at: '2026-10-28T13:00:00.000Z' },
     });
     expect(EventInput.safeParse(lease('requested', codex, 'own_agent')).success).toBe(true);
     expect(EventInput.safeParse(lease('granted', codex, 'own_agent')).success).toBe(false);
@@ -156,6 +157,89 @@ describe('authority', () => {
     expect(EventInput.safeParse(lease).success).toBe(false);
     lease.payload.globs = ['/etc/**'];
     expect(EventInput.safeParse(lease).success).toBe(false);
+  });
+
+  it('names conflicts only on a denied lease', () => {
+    const lease = (action: string) => ({
+      room_id: room,
+      type: 'lease',
+      origin: 'owner',
+      actor: coordinator,
+      causal_chain: [],
+      payload: { action, lease_id: reqId, agent: 'codex', globs: ['src/**'], mode: 'write', conflicts_with: [reqId] },
+    });
+    expect(EventInput.safeParse(lease('denied')).success).toBe(true);
+    expect(EventInput.safeParse(lease('granted')).success).toBe(false);
+  });
+
+  it('gives every granted lease an expiry', () => {
+    const grant = (expires?: string) => ({
+      room_id: room,
+      type: 'lease',
+      origin: 'owner',
+      actor: coordinator,
+      causal_chain: [],
+      payload: { action: 'granted', lease_id: reqId, agent: 'codex', globs: ['src/**'], mode: 'write', ...(expires ? { expires_at: expires } : {}) },
+    });
+    expect(EventInput.safeParse(grant()).success).toBe(false);
+    expect(EventInput.safeParse(grant('2026-10-28T13:00:00.000Z')).success).toBe(true);
+  });
+
+  it('lets only the coordinator cancel a task', () => {
+    const cancel = (actor: object, origin: string) => ({
+      room_id: room,
+      type: 'task',
+      origin,
+      actor,
+      causal_chain: [],
+      payload: { action: 'cancelled', task_id: taskId },
+    });
+    expect(EventInput.safeParse(cancel(coordinator, 'owner')).success).toBe(true);
+    expect(EventInput.safeParse(cancel(codex, 'own_agent')).success).toBe(false);
+    expect(EventInput.safeParse(cancel(owner, 'owner')).success).toBe(false);
+  });
+});
+
+describe('worktree events', () => {
+  const worktree = (over: { actor?: object; origin?: string; payload?: object } = {}) => ({
+    room_id: room,
+    type: 'worktree',
+    origin: over.origin ?? 'owner',
+    actor: over.actor ?? coordinator,
+    causal_chain: [],
+    payload: {
+      action: 'allocated',
+      task_id: taskId,
+      agent: 'codex',
+      branch: `room/${room}/codex/${taskId}`,
+      path: `/home/me/.agent-rooms/worktrees/${room}/codex/${taskId}`,
+      repo: '/home/me/My Projects (old)/todo',
+      base_commit: 'a'.repeat(40),
+      ...over.payload,
+    },
+  });
+
+  it('accepts a coordinator record and nothing from an agent', () => {
+    expect(EventInput.safeParse(worktree()).success).toBe(true);
+    expect(EventInput.safeParse(worktree({ actor: codex, origin: 'own_agent' })).success).toBe(false);
+  });
+
+  it('requires the branch the room, agent and task produce', () => {
+    expect(EventInput.safeParse(worktree({ payload: { branch: `room/${room}/claude/${taskId}` } })).success).toBe(false);
+    expect(EventInput.safeParse(worktree({ payload: { branch: 'main' } })).success).toBe(false);
+  });
+
+  it('requires absolute paths without the characters rule 7 refuses', () => {
+    for (const path of ['relative/dir', '/tmp/x;rm -rf ~', '/tmp/a$(id)', '/tmp/a`id`', '/tmp/a|b', '/tmp/a\u3000b', '/tmp/a\nb']) {
+      expect(EventInput.safeParse(worktree({ payload: { path } })).success, path).toBe(false);
+    }
+    expect(EventInput.safeParse(worktree({ payload: { repo: 'C:\\Users\\me\\todo' } })).success).toBe(true);
+  });
+
+  it('requires a full commit id', () => {
+    expect(EventInput.safeParse(worktree({ payload: { base_commit: 'HEAD' } })).success).toBe(false);
+    expect(EventInput.safeParse(worktree({ payload: { base_commit: 'abc1234' } })).success).toBe(false);
+    expect(EventInput.safeParse(worktree({ payload: { base_commit: 'b'.repeat(64) } })).success).toBe(true);
   });
 });
 

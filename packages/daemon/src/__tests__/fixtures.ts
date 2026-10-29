@@ -75,6 +75,14 @@ export function roomScript(room = ROOM) {
     task({ id: taskB, title: 'Tests', owner_agent: 'grok', allowed_globs: ['test/**'] }),
   ];
   const base = { room_id: room, causal_chain: [] as string[] };
+  const worktree = {
+    task_id: taskA,
+    agent: 'codex',
+    branch: `room/${room}/codex/${taskA}`,
+    path: `/home/me/.agent-rooms/worktrees/${room}/codex/${taskA}`,
+    repo: '/home/me/todo',
+    base_commit: 'a'.repeat(40),
+  };
   const byCoordinator = { ...base, origin: 'owner', actor: coordinator };
   const byOwner = { ...base, origin: 'owner', actor: owner };
   const byAgent = (id: string) => ({ ...base, origin: 'own_agent', actor: agent(id) });
@@ -85,6 +93,8 @@ export function roomScript(room = ROOM) {
     { ...byCoordinator, type: 'task', payload: { action: 'created', task_id: taskB, agent: 'grok' } },
     { ...byCoordinator, type: 'agent', payload: { action: 'started', agent: 'codex', engine: 'codex' } },
     { ...byAgent('codex'), type: 'task', payload: { action: 'claimed', task_id: taskA, agent: 'codex' } },
+    { ...byCoordinator, type: 'worktree', payload: { action: 'allocated', ...worktree } },
+    { ...byCoordinator, type: 'worktree', payload: { action: 'created', ...worktree } },
     {
       ...byAgent('codex'),
       type: 'lease',
@@ -159,5 +169,6 @@ export function roomScript(room = ROOM) {
       payload: { action: 'released', lease_id: leaseId, task_id: taskA, agent: 'codex', globs: ['server/**'], mode: 'write' },
     },
     { ...byCoordinator, type: 'agent', payload: { action: 'stopped', agent: 'codex', engine: 'codex' } },
+    { ...byCoordinator, type: 'task', payload: { action: 'cancelled', task_id: taskB, note: 'not needed' } },
   ];
 }

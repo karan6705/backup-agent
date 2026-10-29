@@ -71,6 +71,24 @@ describe('secrets are scrubbed before hashing and before disk', () => {
     }
   });
 
+  it('scrubs a fake xAI key from a stored event, its hash input and the raw file', () => {
+    const file = newFile();
+    const store = openStore(file);
+    const { event, redactions } = store.append(message(`grok uses XAI_API_KEY=${fake.xai} for now`));
+    expect(redactions).toEqual(['xai-key']);
+    expect(event.type === 'message' && event.payload.body).toBe('grok uses XAI_API_KEY=[REDACTED:xai-key] for now');
+    expect(JSON.stringify(store.events(ROOM))).not.toContain(fake.xai);
+    expect(store.verifyChain()).toEqual({ ok: true, events: 1 });
+    store.close();
+
+    const bytes = databaseFiles(file)
+      .filter((f) => fs.existsSync(f))
+      .map((f) => fs.readFileSync(f).toString('latin1'))
+      .join('');
+    expect(bytes).not.toContain(fake.xai);
+    expect(bytes).not.toContain(fake.xai.slice(4, 40));
+  });
+
   it('scrubs tool request argv and display text too', () => {
     const store = openStore(newFile());
     const script = roomScript();
@@ -185,7 +203,7 @@ describe('hash chain verification', () => {
     db.close();
   });
 
-  it('fails on startup when one row was edited, and names that event', () => {
+  it('fails on startup when one row was edited, and names that event', async () => {
     const { file, ids } = seededFile();
     tamper(file, "UPDATE events SET event_json = replace(event_json, 'event 3', 'event 3!') WHERE seq = 3");
 
@@ -200,7 +218,7 @@ describe('hash chain verification', () => {
         reason: 'hash does not match the event contents',
       });
     }
-    expect(() => startDaemon({ dataDir: path.dirname(file), logger: silent })).toThrow(/seq 3/);
+    await expect(startDaemon({ dataDir: path.dirname(file), logger: silent })).rejects.toThrow(/seq 3/);
   });
 
   it('catches an edit whose hash was recomputed, at the next event', () => {
@@ -236,7 +254,7 @@ describe('projections', () => {
     expect(snap.tasks!.map((t) => [t.title, t.status])).toEqual(
       expect.arrayContaining([
         ['API endpoint', 'done'],
-        ['Tests', 'open'],
+        ['Tests', 'cancelled'],
       ]),
     );
     expect(snap.leases![0]).toMatchObject({ status: 'released', mode: 'write' });
@@ -244,6 +262,7 @@ describe('projections', () => {
     expect(snap.agents![0]).toMatchObject({ agent: 'codex', status: 'stopped' });
     expect(snap.budgets![0]).toMatchObject({ agent: 'codex', turns: 2, input_tokens: 2000, output_tokens: 450 });
     expect(snap.messages).toHaveLength(1);
+    expect(snap.worktrees![0]).toMatchObject({ agent: 'codex', status: 'created', branch: expect.stringMatching(/^room\//) });
   });
 
   it('rebuild from events after every projection table is deleted gives an identical result', () => {
