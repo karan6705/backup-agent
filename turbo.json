@@ -2,15 +2,38 @@
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**"]
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**"
+      ]
     },
     "typecheck": {
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build"
+      ]
     },
     "lint": {},
     "test": {
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build"
+      ]
+    },
+    "@agent-rooms/engine#test": {
+      "dependsOn": [
+        "^build",
+        "@agent-rooms/protocol#test",
+        "@agent-rooms/daemon#test",
+        "@agent-rooms/protocol#lint",
+        "@agent-rooms/daemon#lint",
+        "@agent-rooms/engine#lint",
+        "@agent-rooms/protocol#typecheck",
+        "@agent-rooms/daemon#typecheck",
+        "@agent-rooms/engine#typecheck",
+        "@agent-rooms/daemon#build",
+        "@agent-rooms/engine#build"
+      ]
     }
   }
 }

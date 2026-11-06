@@ -5,8 +5,10 @@
  *   error, or an action that cannot be read means deny or ask, never allow.
  * - The most restrictive matching rule wins: deny > ask_typed > ask > allow.
  * - Built-in guards (`forbidden` actions) deny whatever the rules say.
- * - A remote origin anywhere in the causal chain raises the result one
- *   level, and such an action never uses or earns a room grant.
+ * - A remote origin anywhere in the causal chain follows the matrix's
+ *   "caused by a remote user's message" row: an automatic allow becomes an
+ *   ask, anything stricter stays as it is, and such an action never uses or
+ *   earns a room grant.
  * - A room grant covers exactly the normalized action that was approved,
  *   by its key.
  * - Every request and decision is an event; asks go to the approval service,
@@ -32,7 +34,6 @@ export interface Evaluation {
 }
 
 const rank = (o: Outcome) => OUTCOMES.indexOf(o);
-const raise = (o: Outcome): Outcome => OUTCOMES[Math.min(rank(o) + 1, OUTCOMES.length - 1)]!;
 
 function matches(rule: Rule, action: NormalizedAction): boolean {
   const when = rule.when;
@@ -73,17 +74,53 @@ export function evaluate(loaded: LoadedPolicy, action: NormalizedAction, trust: 
   }
   if (taint === 'remote') {
     result = {
-      outcome: raise(result.outcome),
+      outcome: result.outcome === 'allow' ? 'ask' : result.outcome,
       ruleId: result.ruleId,
-      reason: `${result.reason} (raised one level: a remote origin is in the causal chain)`,
+      reason: `${result.reason} (a remote origin is in the causal chain: never automatic, no room grant)`,
       roomGrantable: false,
     };
   }
   return result;
 }
 
+/**
+ * How the daemon launched an agent's session. Only the daemon registers
+ * this, from its own launch config, before the agent runs; nothing an agent
+ * or a vendor reports changes it. In particular, whether the vendor sandbox
+ * is on is derived here, never taken from a request.
+ */
+export interface SessionLaunch {
+  roomId: string;
+  agent: string;
+  taskId?: string;
+  engine: 'claude' | 'codex' | 'acp';
+  /** Real path of the agent's worktree. */
+  worktree: string;
+  trust: Trust;
+  sandbox: { kind: 'none' } | { kind: 'codex-workspace-write'; writableRoots: string[]; networkAccess: boolean };
+}
+
+/**
+ * The vendor sandbox counts as on only for a Codex session the daemon
+ * launched with workspace-write confined to exactly this worktree and no
+ * network.
+ */
+export function sandboxActive(launch: SessionLaunch): boolean {
+  const s = launch.sandbox;
+  return (
+    launch.engine === 'codex' &&
+    s.kind === 'codex-workspace-write' &&
+    s.writableRoots.length === 1 &&
+    s.writableRoots[0] === launch.worktree &&
+    !s.networkAccess
+  );
+}
+
 export interface AuthorizeRequest {
-  context: PolicyContext;
+  /** The id registerSession() returned when the daemon launched the agent. */
+  session: string;
+  origin: 'own_agent' | 'remote_agent';
+  causalChain: string[];
   action: ActionInput;
   /** The vendor's tool name, its id for this call, and its raw payload (kept for audit, never parsed back). */
   vendor: { tool: string; ref: string; raw?: unknown };
@@ -109,7 +146,20 @@ const MAX_TEXT = 32_768;
 const clip = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT - 3)}...` : s);
 
 export class PolicyEngine {
+  private readonly sessions = new Map<string, SessionLaunch>();
+
   constructor(private readonly deps: PolicyEngineDeps) {}
+
+  /** Called by the daemon when it launches an agent. Returns the session id its requests carry. */
+  registerSession(launch: SessionLaunch): string {
+    const id = uuidv7();
+    this.sessions.set(id, { ...launch, sandbox: structuredClone(launch.sandbox) });
+    return id;
+  }
+
+  endSession(id: string): void {
+    this.sessions.delete(id);
+  }
 
   get policy(): LoadedPolicy {
     return this.deps.policy;
@@ -124,7 +174,19 @@ export class PolicyEngine {
     const deny = (reason: string): AuthorizeResult => ({ requestId, outcome: 'deny', reason });
     try {
       const { store, leases } = this.deps;
-      const ctx = req.context;
+      const launch = this.sessions.get(req.session);
+      if (!launch) return deny('unknown session: only agents the daemon launched can ask');
+      const ctx: PolicyContext = {
+        roomId: launch.roomId,
+        agent: launch.agent,
+        ...(launch.taskId !== undefined ? { taskId: launch.taskId } : {}),
+        engine: launch.engine,
+        worktree: launch.worktree,
+        trust: launch.trust,
+        sandboxed: sandboxActive(launch),
+        origin: req.origin,
+        causalChain: req.causalChain,
+      };
       let action: NormalizedAction;
       try {
         if (!this.deps.policy.ok) throw new Error('the rules file is invalid');

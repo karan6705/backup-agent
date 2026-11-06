@@ -95,7 +95,7 @@ Every call becomes an event. `read_inbox` returns other agents' text wrapped as 
 
 SQLite (better-sqlite3 + Drizzle), WAL mode. Append-only `events` table, hash-chained for tamper evidence. Projections must be fully rebuildable from events after a crash. Vendor transcripts stay in each vendor's own session store; we keep references and summaries.
 
-Event types (9): `message`, `plan`, `task`, `lease`, `worktree`, `tool_request`, `decision`, `approval`, `agent`. Projection tables (7): `tasks`, `messages`, `leases`, `worktrees`, `approvals`, `agents`, `budgets`. When the database schema version changes, the daemon drops the projection tables and rebuilds them from events.
+Event types (10): `message`, `plan`, `task`, `lease`, `worktree`, `repo` (the git config pin for a room's repository), `tool_request`, `decision`, `approval`, `agent`. Projection tables (7): `tasks`, `messages`, `leases`, `worktrees`, `approvals`, `agents`, `budgets`. When the database schema version changes, the daemon drops the projection tables and rebuilds them from events.
 
 Every event has `origin` (`owner`, `own_agent`, `remote_user`, `remote_agent`) and `causal_chain` (ids of events that led to it). The policy engine raises the gate level for any action whose chain contains a remote origin.
 

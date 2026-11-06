@@ -20,6 +20,7 @@ import {
   LeasePayload,
   MessagePayload,
   PlanPayload,
+  RepoPayload,
   Taint,
   TaskPayload,
   ToolRequestPayload,
@@ -40,6 +41,7 @@ export const EVENT_TYPES = [
   'task',
   'lease',
   'worktree',
+  'repo',
   'tool_request',
   'decision',
   'approval',
@@ -107,6 +109,7 @@ function checkAuthority(event: Shape, ctx: z.RefinementCtx): void {
     case 'decision':
     case 'agent':
     case 'worktree':
+    case 'repo':
       if (!coordinator) fail(`${type} events come from the coordinator`);
       break;
     case 'approval':
@@ -166,6 +169,7 @@ export const EventInput = z
     variant('task', TaskPayload),
     variant('lease', LeasePayload),
     variant('worktree', WorktreePayload),
+    variant('repo', RepoPayload),
     variant('tool_request', ToolRequestPayload),
     variant('decision', DecisionPayload),
     variant('approval', ApprovalPayload),
@@ -181,6 +185,7 @@ export const StoredEvent = z
     storedVariant('task', TaskPayload),
     storedVariant('lease', LeasePayload),
     storedVariant('worktree', WorktreePayload),
+    storedVariant('repo', RepoPayload),
     storedVariant('tool_request', ToolRequestPayload),
     storedVariant('decision', DecisionPayload),
     storedVariant('approval', ApprovalPayload),

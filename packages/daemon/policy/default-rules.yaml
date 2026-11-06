@@ -6,8 +6,8 @@
 # - When several rules match, the most restrictive decision wins:
 #   deny > ask_typed > ask > allow.
 # - An action no rule matches is asked about. Nothing is allowed by default.
-# - After the rules, a remote origin anywhere in the causal chain moves the
-#   decision up one level.
+# - After the rules, a remote origin anywhere in the causal chain turns an
+#   allow into an ask and rules out room grants; stricter decisions stay.
 # - If this file is missing or invalid, the daemon denies everything.
 #
 # Decisions: allow, ask, ask_typed (deny unless the human types a

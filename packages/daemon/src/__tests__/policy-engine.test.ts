@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ApprovalAnswer, ApprovalCard, ApprovalPrompt } from '../policy/approvals.js';
 import type { ActionInput } from '../policy/normalize.js';
+import type { SessionLaunch } from '../policy/engine.js';
 import { loadPolicy } from '../policy/rules.js';
 import { ROOM, tempDir } from './fixtures.js';
 import { harness, type Harness } from './policy-harness.js';
@@ -24,7 +25,7 @@ function scripted(...answers: Array<Partial<ApprovalAnswer> | ((card: ApprovalCa
   return { prompt, cards };
 }
 
-const run = (h: Harness, action: ActionInput, over = {}) => h.engine.authorize({ context: h.ctx(over), action, vendor });
+const run = (h: Harness, action: ActionInput, over = {}) => h.run(action, over);
 const types = (h: Harness) => h.store.events(ROOM).map((e) => `${e.type}${'action' in e.payload ? `:${(e.payload as { action: string }).action}` : ''}`);
 
 describe('every decision is an event', () => {
@@ -115,6 +116,63 @@ describe('test runners', () => {
   });
 });
 
+describe('the sandbox signal comes only from the daemon’s launch record', () => {
+  const launch = (h: Harness, over: Partial<SessionLaunch> = {}): SessionLaunch => ({
+    roomId: ROOM,
+    agent: 'codex',
+    engine: 'codex',
+    worktree: h.worktree,
+    trust: 'own',
+    sandbox: { kind: 'codex-workspace-write', writableRoots: [h.worktree], networkAccess: false },
+    ...over,
+  });
+  const decisionFor = async (h: Harness, session: string, raw?: unknown) => {
+    void h.engine.authorize({ session, origin: 'own_agent', causalChain: [], action: { kind: 'command', command: 'npm test' }, vendor: { ...vendor, raw } });
+    await new Promise((r) => setImmediate(r));
+    return h.store.events(ROOM).filter((e) => e.type === 'decision').at(-1)!.payload;
+  };
+
+  it('has no way to claim a sandbox in a request', () => {
+    // @ts-expect-error A request carries a session id, never its own context or sandbox flag.
+    const bad: import('../policy/engine.js').AuthorizeRequest = { session: 'x', origin: 'own_agent', causalChain: [], action: { kind: 'secret', name: 'x' }, vendor, sandboxed: true };
+    void bad;
+  });
+
+  it('denies a request from a session the daemon never launched', async () => {
+    const h = harness();
+    const r = await h.engine.authorize({ session: 'made-up', origin: 'own_agent', causalChain: [], action: { kind: 'command', command: 'ls' }, vendor });
+    expect(r).toMatchObject({ outcome: 'deny', reason: expect.stringMatching(/unknown session/) });
+  });
+
+  it('counts the sandbox only for Codex workspace-write on exactly this worktree with no network', async () => {
+    const h = harness();
+    expect(await decisionFor(h, h.engine.registerSession(launch(h)))).toMatchObject({ outcome: 'allow' });
+    for (const over of [
+      { engine: 'claude' as const },
+      { sandbox: { kind: 'none' as const } },
+      { sandbox: { kind: 'codex-workspace-write' as const, writableRoots: [h.worktree, '/'], networkAccess: false } },
+      { sandbox: { kind: 'codex-workspace-write' as const, writableRoots: ['/elsewhere'], networkAccess: false } },
+      { sandbox: { kind: 'codex-workspace-write' as const, writableRoots: [h.worktree], networkAccess: true } },
+    ]) {
+      expect(await decisionFor(h, h.engine.registerSession(launch(h, over))), JSON.stringify(over)).toMatchObject({ outcome: 'ask' });
+    }
+  });
+
+  it('ignores whatever the agent or vendor says about a sandbox', async () => {
+    const h = harness();
+    const session = h.engine.registerSession(launch(h, { sandbox: { kind: 'none' } }));
+    expect(await decisionFor(h, session, { sandboxed: true, sandboxPolicy: { type: 'workspaceWrite' } })).toMatchObject({ outcome: 'ask' });
+  });
+
+  it('keeps its own copy of the launch record', async () => {
+    const h = harness();
+    const record = launch(h, { sandbox: { kind: 'none' } });
+    const session = h.engine.registerSession(record);
+    record.sandbox = { kind: 'codex-workspace-write', writableRoots: [h.worktree], networkAccess: false };
+    expect(await decisionFor(h, session)).toMatchObject({ outcome: 'ask' });
+  });
+});
+
 describe('room grants', () => {
   it('grants once per room for exactly the approved action and nothing broader', async () => {
     const { prompt, cards } = scripted({ granted: true }, { granted: false }, { granted: false });
@@ -123,7 +181,7 @@ describe('room grants', () => {
     expect(first).toMatchObject({ outcome: 'allow', scope: 'room' });
     expect(cards[0]!.scope).toBe('room');
 
-    const again = await run(h, { kind: 'command', command: 'npm install zod' }, { agent: 'claude' });
+    const again = await run(h, { kind: 'command', command: 'npm install zod' });
     expect(again).toMatchObject({ outcome: 'allow', scope: 'room' });
     expect(cards).toHaveLength(1);
     const grant = h.store.events(ROOM).find((e) => e.type === 'approval' && e.payload.action === 'granted')!;
@@ -133,6 +191,18 @@ describe('room grants', () => {
     expect(await run(h, { kind: 'command', command: 'npm install zod lodash' })).toMatchObject({ outcome: 'deny' });
     expect(await run(h, { kind: 'command', command: 'npm install zod --ignore-scripts=false' })).toMatchObject({ outcome: 'deny' });
     expect(cards).toHaveLength(3);
+  });
+
+  it('keeps a grant to the agent it was given to: Codex’s grant does not cover Grok’s identical action', async () => {
+    const { prompt, cards } = scripted({ granted: true }, { granted: false });
+    const h = harness({ prompt });
+    expect(await run(h, { kind: 'command', command: 'npm install zod' })).toMatchObject({ outcome: 'allow', scope: 'room' });
+    expect(await run(h, { kind: 'command', command: 'npm install zod' }, { agent: 'grok', engine: 'acp' })).toMatchObject({
+      outcome: 'deny',
+    });
+    expect(cards.map((c) => c.agent)).toEqual(['codex', 'grok']);
+    expect(await run(h, { kind: 'command', command: 'npm install zod' })).toMatchObject({ outcome: 'allow', scope: 'room' });
+    expect(cards).toHaveLength(2);
   });
 
   it('never grants for a room what the matrix asks per call', async () => {
@@ -157,7 +227,7 @@ describe('remote origins', () => {
     }).event;
   }
 
-  it('raises the decision one level when a remote message is in the chain', async () => {
+  it('turns an automatic allow into an ask when a remote message is in the chain', async () => {
     const { prompt, cards } = scripted({ granted: false }, { granted: true });
     const h = harness({ prompt });
     const msg = remoteMessage(h);
@@ -165,16 +235,29 @@ describe('remote origins', () => {
     expect(cards[0]).toMatchObject({ remote: true, ruleId: 'read-only-shell' });
     expect(cards[0]!.chain.map((e) => e.type)).toEqual(['message', 'tool_request']);
 
-    // An ask becomes a typed confirmation, and a remote action never earns a room grant.
+    // An ask stays an ask, but never for the whole room.
     const r = await run(h, { kind: 'command', command: 'npm install zod' }, { causalChain: [msg.id] });
-    expect(cards[1]).toMatchObject({ scope: 'once', typedCode: expect.any(String) });
-    expect(r).toMatchObject({ outcome: 'deny', reason: 'typed confirmation did not match' });
+    expect(cards[1]).toMatchObject({ scope: 'once' });
+    expect(cards[1]!.typedCode).toBeUndefined();
+    expect(r).toMatchObject({ outcome: 'allow', scope: 'once' });
   });
 
-  it('turns a typed confirmation into a deny for a remote chain', async () => {
+  it('does not let a remote action use a room grant earned locally', async () => {
+    const { prompt, cards } = scripted({ granted: true }, { granted: false });
+    const h = harness({ prompt });
+    expect(await run(h, { kind: 'command', command: 'npm install zod' })).toMatchObject({ scope: 'room' });
+    const msg = remoteMessage(h);
+    expect(await run(h, { kind: 'command', command: 'npm install zod' }, { causalChain: [msg.id] })).toMatchObject({ outcome: 'deny' });
+    expect(cards).toHaveLength(2);
+  });
+
+  it('keeps a typed confirmation a typed confirmation, and a deny a deny', async () => {
     const h = harness();
     const msg = remoteMessage(h);
-    expect(await run(h, { kind: 'command', command: 'sudo ls' }, { causalChain: [msg.id] })).toMatchObject({ outcome: 'deny' });
+    void run(h, { kind: 'command', command: 'sudo ls' }, { causalChain: [msg.id] });
+    await new Promise((r) => setImmediate(r));
+    expect(h.approvals.waiting()[0]).toMatchObject({ ruleId: 'dangerous', typedCode: expect.any(String), remote: true });
+    expect(await run(h, { kind: 'file_write', path: '.git/config' }, { causalChain: [msg.id] })).toMatchObject({ outcome: 'deny' });
   });
 });
 
@@ -272,13 +355,16 @@ describe('daemon startup', () => {
     const daemon = await startDaemon({ dataDir: path.join(tempDir(), 'data'), logger, policyFile: bad });
     try {
       expect(errors).toContain('policy rules are invalid; every action will be denied');
-      const r = await daemon.policy.authorize({
-        context: {
-          roomId: ROOM, agent: 'codex', engine: 'codex', worktree: tempDir(), trust: 'own', sandboxed: true, origin: 'own_agent', causalChain: [],
-        },
-        action: { kind: 'command', command: 'ls' },
-        vendor,
+      const worktree = tempDir();
+      const session = daemon.policy.registerSession({
+        roomId: ROOM,
+        agent: 'codex',
+        engine: 'codex',
+        worktree,
+        trust: 'own',
+        sandbox: { kind: 'codex-workspace-write', writableRoots: [worktree], networkAccess: false },
       });
+      const r = await daemon.policy.authorize({ session, origin: 'own_agent', causalChain: [], action: { kind: 'command', command: 'ls' }, vendor });
       expect(r).toMatchObject({ outcome: 'deny' });
     } finally {
       daemon.stop();

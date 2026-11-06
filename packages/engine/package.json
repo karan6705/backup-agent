@@ -14,7 +14,8 @@
     "build": "rm -rf dist && tsc",
     "test": "vitest run",
     "lint": "eslint src/",
-    "typecheck:tests": "tsc -p tsconfig.test.json"
+    "typecheck:tests": "tsc -p tsconfig.test.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "catalog:",

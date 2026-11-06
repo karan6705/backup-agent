@@ -56,8 +56,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   logger.info('event log verified', { file: store.file });
   try {
     const leases = new LeaseManager(store, options.now ? { now: options.now } : {});
-    const worktrees = new WorktreeManager(store, { dataDir, ...(options.git ? { git: options.git } : {}) });
     const approvals = new ApprovalService(store, { ...(options.now ? { now: options.now } : {}), ...(options.prompt ? { prompt: options.prompt } : {}) });
+    const worktrees = new WorktreeManager(store, { dataDir, approvals, ...(options.git ? { git: options.git } : {}) });
     const loaded = loadPolicy(options.policyFile ?? DEFAULT_POLICY_FILE);
     if (loaded.ok) logger.info('policy rules loaded', { file: loaded.policy.file, rules: loaded.policy.rules.length });
     else logger.error('policy rules are invalid; every action will be denied', { file: loaded.file, error: loaded.error });

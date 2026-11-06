@@ -147,6 +147,23 @@ export const WorktreePayload = z.strictObject({
   reason: z.string().max(1024).optional(),
 });
 
+// ─── repo ───────────────────────────────────────────────────────────────────
+
+/**
+ * The git config a room's repository had when the room was first opened.
+ * Filter drivers, diff drivers, textconv, core.sshCommand and submodule
+ * settings can run commands, so a changed config stops git for the room
+ * until the owner approves a re-pin (`repinned`, caused by that approval).
+ */
+export const RepoPayload = z.strictObject({
+  action: z.enum(['pinned', 'repinned']),
+  repo: LocalPath,
+  /** sha256 of the raw local config listing, included files expanded. */
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest'),
+  /** The listing as `key=value` lines, secrets scrubbed, for showing what changed. */
+  config: Body,
+});
+
 // ─── tool_request / decision / approval ─────────────────────────────────────
 
 export const ACTION_CLASSES = [
@@ -258,6 +275,7 @@ export type PlanTask = z.infer<typeof PlanTask>;
 export type AcceptanceCheck = z.infer<typeof AcceptanceCheck>;
 export type TaskPayload = z.infer<typeof TaskPayload>;
 export type LeasePayload = z.infer<typeof LeasePayload>;
+export type RepoPayload = z.infer<typeof RepoPayload>;
 export type WorktreePayload = z.infer<typeof WorktreePayload>;
 export type ToolRequestPayload = z.infer<typeof ToolRequestPayload>;
 export type ActionClass = z.infer<typeof ActionClass>;

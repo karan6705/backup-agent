@@ -7,7 +7,7 @@ import { DEFAULT_POLICY_FILE, loadPolicy, type PolicyFile } from '../policy/rule
 import { evaluate } from '../policy/engine.js';
 import { normalize } from '../policy/normalize.js';
 import { tempDir } from './fixtures.js';
-import { harness } from './policy-harness.js';
+import { defaultPolicy, harness, policyOf } from './policy-harness.js';
 
 const defaults = () => parse(fs.readFileSync(DEFAULT_POLICY_FILE, 'utf8')) as PolicyFile;
 function write(content: string | object): string {
@@ -57,7 +57,7 @@ describe('a broken rules file is refused, never loosened', () => {
   it('makes the engine deny even a read-only command', () => {
     const h = harness();
     const broken = loadPolicy(write('nonsense'));
-    const action = normalize({ kind: 'command', command: 'ls' }, h.ctx(), { policy: (loadPolicy() as { policy: never }).policy, leases: h.leases, home: h.home, protectedDirs: [] });
+    const action = normalize({ kind: 'command', command: 'ls' }, h.ctx(), { policy: defaultPolicy(), leases: h.leases, home: h.home, protectedDirs: [] });
     expect(evaluate(broken, action, 'own', 'local')).toMatchObject({ outcome: 'deny', ruleId: 'policy-file-invalid' });
   });
 });
@@ -71,7 +71,7 @@ describe('when rules disagree, the most restrictive wins', () => {
     expect(loaded.ok).toBe(true);
     const h = harness({ policy: loaded });
     h.leases.request({ roomId: h.ctx().roomId, agent: 'codex', globs: ['src/**'], mode: 'write' });
-    const env = { policy: (loaded as { policy: never }).policy, leases: h.leases, home: h.home, protectedDirs: [] };
+    const env = { policy: policyOf(loaded), leases: h.leases, home: h.home, protectedDirs: [] };
     const decide = (action: Parameters<typeof normalize>[0]) => evaluate(loaded, normalize(action, h.ctx(), env), 'own', 'local');
     expect(decide({ kind: 'command', command: 'docker run x' })).toMatchObject({ outcome: 'deny', ruleId: 'no-docker' });
     expect(decide({ kind: 'command', command: 'make x' })).toMatchObject({ outcome: 'ask', ruleId: 'other-shell' });
@@ -85,7 +85,7 @@ describe('when rules disagree, the most restrictive wins', () => {
     merge.when = { category: 'merge', argv_prefix: ['never-used'] };
     const loaded = loadPolicy(write(f));
     const h = harness({ policy: loaded });
-    const env = { policy: (loaded as { policy: never }).policy, leases: h.leases, home: h.home, protectedDirs: [] };
+    const env = { policy: policyOf(loaded), leases: h.leases, home: h.home, protectedDirs: [] };
     const action = normalize({ kind: 'merge', branch: 'room/x' }, h.ctx(), env);
     expect(evaluate(loaded, action, 'own', 'local')).toMatchObject({ outcome: 'ask', ruleId: 'no-rule' });
   });

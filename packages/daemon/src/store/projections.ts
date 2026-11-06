@@ -130,6 +130,10 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
       return;
     }
 
+    case 'repo':
+      // Read straight from the log when a room opens; no projection.
+      return;
+
     case 'tool_request': {
       const p = e.payload;
       const row = {

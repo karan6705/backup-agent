@@ -14,20 +14,25 @@
  *   under the worktree root that no live record owns.
  * - Only branches recorded here are deleted, so the user's own branches are
  *   never touched, even one that happens to look like ours.
- * - openRoom() fingerprints the repository's local git config (with included
- *   files expanded). Filter drivers, diff.external, textconv, core.sshCommand
- *   and submodule settings can all run commands, so once a room is open every
- *   git call for it first checks the fingerprint and refuses if the config
- *   changed. The fingerprint lives in memory: a restarted daemon takes a new
- *   one when the room is opened again.
+ * - The first openRoom() records the repository's local git config (with
+ *   included files expanded) as a `repo` event: a fingerprint plus a scrubbed
+ *   copy. Filter drivers, diff.external, textconv, core.sshCommand and
+ *   submodule settings can all run commands, so every git call for the room,
+ *   and every later openRoom (after a restart too), checks the fingerprint
+ *   and refuses if the config changed, showing what changed. Only the owner
+ *   can re-pin, through requestRepin() and a typed confirmation.
  */
 
 import { createHash } from 'node:crypto';
+import type { RepoPayload } from '@agent-rooms/protocol';
+import { scrubDeep } from '../security/scrub.js';
+import type { ApprovalService } from '../policy/approvals.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   AGENT_ID_RE,
   UUID_RE,
+  uuidv7,
   assertSafePath,
   branchName,
   isDaemonBranchName,
@@ -69,13 +74,38 @@ const BASE_RE = /^(?:HEAD|[0-9a-f]{7,64})$/;
 const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export class RepoConfigChangedError extends Error {
-  constructor(readonly repo: string) {
+  constructor(
+    readonly repo: string,
+    /** `- old` and `+ new` lines, secrets scrubbed. */
+    readonly diff: string,
+  ) {
     super(
-      `the git config of ${repo} changed since the room started. Filter drivers, diff drivers, ` +
-        'core.sshCommand and submodule settings can run commands, so git stays off for this room until it is opened again',
+      `the git config of ${repo} changed since the room was pinned. Filter drivers, diff drivers, ` +
+        `core.sshCommand and submodule settings can run commands, so git stays off for this room until the owner re-pins it.\n${diff}`,
     );
     this.name = 'RepoConfigChangedError';
   }
+}
+
+interface RepoConfig {
+  fingerprint: string;
+  /** `key=value` lines, scrubbed and cut to fit an event, as stored in the `repo` event. */
+  listing: string;
+}
+
+/** Lines removed from `before` and added in `after`, as `- line` and `+ line`. */
+export function configDiff(before: string, after: string): string {
+  const count = (text: string) => {
+    const m = new Map<string, number>();
+    for (const line of text.split('\n').filter(Boolean)) m.set(line, (m.get(line) ?? 0) + 1);
+    return m;
+  };
+  const a = count(before);
+  const b = count(after);
+  const out: string[] = [];
+  for (const [line, n] of a) for (let i = (b.get(line) ?? 0); i < n; i++) out.push(`- ${line}`);
+  for (const [line, n] of b) for (let i = (a.get(line) ?? 0); i < n; i++) out.push(`+ ${line}`);
+  return out.length > 0 ? out.join('\n') : '(a value changed that is not shown, such as a scrubbed secret)';
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -120,18 +150,22 @@ export class WorktreeManager {
 
   constructor(
     private readonly store: EventStore,
-    options: { dataDir: string; git?: GitRunner },
+    options: { dataDir: string; git?: GitRunner; approvals?: ApprovalService },
   ) {
     const root = path.join(options.dataDir, 'worktrees');
     makePrivateDir(root);
     this.root = fs.realpathSync(root);
     this.git = options.git ?? createGit();
+    this.approvals = options.approvals;
   }
 
+  private readonly approvals: ApprovalService | undefined;
+
   /**
-   * Start working on a repository for a room. Takes the config fingerprint
-   * that later git calls for this room are checked against. Opening a room
-   * that is already open checks the fingerprint instead.
+   * Start working on a repository for a room. The first open records the
+   * config pin; every later open, in this run or after a restart, checks the
+   * config against it and refuses (RepoConfigChangedError, with a diff) if it
+   * changed. git stays off for the room until requestRepin() succeeds.
    */
   async openRoom(roomId: string, repo: string): Promise<string> {
     const root = await this.repoRoot(repo);
@@ -139,14 +173,55 @@ export class WorktreeManager {
       throw new Error(`worktrees must live outside the repository, but ${this.root} is inside ${root}`);
     }
     if (isInside(root, this.root)) throw new Error(`${root} is inside the worktree folder ${this.root}`);
-    const open = this.rooms.get(roomId);
-    if (open) {
-      if (open.repo !== root) throw new Error(`room ${roomId} is already open on ${open.repo}`);
-      await this.checkConfig(roomId, root);
+    const current = await this.readConfig(root);
+    const pin = this.pinOf(roomId);
+    if (pin) {
+      if (pin.repo !== root) throw new Error(`room ${roomId} is pinned to ${pin.repo}, not ${root}`);
+      if (pin.fingerprint !== current.fingerprint) {
+        this.rooms.delete(roomId);
+        throw new RepoConfigChangedError(root, configDiff(pin.config, current.listing));
+      }
     } else {
-      this.rooms.set(roomId, { repo: root, fingerprint: await this.configFingerprint(root) });
+      this.recordPin('pinned', roomId, root, current, []);
     }
+    this.rooms.set(roomId, { repo: root, fingerprint: current.fingerprint });
     return root;
+  }
+
+  /**
+   * Ask the owner to accept the repository's current git config for this
+   * room. Shows the diff and needs a typed confirmation, because a new
+   * filter or diff driver can run code. Records `repinned` only when granted
+   * and only if the config is still exactly what the owner was shown.
+   */
+  async requestRepin(roomId: string, repo: string): Promise<boolean> {
+    if (!this.approvals) throw new Error('re-pinning needs the approval service');
+    const root = await this.repoRoot(repo);
+    const pin = this.pinOf(roomId);
+    if (!pin || pin.repo !== root) throw new Error(`room ${roomId} has no pin for ${root}`);
+    const current = await this.readConfig(root);
+    if (current.fingerprint === pin.fingerprint) return true;
+    const outcome = await this.approvals.request({
+      requestId: uuidv7(),
+      roomId,
+      agent: 'coordinator',
+      category: 'repo_config',
+      ruleId: 'repo-config-changed',
+      reason: 'the repository git config changed; new settings can run commands when git runs',
+      action: `accept the new git config of ${root}:\n${configDiff(pin.config, current.listing)}`,
+      cwd: root,
+      scope: 'once',
+      chain: [],
+      remote: false,
+      typed: true,
+      causalChain: [],
+    });
+    if (!outcome.granted || !outcome.eventId) return false;
+    const now = await this.readConfig(root);
+    if (now.fingerprint !== current.fingerprint) return false;
+    this.recordPin('repinned', roomId, root, now, [outcome.eventId]);
+    this.rooms.set(roomId, { repo: root, fingerprint: now.fingerprint });
+    return true;
   }
 
   /** Forget a room's fingerprint, e.g. when the room ends. */
@@ -328,19 +403,47 @@ export class WorktreeManager {
     return top;
   }
 
-  /** sha256 of the repository's local config, included files expanded. */
-  private async configFingerprint(repo: string): Promise<string> {
+  /** The repository's local config, included files expanded: a fingerprint of the raw listing and a scrubbed copy. */
+  private async readConfig(repo: string): Promise<RepoConfig> {
     const args = ['config', '--local', '--includes', '--null', '--list'];
     const result = await this.git(args, { cwd: repo });
     // Exit 1 means no local entries at all.
     if (result.code !== 0 && result.code !== 1) throw new GitError(args, result);
-    return createHash('sha256').update(result.stdout).digest('hex');
+    const lines = result.stdout
+      .split('\0')
+      .filter(Boolean)
+      .map((entry) => {
+        const nl = entry.indexOf('\n');
+        return nl < 0 ? entry : `${entry.slice(0, nl)}=${entry.slice(nl + 1).replace(/\n/g, '\\n')}`;
+      });
+    const listing = scrubDeep({ config: lines.join('\n').slice(0, 32_000) }).config;
+    return { fingerprint: createHash('sha256').update(result.stdout).digest('hex'), listing };
+  }
+
+  /** The room's latest pin, from the log. */
+  private pinOf(roomId: string): RepoPayload | undefined {
+    const pins = this.store.events(roomId).filter((e) => e.type === 'repo');
+    const last = pins.at(-1);
+    return last?.type === 'repo' ? last.payload : undefined;
+  }
+
+  private recordPin(action: 'pinned' | 'repinned', roomId: string, repo: string, config: RepoConfig, causalChain: string[]) {
+    this.store.append({
+      room_id: roomId,
+      type: 'repo',
+      ...COORDINATOR,
+      causal_chain: causalChain,
+      payload: { action, repo, fingerprint: config.fingerprint, config: config.listing },
+    });
   }
 
   private async checkConfig(roomId: string, repo: string): Promise<void> {
     const open = this.rooms.get(roomId);
     if (!open || open.repo !== repo) throw new Error(`room ${roomId} is not open on ${repo}`);
-    if ((await this.configFingerprint(repo)) !== open.fingerprint) throw new RepoConfigChangedError(repo);
+    const current = await this.readConfig(repo);
+    if (current.fingerprint !== open.fingerprint) {
+      throw new RepoConfigChangedError(repo, configDiff(this.pinOf(roomId)?.config ?? '', current.listing));
+    }
   }
 
   private async resolveBase(repo: string, base: string): Promise<string> {

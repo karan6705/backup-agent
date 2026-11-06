@@ -23,7 +23,7 @@ export {
 } from './worktrees/leases.js';
 export { WorktreeManager, RepoConfigChangedError, type Worktree, type CreateWorktree, type CleanupReport } from './worktrees/manager.js';
 export { cancelTask, type RoomServices } from './coordinator/tasks.js';
-export { PolicyEngine, evaluate, type AuthorizeRequest, type AuthorizeResult, type Evaluation } from './policy/engine.js';
+export { PolicyEngine, evaluate, sandboxActive, type SessionLaunch, type AuthorizeRequest, type AuthorizeResult, type Evaluation } from './policy/engine.js';
 export {
   ApprovalService,
   APPROVAL_TTL_MS,

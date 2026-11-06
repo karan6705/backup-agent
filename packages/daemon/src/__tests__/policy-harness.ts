@@ -3,17 +3,20 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EventStore } from '../store/event-store.js';
 import { ApprovalService, type ApprovalPrompt } from '../policy/approvals.js';
-import { PolicyEngine } from '../policy/engine.js';
+import { PolicyEngine, type AuthorizeResult, type SessionLaunch } from '../policy/engine.js';
+import type { ActionInput } from '../policy/normalize.js';
 import { loadPolicy, type LoadedPolicy, type Policy, type Trust } from '../policy/rules.js';
 import type { PolicyContext } from '../policy/normalize.js';
 import { LeaseManager } from '../worktrees/leases.js';
 import { ROOM, tempDir } from './fixtures.js';
 
-export function defaultPolicy(): Policy {
-  const loaded = loadPolicy();
+/** The policy inside a load result that must have succeeded. */
+export function policyOf(loaded: LoadedPolicy): Policy {
   if (!loaded.ok) throw new Error(loaded.error);
   return loaded.policy;
 }
+
+export const defaultPolicy = (): Policy => policyOf(loadPolicy());
 
 export interface Harness {
   store: EventStore;
@@ -24,6 +27,8 @@ export interface Harness {
   home: string;
   dataDir: string;
   ctx: (over?: Partial<PolicyContext>) => PolicyContext;
+  /** Register a session the way the daemon would at launch, then authorize one action in it. */
+  run: (action: ActionInput, over?: Partial<PolicyContext>) => Promise<AuthorizeResult>;
   clock: { now: () => Date; advance: (ms: number) => void };
 }
 
@@ -58,5 +63,19 @@ export function harness(options: { policy?: LoadedPolicy; prompt?: ApprovalPromp
     causalChain: [],
     ...over,
   });
-  return { store, leases, approvals, engine, worktree, home, dataDir, ctx, clock };
+  const run = (action: ActionInput, over: Partial<PolicyContext> = {}) => {
+    const c = ctx(over);
+    const launch: SessionLaunch = {
+      roomId: c.roomId,
+      agent: c.agent,
+      ...(c.taskId !== undefined ? { taskId: c.taskId } : {}),
+      engine: c.engine,
+      worktree: c.worktree,
+      trust: c.trust,
+      sandbox: c.sandboxed ? { kind: 'codex-workspace-write', writableRoots: [c.worktree], networkAccess: false } : { kind: 'none' },
+    };
+    const session = engine.registerSession(launch);
+    return engine.authorize({ session, origin: c.origin, causalChain: c.causalChain, action, vendor: { tool: 'Bash', ref: 'toolu_1' } });
+  };
+  return { store, leases, approvals, engine, worktree, home, dataDir, ctx, run, clock };
 }

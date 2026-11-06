@@ -23,7 +23,11 @@ export interface PolicyContext {
   /** Real path of the agent's worktree. */
   worktree: string;
   trust: Trust;
-  /** The agent's vendor sandbox confines its commands to the worktree (Codex workspaceWrite). */
+  /**
+   * The agent's vendor sandbox confines its commands to the worktree. The
+   * engine derives this from the daemon's own launch record (sandboxActive),
+   * never from a request.
+   */
   sandboxed: boolean;
   origin: 'own_agent' | 'remote_agent';
   causalChain: string[];
@@ -77,16 +81,23 @@ function isInside(child: string, parent: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-function finish(
-  partial: Omit<NormalizedAction, 'key'>,
-): NormalizedAction {
+type Unkeyed = Omit<NormalizedAction, 'key'>;
+const finish = (partial: Unkeyed): Unkeyed => partial;
+
+/**
+ * Normalize an action. Its key covers the agent, the category and the exact
+ * subject, so a room grant never carries over to another agent or a
+ * different action.
+ */
+export function normalize(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): NormalizedAction {
+  const unkeyed = classify(action, ctx, env);
   const key = createHash('sha256')
-    .update(canonicalJson({ category: partial.category, subject: partial.subject }))
+    .update(canonicalJson({ agent: ctx.agent, category: unkeyed.category, subject: unkeyed.subject }))
     .digest('hex');
-  return { ...partial, key };
+  return { ...unkeyed, key };
 }
 
-export function normalize(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): NormalizedAction {
+function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): Unkeyed {
   const worktree = ctx.worktree;
   const protectedReal = (real: string) => env.protectedDirs.some((d) => isInside(real, d));
 

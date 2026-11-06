@@ -13,7 +13,7 @@ import { evaluate } from '../policy/engine.js';
 import { normalize, type ActionInput } from '../policy/normalize.js';
 import { loadPolicy, OUTCOMES, type Outcome, type Trust } from '../policy/rules.js';
 import { ROOM } from './fixtures.js';
-import { harness } from './policy-harness.js';
+import { harness, policyOf } from './policy-harness.js';
 
 const CLAUDE_MD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../CLAUDE.md');
 const TRUSTS: Trust[] = ['own', 'collab', 'delegate'];
@@ -45,7 +45,7 @@ function expected(cell: string): { outcome: Outcome; scope?: 'room' | 'once' } {
 const h = harness();
 h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['src/**'], mode: 'write' });
 const loaded = loadPolicy();
-const env = { policy: (loaded as { policy: never }).policy, leases: h.leases, home: h.home, protectedDirs: [h.dataDir] };
+const env = { policy: policyOf(loaded), leases: h.leases, home: h.home, protectedDirs: [h.dataDir] };
 
 function decide(action: ActionInput, trust: Trust, taint: Taint = 'local', sandboxed = false) {
   return evaluate(loaded, normalize(action, h.ctx({ trust, sandboxed }), env), trust, taint);
@@ -116,10 +116,10 @@ describe('the approval matrix in CLAUDE.md', () => {
     }
   }
 
-  // "Anything caused by a remote user's message | Ask | Ask | Ask": the floor
-  // is Ask, and the user's rule is that a remote chain moves every action up
-  // at least one level. So every representative action, at every trust
-  // level, ends at Ask or above and above its local decision (capped at deny).
+  // "Anything caused by a remote user's message | Ask | Ask | Ask": nothing a
+  // remote message caused happens automatically. Auto becomes Ask; Ask stays
+  // Ask but never for the whole room; a typed confirmation or a deny stays as
+  // it is.
   const remote = matrix.find((m) => m.row === "Anything caused by a remote user's message")!;
   for (const [i, trust] of TRUSTS.entries()) {
     it(`${remote.row} | ${trust}: ${remote.cells[i]}`, () => {
@@ -128,8 +128,8 @@ describe('the approval matrix in CLAUDE.md', () => {
         const local = decide(action, trust, 'local', sandboxed);
         const raised = decide(action, trust, 'remote', sandboxed);
         const rank = (o: Outcome) => OUTCOMES.indexOf(o);
-        expect(rank(raised.outcome), JSON.stringify(action)).toBeGreaterThanOrEqual(rank('ask'));
-        expect(rank(raised.outcome)).toBe(Math.min(rank(local.outcome) + 1, rank('deny')));
+        expect(raised.outcome, JSON.stringify(action)).toBe(local.outcome === 'allow' ? 'ask' : local.outcome);
+        expect(rank(raised.outcome)).toBeGreaterThanOrEqual(rank('ask'));
         expect(raised.roomGrantable).toBe(false);
       }
     });

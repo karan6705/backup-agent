@@ -22,4 +22,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run build lint test
+      # The engine suite runs last and alone (see turbo.json): its crash and
+      # lock tests start real processes and time out when other suites
+      # compete for the CPU.
+      - run: pnpm turbo run build lint typecheck test

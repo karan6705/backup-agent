@@ -202,6 +202,55 @@ describe('the repository config is pinned when a room opens', () => {
     await expect(daemon.worktrees.openRoom(ROOM, repo)).rejects.toThrow(RepoConfigChangedError);
   });
 
+  it('keeps refusing after a daemon restart, shows the diff, and re-pins only with the owner’s typed confirmation', async () => {
+    const { repo, dataDir, daemon } = await setup();
+    sh(repo, 'config', 'filter.evil.smudge', 'touch /tmp/pwned');
+    daemon.stop();
+    running.splice(0);
+
+    const cards: string[] = [];
+    let answer = 'n';
+    const restarted = await startDaemon({
+      dataDir,
+      logger: silent,
+      prompt: async (card) => (cards.push(card.action), { granted: answer !== 'n', typed: answer, approver: { kind: 'cli', id: 'tty' } }),
+    });
+    running.push(restarted);
+    const refused = await restarted.worktrees.openRoom(ROOM, repo).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(RepoConfigChangedError);
+    expect((refused as RepoConfigChangedError).diff).toBe('+ filter.evil.smudge=touch /tmp/pwned');
+    const task = uuidv7();
+    restarted.store.append({ room_id: ROOM, type: 'task', origin: 'owner', actor: coordinator, causal_chain: [], payload: { action: 'created', task_id: task } });
+    await expect(restarted.worktrees.create({ roomId: ROOM, agent: 'codex', taskId: task })).rejects.toThrow(/not open/);
+
+    expect(await restarted.worktrees.requestRepin(ROOM, repo)).toBe(false);
+    expect(cards[0]).toContain('+ filter.evil.smudge=touch /tmp/pwned');
+    await expect(restarted.worktrees.openRoom(ROOM, repo)).rejects.toThrow(RepoConfigChangedError);
+
+    answer = 'CONFIRM WRONG';
+    expect(await restarted.worktrees.requestRepin(ROOM, repo)).toBe(false);
+
+    const real = restarted.approvals;
+    real.setPrompt(async (card) => ({ granted: true, typed: `CONFIRM ${card.typedCode}`, approver: { kind: 'cli', id: 'tty' } }));
+    expect(await restarted.worktrees.requestRepin(ROOM, repo)).toBe(true);
+    await expect(restarted.worktrees.create({ roomId: ROOM, agent: 'codex', taskId: task })).resolves.toMatchObject({ taskId: task });
+
+    const pins = restarted.store.events(ROOM).filter((e) => e.type === 'repo');
+    expect(pins.map((e) => e.type === 'repo' && e.payload.action)).toEqual(['pinned', 'repinned']);
+    const grant = restarted.store.events(ROOM).find((e) => e.type === 'approval' && e.payload.action === 'granted')!;
+    expect(pins[1]!.causal_chain).toEqual([grant.id]);
+  });
+
+  it('never stores a secret from the config in the pin', async () => {
+    const repo = makeRepo();
+    const token = 'gh' + 'p_' + 'Ab3Cd5Ef7Gh9Jk2Lm4Np6Qr8St0Uv1Wx2Ab3';
+    sh(repo, 'config', 'http.extraheader', `Authorization: Bearer ${token}`);
+    const daemon = await startDaemon({ dataDir: path.join(tempDir(), 'data'), logger: silent });
+    running.push(daemon);
+    await daemon.worktrees.openRoom(ROOM, repo);
+    expect(JSON.stringify(daemon.store.events(ROOM))).not.toContain(token);
+  });
+
   it('needs the room to be open before creating a worktree', async () => {
     const { daemon, newTask } = await setup();
     daemon.worktrees.closeRoom(ROOM);
