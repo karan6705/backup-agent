@@ -5,11 +5,12 @@
 
 import { and, eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { leases, tasks, worktrees } from './schema.js';
+import { approvals, leases, tasks, worktrees } from './schema.js';
 
 export type TaskRow = typeof tasks.$inferSelect;
 export type LeaseRow = typeof leases.$inferSelect;
 export type WorktreeRow = typeof worktrees.$inferSelect;
+export type ApprovalRow = typeof approvals.$inferSelect;
 
 export function createReadModel(orm: BetterSQLite3Database<Record<string, never>>) {
   return {
@@ -33,6 +34,29 @@ export function createReadModel(orm: BetterSQLite3Database<Record<string, never>
           ),
         )
         .all(),
+
+    /** Approvals still waiting for a human, in one room or all. */
+    awaitingApprovals: (roomId?: string): ApprovalRow[] =>
+      orm
+        .select()
+        .from(approvals)
+        .where(and(eq(approvals.status, 'awaiting_human'), roomId === undefined ? undefined : eq(approvals.roomId, roomId)))
+        .all(),
+
+    /** A granted room-scoped approval for exactly this action key. */
+    roomGrant: (roomId: string, actionKey: string): ApprovalRow | undefined =>
+      orm
+        .select()
+        .from(approvals)
+        .where(
+          and(
+            eq(approvals.roomId, roomId),
+            eq(approvals.actionKey, actionKey),
+            eq(approvals.scope, 'room'),
+            eq(approvals.status, 'granted'),
+          ),
+        )
+        .get(),
   };
 }
 

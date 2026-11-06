@@ -5,7 +5,11 @@
 
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as fs from 'node:fs';
 import { createLogger, type Logger } from './logger.js';
+import { ApprovalService, type ApprovalPrompt } from './policy/approvals.js';
+import { PolicyEngine } from './policy/engine.js';
+import { DEFAULT_POLICY_FILE, loadPolicy } from './policy/rules.js';
 import { EventStore } from './store/event-store.js';
 import type { GitRunner } from './worktrees/git.js';
 import { LeaseManager } from './worktrees/leases.js';
@@ -17,6 +21,10 @@ export interface DaemonOptions {
   logger?: Logger;
   git?: GitRunner;
   now?: () => Date;
+  /** The rules file. Defaults to the bundled default-rules.yaml. */
+  policyFile?: string;
+  /** Where approval cards go, e.g. createCliPrompt. */
+  prompt?: ApprovalPrompt;
 }
 
 export interface Daemon {
@@ -24,6 +32,8 @@ export interface Daemon {
   readonly store: EventStore;
   readonly leases: LeaseManager;
   readonly worktrees: WorktreeManager;
+  readonly approvals: ApprovalService;
+  readonly policy: PolicyEngine;
   stop(): void;
 }
 
@@ -34,8 +44,10 @@ export function defaultDataDir(): string {
 /**
  * Open the room database and verify every hash chain before anything else
  * runs. A broken chain throws ChainBrokenError naming the first bad event;
- * the daemon does not start on a log it cannot trust. Then expire leases
- * past their TTL and remove orphaned worktrees.
+ * the daemon does not start on a log it cannot trust. Then load the policy
+ * rules (an invalid file makes the engine deny everything), expire leases
+ * past their TTL and approvals nobody can answer any more, and remove
+ * orphaned worktrees.
  */
 export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
   const dataDir = options.dataDir ?? defaultDataDir();
@@ -45,11 +57,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   try {
     const leases = new LeaseManager(store, options.now ? { now: options.now } : {});
     const worktrees = new WorktreeManager(store, { dataDir, ...(options.git ? { git: options.git } : {}) });
+    const approvals = new ApprovalService(store, { ...(options.now ? { now: options.now } : {}), ...(options.prompt ? { prompt: options.prompt } : {}) });
+    const loaded = loadPolicy(options.policyFile ?? DEFAULT_POLICY_FILE);
+    if (loaded.ok) logger.info('policy rules loaded', { file: loaded.policy.file, rules: loaded.policy.rules.length });
+    else logger.error('policy rules are invalid; every action will be denied', { file: loaded.file, error: loaded.error });
+    const policy = new PolicyEngine({ store, leases, approvals, policy: loaded, protectedDirs: [fs.realpathSync(dataDir)], logger });
+
     const expiredLeases = leases.expireStale();
+    const expiredApprovals = approvals.expireAbandoned();
     const cleanup = await worktrees.reconcile();
-    logger.info('startup cleanup', { expiredLeases, removed: cleanup.removed, skipped: cleanup.skipped });
+    logger.info('startup cleanup', { expiredLeases, expiredApprovals, removed: cleanup.removed, skipped: cleanup.skipped });
     for (const failure of cleanup.failed) logger.warn('could not remove an orphaned worktree', failure);
-    return { dataDir, store, leases, worktrees, stop: () => store.close() };
+    return { dataDir, store, leases, worktrees, approvals, policy, stop: () => store.close() };
   } catch (err) {
     store.close();
     throw err;

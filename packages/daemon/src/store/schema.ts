@@ -12,8 +12,12 @@
 
 import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
-/** 2 added the worktrees projection; a version-1 database gains the empty table on open. */
-export const DB_SCHEMA_VERSION = 2;
+/**
+ * Bumped whenever a projection table changes. Opening an older database drops
+ * the projection tables and rebuilds them from the events.
+ * 2: worktrees. 3: approvals.action_key and approvals.granted_event_id.
+ */
+export const DB_SCHEMA_VERSION = 3;
 
 export const EVENTS_DDL = `
 CREATE TABLE IF NOT EXISTS events (
@@ -90,10 +94,12 @@ CREATE TABLE IF NOT EXISTS approvals (
   decision      TEXT,
   rule_id       TEXT,
   scope         TEXT,
+  action_key    TEXT,
   status        TEXT NOT NULL,
   expires_at    TEXT,
   approver_kind TEXT,
   approver_id   TEXT,
+  granted_event_id TEXT,
   updated_seq   INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agents (
@@ -208,10 +214,12 @@ export const approvals = sqliteTable('approvals', {
   decision: text('decision'),
   ruleId: text('rule_id'),
   scope: text('scope'),
+  actionKey: text('action_key'),
   status: text('status').notNull(),
   expiresAt: text('expires_at'),
   approverKind: text('approver_kind'),
   approverId: text('approver_id'),
+  grantedEventId: text('granted_event_id'),
   updatedSeq: integer('updated_seq').notNull(),
 });
 

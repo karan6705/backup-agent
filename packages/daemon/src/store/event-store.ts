@@ -98,6 +98,7 @@ export class EventStore {
       rooms: db.prepare<[], { room_id: string }>('SELECT DISTINCT room_id FROM events ORDER BY room_id'),
       roomEvents: db.prepare<[string], EventRow>('SELECT * FROM events WHERE room_id = ? ORDER BY seq'),
       allEvents: db.prepare<[], EventRow>('SELECT * FROM events ORDER BY rowid'),
+      byId: db.prepare<[string], EventRow>('SELECT * FROM events WHERE id = ?'),
     };
   }
 
@@ -107,7 +108,8 @@ export class EventStore {
    * it cannot trust.
    */
   static open(file: string, options: EventStoreOptions = {}): EventStore {
-    const store = new EventStore(file, openDatabase(file), options);
+    const { db, projectionsDropped } = openDatabase(file);
+    const store = new EventStore(file, db, options);
     if (options.verify !== false) {
       const report = store.verifyChain();
       if (!report.ok) {
@@ -115,6 +117,7 @@ export class EventStore {
         throw new ChainBrokenError(report);
       }
     }
+    if (projectionsDropped) store.rebuildProjections();
     return store;
   }
 
@@ -173,6 +176,12 @@ export class EventStore {
       if (row.taint === 'remote') taint = 'remote';
     }
     return taint;
+  }
+
+  /** One event by id. */
+  event(id: string): StoredEvent | undefined {
+    const row = this.stmts.byId.get(id);
+    return row ? StoredEvent.parse(rowToEvent(row)) : undefined;
   }
 
   /** A room's events in order. */

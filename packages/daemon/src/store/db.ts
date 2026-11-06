@@ -5,7 +5,7 @@
 import Database from 'better-sqlite3';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { DB_SCHEMA_VERSION, EVENTS_DDL, PROJECTION_DDL } from './schema.js';
+import { DB_SCHEMA_VERSION, EVENTS_DDL, PROJECTION_DDL, PROJECTION_TABLES } from './schema.js';
 
 export type Db = Database.Database;
 
@@ -41,7 +41,13 @@ function tightenPermissions(file: string): void {
  *   same file fails at once (busy_timeout 0) instead of interleaving writes.
  * - `synchronous=FULL`: an appended event survives power loss once append returns.
  */
-export function openDatabase(file: string): Db {
+export interface OpenedDatabase {
+  db: Db;
+  /** The database was on an older schema: its projection tables were dropped and need a rebuild. */
+  projectionsDropped: boolean;
+}
+
+export function openDatabase(file: string): OpenedDatabase {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY_DIR });
   fs.chmodSync(dir, OWNER_ONLY_DIR);
@@ -49,31 +55,38 @@ export function openDatabase(file: string): Db {
   tightenPermissions(file);
 
   const db = new Database(file, { timeout: 0 });
+  let projectionsDropped = false;
   try {
     db.pragma('locking_mode = EXCLUSIVE');
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = FULL');
     db.pragma('foreign_keys = ON');
-    migrate(db);
+    projectionsDropped = migrate(db);
   } catch (err) {
     db.close();
     if ((err as { code?: string }).code === 'SQLITE_BUSY') throw new DatabaseLockedError(file);
     throw err;
   }
   tightenPermissions(file);
-  return db;
+  return { db, projectionsDropped };
 }
 
-function migrate(db: Db): void {
+/** Returns true when an older database's projection tables were dropped. */
+function migrate(db: Db): boolean {
   const version = db.pragma('user_version', { simple: true }) as number;
   if (version > DB_SCHEMA_VERSION) {
     throw new Error(`room database schema ${version} is newer than this daemon (${DB_SCHEMA_VERSION})`);
   }
+  // Projections hold nothing the log does not, so an older schema's tables
+  // are dropped here and rebuilt from the events by the caller.
+  const stale = version > 0 && version < DB_SCHEMA_VERSION;
   // Always a write, even when there is nothing to migrate: it takes the
   // exclusive lock now rather than at the first append.
   db.transaction(() => {
+    if (stale) for (const table of PROJECTION_TABLES) db.exec(`DROP TABLE IF EXISTS ${table}`);
     db.exec(EVENTS_DDL);
     db.exec(PROJECTION_DDL);
     db.pragma(`user_version = ${DB_SCHEMA_VERSION}`);
   }).immediate();
+  return stale;
 }

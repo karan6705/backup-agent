@@ -203,6 +203,11 @@ export const DecisionPayload = z
     scope: GrantScope.optional(),
     /** The approval event whose room grant this allow relies on, if any. */
     grant_id: Uuid.optional(),
+    /**
+     * sha256 of the normalized action. A room grant covers exactly this key,
+     * never a broader pattern.
+     */
+    action_key: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest').optional(),
   })
   .refine((d) => d.outcome === 'allow' || (d.scope === undefined && d.grant_id === undefined), {
     message: 'only an allow carries a scope or a grant',

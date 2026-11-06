@@ -13,7 +13,7 @@
  * check, with no other write in between.
  */
 
-import { globsOverlap, uuidv7 } from '@agent-rooms/protocol';
+import { globMatches, globsOverlap, uuidv7 } from '@agent-rooms/protocol';
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { EventStore } from '../store/event-store.js';
 import type { LeaseRow } from '../store/read-model.js';
@@ -140,6 +140,21 @@ export class LeaseManager {
         if (row.taskId) lease.taskId = row.taskId;
         return lease;
       });
+  }
+
+  /**
+   * The live lease of this holder that covers `path` (relative to the
+   * worktree), if any. A write lease covers reads too. Matching follows the
+   * dotfile rule: a wildcard never covers a dotfile the glob does not name.
+   */
+  covering(q: { roomId: string; agent: string; taskId?: string; path: string; mode: LeaseMode }): Lease | undefined {
+    return this.active(q.roomId).find(
+      (l) =>
+        l.agent === q.agent &&
+        (l.taskId === undefined || l.taskId === q.taskId) &&
+        (q.mode === 'read' || l.mode === 'write') &&
+        l.globs.some((g) => globMatches(g, q.path)),
+    );
   }
 
   /** Mark every granted lease past its expiry as `expired`, in one room or all. Returns how many. */

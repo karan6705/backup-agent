@@ -1,0 +1,198 @@
+/**
+ * Human approvals. A request waits at most 15 minutes; no answer, a late
+ * answer, or a wrong typed confirmation is a deny. Every step is an event:
+ * `requested` and `expired` from the coordinator, `granted` or `denied` from
+ * the human.
+ */
+
+import { randomInt } from 'node:crypto';
+import type { GrantScope, StoredEvent } from '@agent-rooms/protocol';
+import { COORDINATOR } from '../coordinator/actor.js';
+import type { EventStore } from '../store/event-store.js';
+
+export const APPROVAL_TTL_MS = 15 * 60_000;
+
+/** What a human sees before deciding. Agent-authored parts must be rendered as untrusted. */
+export interface ApprovalCard {
+  requestId: string;
+  roomId: string;
+  agent: string;
+  category: string;
+  ruleId: string;
+  reason: string;
+  /** The command or action, as the agent asked for it. Untrusted. */
+  action: string;
+  cwd: string;
+  /** Present for a typed confirmation: the human must type `CONFIRM <code>`. */
+  typedCode?: string;
+  scope: GrantScope;
+  expiresAt: string;
+  /** The events that led here, oldest first, ending with the tool request. */
+  chain: StoredEvent[];
+  remote: boolean;
+}
+
+export interface ApprovalAnswer {
+  granted: boolean;
+  /** What the human typed, for a typed confirmation. */
+  typed?: string;
+  approver: { kind: 'cli' | 'device'; id: string };
+}
+
+/** Shows a card and resolves with the human's answer. Aborted when the request expires. */
+export type ApprovalPrompt = (card: ApprovalCard, signal: AbortSignal) => Promise<ApprovalAnswer>;
+
+export interface ApprovalOutcome {
+  granted: boolean;
+  scope: GrantScope;
+  /** The `granted` event, when granted. */
+  eventId?: string;
+  reason: string;
+}
+
+interface Pending {
+  card: ApprovalCard;
+  expiresMs: number;
+  timer: ReturnType<typeof setTimeout>;
+  abort: AbortController;
+  resolve: (outcome: ApprovalOutcome) => void;
+}
+
+/** Letters and digits that cannot be confused with each other. */
+const CODE_ALPHABET = 'ACDEFHJKMNPRTUVWXY34679';
+
+export class ApprovalService {
+  private readonly now: () => Date;
+  private readonly ttlMs: number;
+  private readonly pending = new Map<string, Pending>();
+  private prompt: ApprovalPrompt | undefined;
+
+  constructor(
+    private readonly store: EventStore,
+    options: { now?: () => Date; ttlMs?: number; prompt?: ApprovalPrompt } = {},
+  ) {
+    this.now = options.now ?? (() => new Date());
+    this.ttlMs = options.ttlMs ?? APPROVAL_TTL_MS;
+    this.prompt = options.prompt;
+  }
+
+  /** Where cards go. Without one, requests wait for answer() until they expire. */
+  setPrompt(prompt: ApprovalPrompt | undefined): void {
+    this.prompt = prompt;
+  }
+
+  request(input: Omit<ApprovalCard, 'typedCode' | 'expiresAt'> & { typed: boolean; causalChain: string[] }): Promise<ApprovalOutcome> {
+    const { typed, causalChain, ...rest } = input;
+    const expiresMs = this.now().getTime() + this.ttlMs;
+    const card: ApprovalCard = {
+      ...rest,
+      expiresAt: new Date(expiresMs).toISOString(),
+      ...(typed ? { typedCode: Array.from({ length: 4 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('') } : {}),
+    };
+    this.store.append({
+      room_id: card.roomId,
+      type: 'approval',
+      ...COORDINATOR,
+      causal_chain: causalChain,
+      payload: { action: 'requested', request_id: card.requestId, expires_at: card.expiresAt, scope: card.scope },
+    });
+    return new Promise<ApprovalOutcome>((resolve) => {
+      const abort = new AbortController();
+      const timer = setTimeout(() => this.expire(card.requestId), this.ttlMs);
+      timer.unref?.();
+      this.pending.set(card.requestId, { card, expiresMs, timer, abort, resolve });
+      this.prompt?.(card, abort.signal).then(
+        (answer) => this.answer(card.requestId, answer),
+        () => this.answer(card.requestId, { granted: false, approver: { kind: 'cli', id: 'prompt-error' } }),
+      );
+    });
+  }
+
+  /** Cards waiting for an answer. */
+  waiting(): ApprovalCard[] {
+    return [...this.pending.values()].map((p) => p.card);
+  }
+
+  /**
+   * Record a human's answer. Returns false when the request is not waiting
+   * (already answered or expired). An answer at or after the expiry is an
+   * expiry, and a typed confirmation must match exactly.
+   */
+  answer(requestId: string, answer: ApprovalAnswer): boolean {
+    const p = this.pending.get(requestId);
+    if (!p) return false;
+    if (this.now().getTime() >= p.expiresMs) {
+      this.expire(requestId);
+      return false;
+    }
+    const typedOk = p.card.typedCode === undefined || answer.typed?.trim() === `CONFIRM ${p.card.typedCode}`;
+    const granted = answer.granted && typedOk;
+    const event = this.store.append({
+      room_id: p.card.roomId,
+      type: 'approval',
+      origin: 'owner',
+      actor: { kind: 'human', id: 'owner' },
+      causal_chain: [],
+      payload: {
+        action: granted ? 'granted' : 'denied',
+        request_id: requestId,
+        expires_at: p.card.expiresAt,
+        scope: p.card.scope,
+        approver: answer.approver,
+        ...(p.card.typedCode !== undefined ? { typed_confirm: granted } : {}),
+      },
+    }).event;
+    const reason = granted ? 'approved' : answer.granted && !typedOk ? 'typed confirmation did not match' : 'denied by the human';
+    this.settle(requestId, { granted, scope: p.card.scope, reason, ...(granted ? { eventId: event.id } : {}) });
+    return true;
+  }
+
+  /**
+   * Startup: approvals left waiting by a previous run can never be answered,
+   * so they expire now. Returns how many.
+   */
+  expireAbandoned(): number {
+    const rows = this.store.read.awaitingApprovals().filter((r) => !this.pending.has(r.requestId));
+    // A decision to ask whose request was never written (a crash in between) expires as of now.
+    const now = this.now().toISOString();
+    this.store.transaction(() => {
+      for (const row of rows) {
+        this.store.append({
+          room_id: row.roomId,
+          type: 'approval',
+          ...COORDINATOR,
+          causal_chain: [],
+          payload: {
+            action: 'expired',
+            request_id: row.requestId,
+            expires_at: row.expiresAt ?? now,
+            scope: row.scope === 'room' ? 'room' : 'once',
+          },
+        });
+      }
+    });
+    return rows.length;
+  }
+
+  private expire(requestId: string): void {
+    const p = this.pending.get(requestId);
+    if (!p) return;
+    this.store.append({
+      room_id: p.card.roomId,
+      type: 'approval',
+      ...COORDINATOR,
+      causal_chain: [],
+      payload: { action: 'expired', request_id: requestId, expires_at: p.card.expiresAt, scope: p.card.scope },
+    });
+    this.settle(requestId, { granted: false, scope: p.card.scope, reason: 'no answer within 15 minutes' });
+  }
+
+  private settle(requestId: string, outcome: ApprovalOutcome): void {
+    const p = this.pending.get(requestId);
+    if (!p) return;
+    this.pending.delete(requestId);
+    clearTimeout(p.timer);
+    p.abort.abort();
+    p.resolve(outcome);
+  }
+}

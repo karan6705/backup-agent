@@ -1,0 +1,199 @@
+# Agent Rooms policy rules, version 1.
+#
+# How this file is used:
+# - The daemon sorts every action into one category (see `category` below),
+#   then applies every rule whose `when` matches it.
+# - When several rules match, the most restrictive decision wins:
+#   deny > ask_typed > ask > allow.
+# - An action no rule matches is asked about. Nothing is allowed by default.
+# - After the rules, a remote origin anywhere in the causal chain moves the
+#   decision up one level.
+# - If this file is missing or invalid, the daemon denies everything.
+#
+# Decisions: allow, ask, ask_typed (deny unless the human types a
+# confirmation code), deny. Trust levels: own (your room), collab (a friend's
+# agents work with yours), delegate (a friend asks your agents to work).
+#
+# Some categories can never be `allow`: plan_execute, write_outside_lease,
+# other_shell, package_install, network, dangerous, secret, merge, push.
+# Writes to .git or .gitmodules, writes a symlink carries out of the
+# worktree, and Windows device or stream names are always denied, whatever
+# this file says.
+
+version: 1
+
+commands:
+  # Auto-allowed only as a single simple command with no path outside the worktree.
+  read_only:
+    - [ls]
+    - [pwd]
+    - [git, status]
+    - [git, diff]
+    - [git, log]
+  # They run code the agent wrote, so they count as read-only only while that
+  # agent's vendor sandbox is on. Otherwise they are asked about.
+  test_runners:
+    - [npm, test]
+    - [npm, run, test]
+    - [pnpm, test]
+    - [pnpm, run, test]
+    - [yarn, test]
+    - [bun, test]
+    - [npx, vitest, run]
+    - [vitest, run]
+    - [npx, jest]
+    - [jest]
+    - [pytest]
+    - [go, test]
+    - [cargo, test]
+  package_installers:
+    - [npm, install]
+    - [npm, i]
+    - [npm, add]
+    - [npm, ci]
+    - [pnpm, add]
+    - [pnpm, install]
+    - [pnpm, i]
+    - [yarn, add]
+    - [yarn, install]
+    - [bun, add]
+    - [bun, install]
+    - [pip, install]
+    - [pip3, install]
+    - [uv, add]
+    - [uv, pip, install]
+    - [poetry, add]
+    - [cargo, add]
+    - [cargo, install]
+    - [go, get]
+    - [go, install]
+    - [gem, install]
+    - [brew, install]
+    - [apt, install]
+    - [apt-get, install]
+  network:
+    - [curl]
+    - [wget]
+    - [ssh]
+    - [scp]
+    - [sftp]
+    - [rsync]
+    - [nc]
+    - [ncat]
+    - [telnet]
+    - [ftp]
+    - [http]
+    - [git, fetch]
+    - [git, pull]
+    - [git, clone]
+    - [git, ls-remote]
+  push:
+    - [git, push]
+    - [gh, pr]
+    - [gh, release]
+    - [npm, publish]
+    - [pnpm, publish]
+    - [yarn, publish]
+    - [vercel]
+    - [netlify, deploy]
+    - [fly, deploy]
+    - [flyctl, deploy]
+    - [docker, push]
+    - [kubectl, apply]
+    - [terraform, apply]
+  secrets:
+    - [env]
+    - [printenv]
+    - [set]
+    - [export]
+    - [security, find-generic-password]
+    - [security, find-internet-password]
+    - [security, dump-keychain]
+    - [gpg, --export-secret-keys]
+  # A shell or interpreter reading a pipe or a substitution is pipe-to-shell.
+  shells: [sh, bash, zsh, dash, ksh, fish, csh, tcsh, pwsh, powershell, cmd, python, python3, node, perl, ruby, php, deno, bun, osascript]
+  privilege: [sudo, doas, su, pkexec, runas]
+
+files:
+  # Secrets inside the worktree: the "Secrets" row.
+  secret:
+    - .env
+    - '**/.env'
+    - .env.*
+    - '**/.env.*'
+    - '**/*.secret'
+    - '**/secrets.{json,yml,yaml,toml}'
+  # Shapes of the above that hold no secrets by convention.
+  public:
+    - '**/.env.{example,sample,template,dist}'
+    - .env.{example,sample,template,dist}
+
+rules:
+  # Plan execution | Ask once per plan | Ask | Ask
+  - id: plan-execute
+    when: { category: plan_execute }
+    decide: { own: ask, collab: ask, delegate: ask }
+
+  # File write inside own lease | Auto | Auto | Ask per task
+  - id: write-in-lease
+    when: { category: write_in_lease }
+    decide: { own: allow, collab: allow, delegate: ask }
+
+  # File write outside lease | Ask | Deny | Deny
+  - id: write-outside-lease
+    when: { category: write_outside_lease }
+    decide: { own: ask, collab: deny, delegate: deny }
+
+  # Read-only shell allowlist (ls, git status, test runner) | Auto | Auto | Ask
+  - id: read-only-shell
+    when: { category: read_only_shell }
+    decide: { own: allow, collab: allow, delegate: ask }
+
+  # Other shell | Ask | Ask | Ask
+  - id: other-shell
+    when: { category: other_shell }
+    decide: { own: ask, collab: ask, delegate: ask }
+
+  # Package install / network egress | Ask (room-scoped grant) | Ask per call | Ask per call
+  - id: package-install
+    when: { category: package_install }
+    decide: { own: ask, collab: ask, delegate: ask }
+    room_grant: [own]
+  - id: network
+    when: { category: network }
+    decide: { own: ask, collab: ask, delegate: ask }
+    room_grant: [own]
+
+  # Pipe to shell, sudo, rm -rf outside worktree, credential files | Deny unless typed confirm | Deny | Deny
+  - id: dangerous
+    when: { category: dangerous }
+    decide: { own: ask_typed, collab: deny, delegate: deny }
+
+  # Secrets (.env, keychain, env vars) | Ask | Deny | Deny
+  - id: secrets
+    when: { category: secret }
+    decide: { own: ask, collab: deny, delegate: deny }
+
+  # Merge to integration branch | Ask | Ask (both owners) | Ask
+  - id: merge
+    when: { category: merge }
+    decide: { own: ask, collab: ask, delegate: ask }
+
+  # git push, deploy, PR | Ask | Ask | Deny
+  - id: push
+    when: { category: push }
+    decide: { own: ask, collab: ask, delegate: deny }
+
+  # Not in the matrix: reading files. Inside the worktree is harmless; outside
+  # it is asked about (credential files are `dangerous`, .env is `secret`).
+  - id: read-inside
+    when: { category: read_inside }
+    decide: { own: allow, collab: allow, delegate: ask }
+  - id: read-outside
+    when: { category: read_outside }
+    decide: { own: ask, collab: deny, delegate: deny }
+
+  # Tools from MCP servers other than the Team Board.
+  - id: mcp-tool
+    when: { category: mcp }
+    decide: { own: ask, collab: ask, delegate: ask }

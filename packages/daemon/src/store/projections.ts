@@ -156,6 +156,7 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
         decision: p.outcome,
         ruleId: p.rule_id,
         scope: p.scope ?? null,
+        actionKey: p.action_key ?? null,
         status,
         updatedSeq: e.seq,
       };
@@ -177,6 +178,7 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
         expiresAt: p.expires_at,
         updatedSeq: e.seq,
         ...(p.approver ? { approverKind: p.approver.kind, approverId: p.approver.id } : {}),
+        ...(p.action === 'granted' ? { grantedEventId: e.id } : {}),
       };
       db.insert(approvals)
         .values({ requestId: p.request_id, roomId: e.room_id, ...set })

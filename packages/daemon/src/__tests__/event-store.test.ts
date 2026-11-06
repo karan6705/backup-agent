@@ -284,6 +284,23 @@ describe('projections', () => {
     expect(Object.values(before).every((rows) => rows.length > 0)).toBe(true);
   });
 
+  it('rebuilds the projections when an older schema version is opened', () => {
+    const file = newFile();
+    let store = EventStore.open(file);
+    for (const e of roomScript()) store.append(e);
+    const before = store.snapshotProjections();
+    store.close();
+
+    const db = new Database(file);
+    db.exec('ALTER TABLE approvals DROP COLUMN action_key');
+    db.exec('DELETE FROM tasks');
+    db.pragma('user_version = 2');
+    db.close();
+
+    store = openStore(file);
+    expect(store.snapshotProjections()).toEqual(before);
+  });
+
   it('writes nothing when the causal chain check fails inside the transaction', () => {
     const store = openStore(newFile());
     const before = store.snapshotProjections();

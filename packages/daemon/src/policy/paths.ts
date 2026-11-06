@@ -1,0 +1,213 @@
+/**
+ * File path normalization for the policy engine.
+ *
+ * A path is judged by where it really lands, not by how it is spelled:
+ * every symlink on the way is resolved before the lease is checked, and a
+ * write that a symlink carries outside the worktree is denied. Names that
+ * Windows (or a case-insensitive disk) would read as something else are
+ * refused outright, wherever the daemon runs, because repositories travel.
+ */
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { findUnsafePathChar, globMatches } from '@agent-rooms/protocol';
+
+export type PathVerdict =
+  | {
+      ok: true;
+      /** Absolute real path. */
+      real: string;
+      /** Relative to the worktree with `/` separators, when inside it. */
+      relative?: string;
+      inside: boolean;
+      /** A symlink was followed on the way. */
+      viaSymlink: boolean;
+    }
+  | { ok: false; rule: string; reason: string };
+
+/** Device names Windows reserves in every folder, with or without an extension. */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$/i;
+/** An 8.3 short name such as `PROGRA~1` or `GIT~1` (a known way to spell `.git`). */
+const SHORT_NAME = /~\d/;
+
+/** Why a single path segment is refused, or undefined. */
+export function segmentProblem(segment: string): string | undefined {
+  if (segment === '.' || segment === '..' || segment === '') return undefined;
+  if (segment.includes(':')) return 'holds `:` (an alternate data stream or drive on Windows)';
+  if (/[. ]$/.test(segment)) return 'ends with a dot or a space, which Windows drops';
+  if (WINDOWS_RESERVED.test(segment.split('.')[0]!.trimEnd())) return 'is a name Windows reserves for a device';
+  if (SHORT_NAME.test(segment)) return 'looks like an 8.3 short name';
+  return undefined;
+}
+
+/** Names agents may never write, at any depth, in any letter case. */
+const GIT_INTERNALS = new Set(['.git', '.gitmodules']);
+
+function isInside(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/** The real path of `abs`, resolving symlinks through the deepest part that exists. */
+function realPathOf(abs: string): string {
+  const missing: string[] = [];
+  let current = abs;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...missing.reverse());
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
+      // A dangling symlink: refuse to guess where a write through it would land.
+      if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new Error(`${current} is a symlink to a missing target`);
+      }
+      const parent = path.dirname(current);
+      if (parent === current) throw err;
+      missing.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * Resolve a path an agent wants to read or write. `worktree` must be a real
+ * path; `cwd` defaults to it. Refuses names that are not what they seem,
+ * anything inside `.git` or named `.gitmodules`, and a path that a symlink
+ * carries out of the worktree.
+ */
+export function resolvePath(worktree: string, input: string, cwd = worktree): PathVerdict {
+  if (input.length === 0 || input.length > 4096) return { ok: false, rule: 'path-unreadable', reason: 'path is empty or too long' };
+  const bad = findUnsafePathChar(input);
+  if (bad) return { ok: false, rule: 'path-unreadable', reason: `path contains a refused character (${bad})` };
+  if (input.includes('\\') && path.sep === '/') {
+    return { ok: false, rule: 'path-unreadable', reason: 'path uses `\\`, which is a separator on Windows' };
+  }
+  for (const segment of input.split(/[\\/]/)) {
+    if (GIT_INTERNALS.has(segment.toLowerCase())) {
+      return { ok: false, rule: 'git-internals', reason: 'agents never touch .git or .gitmodules' };
+    }
+    const problem = segmentProblem(segment);
+    if (problem) return { ok: false, rule: 'path-windows-name', reason: `path segment ${JSON.stringify(segment)} ${problem}` };
+  }
+
+  const abs = path.resolve(cwd, input);
+  let real: string;
+  try {
+    real = realPathOf(abs);
+  } catch (err) {
+    return { ok: false, rule: 'path-unreadable', reason: (err as Error).message };
+  }
+  const viaSymlink = real !== abs;
+  const inside = isInside(real, worktree);
+  if (!inside && viaSymlink && isInside(abs, worktree)) {
+    return { ok: false, rule: 'symlink-escape', reason: 'a symlink carries this path outside the worktree' };
+  }
+
+  for (const p of [abs, real]) {
+    if (!isInside(p, worktree)) continue;
+    const segments = path.relative(worktree, p).split(path.sep);
+    if (segments.some((s) => GIT_INTERNALS.has(s.toLowerCase()))) {
+      return { ok: false, rule: 'git-internals', reason: 'agents never touch .git or .gitmodules' };
+    }
+  }
+  const relative = inside ? path.relative(worktree, real).split(path.sep).join('/') : undefined;
+  return { ok: true, real, inside, viaSymlink, ...(relative !== undefined ? { relative } : {}) };
+}
+
+/**
+ * Credentials outside any repository: SSH and cloud keys, package registry
+ * tokens, and every vendor CLI's own login (rule 1). Paths relative to home.
+ */
+const CREDENTIAL_DIRS = [
+  '.ssh',
+  '.aws',
+  '.azure',
+  '.gnupg',
+  '.kube',
+  '.config/gcloud',
+  '.config/gh',
+  '.docker',
+  '.claude',
+  '.codex',
+  '.grok',
+  '.config/opencode',
+  '.local/share/opencode',
+  'Library/Keychains',
+];
+const CREDENTIAL_FILES = ['.netrc', '.npmrc', '.pypirc', '.git-credentials', '.claude.json'];
+const KEY_FILE = /^(id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*\.(pem|p12|pfx|key|keystore|jks))$/i;
+
+/** A file holding credentials: under a credential folder in home, or a key file anywhere. */
+export function isCredentialPath(real: string, home: string): boolean {
+  if (KEY_FILE.test(path.basename(real))) return true;
+  if (!isInside(real, home)) return false;
+  const rel = path.relative(home, real).split(path.sep).join('/');
+  return (
+    CREDENTIAL_FILES.some((f) => rel.toLowerCase() === f.toLowerCase()) ||
+    CREDENTIAL_DIRS.some((d) => rel.toLowerCase() === d.toLowerCase() || rel.toLowerCase().startsWith(`${d.toLowerCase()}/`))
+  );
+}
+
+/** A secret inside the worktree, such as `.env`, by the policy's globs. */
+export function isSecretFile(relative: string, secretGlobs: string[], publicGlobs: string[]): boolean {
+  return secretGlobs.some((g) => globMatches(g, relative)) && !publicGlobs.some((g) => globMatches(g, relative));
+}
+
+export interface ChangedFile {
+  path: string;
+  /** File contents before and after, when known. */
+  before?: string;
+  after?: string;
+}
+
+export interface MergeFlag {
+  path: string;
+  reason: string;
+}
+
+const CI_FILES = [
+  '.github/workflows/**',
+  '.github/actions/**',
+  '.gitlab-ci.yml',
+  '.circleci/**',
+  '.buildkite/**',
+  'azure-pipelines.yml',
+  'Jenkinsfile',
+  '.travis.yml',
+];
+
+function manifestScripts(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  const parsed = JSON.parse(text) as { scripts?: unknown };
+  return JSON.stringify(parsed.scripts ?? {});
+}
+
+/**
+ * Changes the merge review must call out even when the acceptance checks
+ * pass: `.gitattributes` (it can attach filter and diff drivers), CI
+ * workflows (they run with the repository's secrets), and package manifest
+ * scripts (they run on install and test).
+ */
+export function mergeFlags(changes: ChangedFile[]): MergeFlag[] {
+  const flags: MergeFlag[] = [];
+  for (const change of changes) {
+    const name = change.path.split('/').at(-1)!.toLowerCase();
+    // Compare with dot-matching off and letters folded, so `.GitHub/Workflows/x.yml` is caught too.
+    const lower = change.path.toLowerCase();
+    if (name === '.gitattributes') flags.push({ path: change.path, reason: '.gitattributes can attach filter and diff drivers' });
+    if (CI_FILES.some((g) => globMatches(g.toLowerCase(), lower) || lower === g.toLowerCase())) {
+      flags.push({ path: change.path, reason: 'CI workflow: runs with the repository secrets' });
+    }
+    if (name === 'package.json') {
+      let changed: boolean;
+      try {
+        changed = manifestScripts(change.before) !== manifestScripts(change.after);
+      } catch {
+        changed = true;
+      }
+      if (changed) flags.push({ path: change.path, reason: 'package.json scripts changed: they run on install and test' });
+    }
+  }
+  return flags;
+}
