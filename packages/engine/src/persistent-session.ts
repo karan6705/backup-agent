@@ -300,6 +300,8 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
       const configs = Array.isArray(this.options.mcpConfig) ? this.options.mcpConfig : [this.options.mcpConfig];
       for (const c of configs) args.push('--mcp-config', c);
     }
+    if (this.options.strictMcpConfig) args.push('--strict-mcp-config');
+    if (this.options.settingSources) args.push('--setting-sources', this.options.settingSources.join(','));
     args.push(...this.buildSettingsArgs());
     if (this.options.noSessionPersistence) args.push('--no-session-persistence');
     if (this.options.betas) {
@@ -340,10 +342,10 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
     // Build spawn environment
     // Preserve the parent process PATH so the resolved binary and any PATH-relative
     // tools (git, node, npm, etc.) remain accessible on all platforms and distros.
-    const spawnEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
-    };
+    // An explicit `env` is the whole environment: nothing else is inherited.
+    const spawnEnv: NodeJS.ProcessEnv = this.options.env
+      ? { ...this.options.env }
+      : { ...process.env, PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin' };
     // The child talks to the official API unless the user configured their own
     // ANTHROPIC_BASE_URL — an inherited non-official ANTHROPIC_API_KEY (not
     // sk-ant-*) would take precedence over the CLI's own login there and 401.
@@ -966,6 +968,17 @@ export class PersistentClaudeSession extends EventEmitter implements ISession {
   resume(): void {
     this._isPaused = false;
     this.emit(SESSION_EVENT.RESUMED, { sessionId: this.sessionId });
+  }
+
+  /**
+   * Stop the current turn without ending the session. Sends Claude Code's
+   * stream-json interrupt control request; the turn then ends with a result
+   * whose terminal_reason is `aborted_streaming` (verified against 2.1.301).
+   */
+  interrupt(requestId: string = randomUUID()): void {
+    const stdin = this.proc?.stdin;
+    if (!stdin || stdin.writable === false) throw new Error('Session stdin is not writable; nothing to interrupt');
+    stdin.write(JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'interrupt' } }) + '\n');
   }
 
   stop(): void {

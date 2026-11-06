@@ -385,6 +385,24 @@ export interface SessionConfig {
   fallbackModel?: string | string[];
   jsonSchema?: string;
   mcpConfig?: string | string[];
+  /**
+   * Claude Code only. Load MCP servers only from `mcpConfig`
+   * (`--strict-mcp-config`). Without it the owner's claude.ai connectors
+   * connect inside the session (verified against 2.1.301).
+   */
+  strictMcpConfig?: boolean;
+  /**
+   * Claude Code only. Which settings files load (`--setting-sources`); `[]`
+   * loads none, so `settings` is the only source the session's files can
+   * not override (verified against 2.1.301 for project and local settings).
+   */
+  settingSources?: Array<'user' | 'project' | 'local'>;
+  /**
+   * The child's complete environment. When set, nothing is inherited from
+   * the daemon's own environment: no API key meant for another agent, no
+   * variable that changes the CLI's behavior behind the caller's back.
+   */
+  env?: Record<string, string>;
   settings?: string;
   /**
    * Enable Claude Code "ultracode" / dynamic workflows for this session (Claude engine only).

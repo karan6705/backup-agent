@@ -32,7 +32,11 @@
         "@agent-rooms/daemon#typecheck",
         "@agent-rooms/engine#typecheck",
         "@agent-rooms/daemon#build",
-        "@agent-rooms/engine#build"
+        "@agent-rooms/engine#build",
+        "@agent-rooms/adapters#test",
+        "@agent-rooms/adapters#lint",
+        "@agent-rooms/adapters#typecheck",
+        "@agent-rooms/adapters#build"
       ]
     }
   }

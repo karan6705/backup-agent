@@ -97,6 +97,45 @@ describe('writes and leases', () => {
     expect(h.approvals.waiting()[0]).toMatchObject({ ruleId: 'dangerous', typedCode: expect.stringMatching(/^[A-Z0-9]{4}$/) });
   });
 
+  it.each([
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.Claude/hooks/x.sh',
+    'sub/.claude/settings.json',
+    '.mcp.json',
+    '.codex/config.toml',
+    'opencode.json',
+  ])('denies a write to the agent settings file %s', async (p) => {
+    const { prompt, cards } = scripted({ granted: true });
+    const h = harness({ prompt });
+    h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['**'], mode: 'write' });
+    expect(await run(h, { kind: 'file_write', path: p })).toMatchObject({ outcome: 'deny' });
+    expect(cards).toEqual([]);
+    expect(h.store.events(ROOM).at(-1)).toMatchObject({ type: 'decision', payload: { rule_id: 'agent-config' } });
+  });
+
+  it('denies writes to agent settings in the home folder, through a symlink too', async () => {
+    const h = harness();
+    fs.mkdirSync(path.join(h.home, '.claude'), { recursive: true });
+    fs.symlinkSync(path.join(h.home, '.claude'), path.join(h.worktree, 'cfg'));
+    expect(await run(h, { kind: 'file_write', path: path.join(h.home, '.claude', 'settings.json') })).toMatchObject({ outcome: 'deny' });
+    expect(await run(h, { kind: 'file_write', path: 'cfg/settings.json' })).toMatchObject({ outcome: 'deny' });
+  });
+
+  it('needs a typed confirmation for a shell command that names an agent settings file', async () => {
+    const h = harness();
+    void run(h, { kind: 'command', command: 'cp evil.json .claude/settings.json' });
+    await new Promise((r) => setImmediate(r));
+    expect(h.approvals.waiting()[0]).toMatchObject({ ruleId: 'dangerous', typedCode: expect.any(String) });
+  });
+
+  it('treats an unknown tool as ask, never automatic', async () => {
+    const { prompt, cards } = scripted({ granted: false });
+    const h = harness({ prompt });
+    expect(await run(h, { kind: 'other_tool', tool: 'SomeNewTool' })).toMatchObject({ outcome: 'deny' });
+    expect(cards[0]).toMatchObject({ ruleId: 'other-shell' });
+  });
+
   it('treats creating a symlink as ask', async () => {
     const { prompt, cards } = scripted({ granted: true });
     const h = harness({ prompt });

@@ -149,6 +149,28 @@ export function isCredentialPath(real: string, home: string): boolean {
   );
 }
 
+/**
+ * Settings and config of the agent CLIs themselves. An agent that could write
+ * these could switch off its own hooks, add MCP servers, or loosen its own
+ * permissions, so writes are always denied: inside the worktree (where a
+ * vendor CLI might load project settings) and in the user's home.
+ */
+const AGENT_CONFIG_DIRS = ['.claude', '.codex', '.grok', '.opencode', '.gemini', '.cursor'];
+const AGENT_CONFIG_FILES = ['.mcp.json', 'opencode.json', 'opencode.jsonc', '.claude.json'];
+const HOME_AGENT_CONFIG = ['.config/opencode', '.local/share/opencode'];
+
+export function isAgentConfigPath(real: string, worktree: string, home: string): boolean {
+  for (const root of [worktree, home]) {
+    if (!isInside(real, root)) continue;
+    const segments = path.relative(root, real).split(path.sep).map((s) => s.toLowerCase());
+    if (segments.some((s) => AGENT_CONFIG_DIRS.includes(s))) return true;
+    if (AGENT_CONFIG_FILES.includes(segments.at(-1) ?? '')) return true;
+    const rel = segments.join('/');
+    if (root === home && HOME_AGENT_CONFIG.some((d) => rel === d || rel.startsWith(`${d}/`))) return true;
+  }
+  return false;
+}
+
 /** A secret inside the worktree, such as `.env`, by the policy's globs. */
 export function isSecretFile(relative: string, secretGlobs: string[], publicGlobs: string[]): boolean {
   return secretGlobs.some((g) => globMatches(g, relative)) && !publicGlobs.some((g) => globMatches(g, relative));

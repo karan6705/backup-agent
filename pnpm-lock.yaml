@@ -87,8 +87,33 @@ importers:
         specifier: 'catalog:'
         version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/adapters:
+    dependencies:
+      '@agent-rooms/engine':
+        specifier: workspace:*
+        version: link:../engine
+      '@agent-rooms/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.5
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/daemon:
     dependencies:
+      '@agent-rooms/adapters':
+        specifier: workspace:*
+        version: link:../adapters
       '@agent-rooms/protocol':
         specifier: workspace:*
         version: link:../protocol

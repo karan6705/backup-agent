@@ -25,6 +25,9 @@ describe('the spawn guard refuses bypass flags on every engine', () => {
     [['-p', 'hi', '--always-approve']],
     [['--yolo']],
     [['--approval-mode', 'yolo']],
+    // Claude Code: these switch hooks off, and hooks carry every tool call to the policy engine.
+    [['-p', '--bare']],
+    [['--safe-mode']],
   ])('%j', (args) => {
     expect(() => assertSafeArgv(args)).toThrow(/not allowed/);
   });

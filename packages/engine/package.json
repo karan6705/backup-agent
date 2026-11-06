@@ -5,8 +5,8 @@
   "description": "Agent session wrappers, workflow kernel and verification plane. Forked from claw-orchestrator v7.15.0.",
   "type": "module",
   "license": "MIT",
-  "main": "./dist/src/session-manager.js",
-  "types": "./dist/src/session-manager.d.ts",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
   "engines": {
     "node": ">=22.0.0"
   },

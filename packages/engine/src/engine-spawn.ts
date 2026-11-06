@@ -121,6 +121,9 @@ const FORBIDDEN_FLAGS: ReadonlySet<string> = new Set([
   '--full-auto',
   '--always-approve',
   '--yolo',
+  // Claude Code: both switch hooks off, and the PreToolUse hook is how every tool call reaches the policy engine.
+  '--bare',
+  '--safe-mode',
 ]);
 
 /** Flags whose value decides the permission policy, and the values we refuse. */

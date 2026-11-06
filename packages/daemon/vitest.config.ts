@@ -4,5 +4,12 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
+    server: {
+      deps: {
+        // Run our own packages through vitest too, so a test's module mocks
+        // (claude-credentials.test.ts records every file opened) see inside them.
+        inline: [/@agent-rooms\//],
+      },
+    },
   },
 });

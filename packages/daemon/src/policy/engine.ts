@@ -16,7 +16,7 @@
  */
 
 import * as os from 'node:os';
-import { globMatches, uuidv7, type GrantScope, type StoredEvent, type Taint } from '@agent-rooms/protocol';
+import { globMatches, ToolAction, uuidv7, type GrantScope, type StoredEvent, type Taint } from '@agent-rooms/protocol';
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { Logger } from '../logger.js';
 import type { EventStore } from '../store/event-store.js';
@@ -190,7 +190,8 @@ export class PolicyEngine {
       let action: NormalizedAction;
       try {
         if (!this.deps.policy.ok) throw new Error('the rules file is invalid');
-        action = normalize(req.action, ctx, {
+        // The action came from an adapter, translated from agent output: check its shape first.
+        action = normalize(ToolAction.parse(req.action), ctx, {
           policy: this.deps.policy.policy,
           leases,
           home: this.deps.home ?? os.homedir(),

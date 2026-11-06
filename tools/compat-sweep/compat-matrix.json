@@ -1,0 +1,60 @@
+{
+  "$comment": "Vendor CLI versions and the behaviors Agent Rooms relies on, as verified against the real binaries. The nightly sweep re-checks each `verified` entry; a change fails the sweep. `unverified` entries come from docs only.",
+  "claude": {
+    "version": "2.1.301",
+    "binary": "claude (official Claude Code CLI, user-installed; never bundled)",
+    "verifiedOn": "2026-11-06",
+    "verifiedBy": "probe runs in an empty folder, model haiku, owner's own login, clean env (HOME USER LOGNAME PATH LANG TMPDIR only)",
+    "flags": {
+      "-p --input-format stream-json --output-format stream-json --verbose": "verified",
+      "--replay-user-messages": "verified: each user turn is echoed with its uuid and isReplay:true",
+      "--include-partial-messages": "verified: stream_event lines carry content_block_delta",
+      "--permission-mode manual": "verified: accepted; hook input reports permission_mode \"default\"",
+      "--permission-prompts none": "verified: when a hook fails without onFailure:block, a tool that would prompt is denied",
+      "--setting-sources ''": "verified: project and local settings are not read (a project disableAllHooks:true had no effect); user settings exclusion NOT verified behaviorally (needs the owner's HOME), covered by the --settings override below",
+      "--settings <json> with disableAllHooks:false": "verified: wins over a loaded project settings file that sets disableAllHooks:true",
+      "--strict-mcp-config": "verified: without it the owner's claude.ai connectors (Drive, Calendar, Gmail) connect inside the session even though init reports mcp_servers:[]",
+      "--tools <list>": "verified: limits the built-in tools",
+      "--no-session-persistence": "verified",
+      "--max-budget-usd": "verified: accepted",
+      "--bare": "forbidden: skips hooks (help text); sets CLAUDE_CODE_SIMPLE=1",
+      "--safe-mode": "forbidden: disables hooks (help text); sets CLAUDE_CODE_SAFE_MODE=1",
+      "--dangerously-skip-permissions --allow-dangerously-skip-permissions": "forbidden (rule 8)",
+      "--permission-mode bypassPermissions|auto": "forbidden (rule 8)"
+    },
+    "hooks": {
+      "PreToolUse stdin": "verified keys: cwd, effort, hook_event_name, permission_mode, prompt_id, session_id, tool_input, tool_name, tool_use_id, transcript_path",
+      "tool_input Bash": "verified: {command, description}",
+      "tool_input Write": "verified: {file_path (absolute), content}",
+      "tool_input Read": "verified: {file_path (absolute)}",
+      "tool_input Edit": "unverified (docs): {file_path, old_string, new_string, replace_all?}",
+      "decision output": "verified: {hookSpecificOutput:{hookEventName:\"PreToolUse\", permissionDecision:\"allow\"|\"deny\", permissionDecisionReason}} on stdout, exit 0",
+      "deny vs allow rules": "verified: a hook deny blocks even with --allowedTools Bash",
+      "exit 1 without onFailure": "verified: NOT blocking (with an allow rule the tool ran)",
+      "timeout without onFailure": "verified: NOT blocking (with an allow rule the tool ran)",
+      "onFailure: block": "verified: exit 1, exit 1 after printing allow, non-JSON output, and timeout all block",
+      "environment": "verified: hooks inherit the claude process environment, so the agent's own Bash tool can read anything the hook can",
+      "type command runs via a shell": "docs: the command string is run by a shell",
+      "exit 2": "verified: blocks even with --allowedTools Bash and without onFailure; the reason shown to the model is the JSON permissionDecisionReason"
+    },
+    "streamJson": {
+      "user input": "verified: {type:\"user\", uuid, message:{role:\"user\", content:[{type:\"text\", text}]}}",
+      "result": "verified: {type:\"result\", subtype, is_error, result, user_message_uuids, stop_reason, terminal_reason, num_turns, total_cost_usd, permission_denials, session_id}",
+      "interrupt": "verified: send {type:\"control_request\", request_id, request:{subtype:\"interrupt\"}}; reply {type:\"control_response\", response:{subtype:\"success\", request_id, response:{still_queued:[]}}}; the turn ends with subtype error_during_execution, terminal_reason aborted_streaming",
+      "system init": "verified: {type:\"system\", subtype:\"init\", cwd, tools, permissionMode, model, claude_code_version, apiKeySource, mcp_servers}"
+    },
+    "auth": "Phase 0 uses the owner's own `claude` login. apiKeySource reported \"none\" (subscription login). Login depends on HOME, so the child keeps the real HOME."
+  },
+  "codex": {
+    "version": "0.165.0",
+    "status": "unverified: not installed when the Claude adapter was built"
+  },
+  "grok": {
+    "version": "unknown",
+    "status": "unverified: install from docs.x.ai/build/overview; confirm the binary is xAI's (`grok --version`, resolved to an absolute path)"
+  },
+  "opencode": {
+    "version": "1.19.5",
+    "status": "unverified: not installed when the Claude adapter was built"
+  }
+}

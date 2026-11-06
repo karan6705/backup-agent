@@ -32,3 +32,24 @@ that will fail or must be un-skipped when it is done.
 - **Done when:** the first adapter that uses an API key (Codex) lands with it.
 - **Added:** 2026-11-06. Not needed for the Claude adapter, which uses the
   owner's own `claude` login in Phase 0.
+
+## Claude adapter: open items from verification (claude 2.1.301)
+
+- **User settings exclusion is not verified behaviorally.** `--setting-sources ''`
+  provably drops project and local settings, but testing the user file needs a
+  HOME that also holds the owner's login. Covered meanwhile by
+  `disableAllHooks: false` in `--settings` (flag settings beat every file
+  source; verified against a project file), hook deny beating allow rules
+  (verified), and `onFailure: "block"` (verified).
+- **Windows:** the hook server listens on a named pipe, which Node cannot give
+  an owner-only ACL. Verify the default pipe ACL before shipping on Windows.
+- **Managed settings** (`/Library/Application Support/ClaudeCode/managed-settings.json`
+  and the like) can set `disableAllHooks` or `allowManagedHooksOnly` and
+  outrank `--settings`. The adapter should refuse to start when a managed
+  policy would drop our hook; check what `system/init` or `--debug-file`
+  reveals about it.
+- **CLAUDE.md in a worktree** is still auto-loaded and agent-writable, so one
+  agent could plant instructions for the next. Decide whether to deny writes
+  to it or pass `--exclude-dynamic-system-prompt-sections` and our own prompt.
+- **API key mode** (Phase 1): the key comes from the keychain into this
+  agent's environment only (`claudeEnv` drops every inherited key today).

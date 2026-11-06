@@ -9,10 +9,10 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { canonicalJson, type ActionClass } from '@agent-rooms/protocol';
+import { canonicalJson, type ActionClass, type ToolAction } from '@agent-rooms/protocol';
 import type { LeaseManager } from '../worktrees/leases.js';
 import { analyzeCommand, DANGEROUS_FLAGS, type CommandAnalysis } from './commands.js';
-import { isCredentialPath, isSecretFile, resolvePath } from './paths.js';
+import { isAgentConfigPath, isCredentialPath, isSecretFile, resolvePath } from './paths.js';
 import type { Category, Policy, Trust } from './rules.js';
 
 export interface PolicyContext {
@@ -33,17 +33,8 @@ export interface PolicyContext {
   causalChain: string[];
 }
 
-export type ActionInput =
-  | { kind: 'command'; command: string | string[]; cwd?: string }
-  | { kind: 'file_write'; path: string; cwd?: string }
-  | { kind: 'file_read'; path: string; cwd?: string }
-  | { kind: 'symlink'; path: string; target: string; cwd?: string }
-  | { kind: 'network'; url: string }
-  | { kind: 'secret'; name: string }
-  | { kind: 'plan_execute'; planId: string }
-  | { kind: 'merge'; branch: string }
-  | { kind: 'push'; target: string }
-  | { kind: 'mcp'; server: string; tool: string };
+/** What an adapter reports; the shared shape lives in the protocol package. */
+export type ActionInput = ToolAction;
 
 export interface NormalizedAction {
   category: Category | 'forbidden';
@@ -121,6 +112,9 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
       if (touched.some((p) => isCredentialPath(p, env.home) || protectedReal(p))) {
         return result('dangerous', 'command names a credential file or the daemon data folder', 'secret');
       }
+      if (touched.some((p) => isAgentConfigPath(p, worktree, env.home))) {
+        return result('dangerous', 'command names an agent settings file (.claude, .mcp.json and the like)');
+      }
       if (a.kind === 'push') return result('push', 'push, publish or deploy', 'push');
       const secretFile = touched.some((p) => {
         const rel = isInside(p, worktree) ? path.relative(worktree, p).split(path.sep).join('/') : undefined;
@@ -166,6 +160,9 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
         finish({ ...base, ...extra, ...more, category, reason, subject });
 
       if (protectedReal(v.real)) return result('forbidden', 'the daemon data folder is off limits', { guard: 'daemon-data' });
+      if (write && isAgentConfigPath(v.real, worktree, env.home)) {
+        return result('forbidden', 'agents never change agent settings (.claude, .mcp.json and the like)', { guard: 'agent-config' });
+      }
       if (isCredentialPath(v.real, env.home)) return result('dangerous', 'a credential file', { actionClass: 'secret' });
       if (v.inside && v.relative && isSecretFile(v.relative, env.policy.secretFiles, env.policy.publicFiles)) {
         return result('secret', 'a secret file', { actionClass: 'secret' });
@@ -214,6 +211,15 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
       return finish({ category: 'merge', reason: 'merge to the integration branch', actionClass: 'merge', subject: { branch: action.branch }, display: `merge ${action.branch}`, cwd: worktree });
     case 'push':
       return finish({ category: 'push', reason: 'push, deploy or open a PR', actionClass: 'push', subject: { target: action.target }, display: action.target, cwd: worktree });
+    case 'other_tool':
+      return finish({
+        category: 'other_shell',
+        reason: `a tool the policy does not know (${action.tool.slice(0, 64)}); never automatic`,
+        actionClass: 'other',
+        subject: { tool: action.tool },
+        display: action.tool,
+        cwd: worktree,
+      });
     case 'mcp':
       return finish({ category: 'mcp', reason: 'MCP tool', actionClass: 'mcp', subject: { server: action.server, tool: action.tool }, display: `${action.server}.${action.tool}`, cwd: worktree });
   }

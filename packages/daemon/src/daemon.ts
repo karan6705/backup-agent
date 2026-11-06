@@ -6,6 +6,7 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import { HookServer } from '@agent-rooms/adapters';
 import { createLogger, type Logger } from './logger.js';
 import { ApprovalService, type ApprovalPrompt } from './policy/approvals.js';
 import { PolicyEngine } from './policy/engine.js';
@@ -34,6 +35,8 @@ export interface Daemon {
   readonly worktrees: WorktreeManager;
   readonly approvals: ApprovalService;
   readonly policy: PolicyEngine;
+  /** Where Claude Code's PreToolUse hooks ask the policy engine. */
+  readonly hooks: HookServer;
   stop(): void;
 }
 
@@ -68,7 +71,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const cleanup = await worktrees.reconcile();
     logger.info('startup cleanup', { expiredLeases, expiredApprovals, removed: cleanup.removed, skipped: cleanup.skipped });
     for (const failure of cleanup.failed) logger.warn('could not remove an orphaned worktree', failure);
-    return { dataDir, store, leases, worktrees, approvals, policy, stop: () => store.close() };
+    const hooks = await HookServer.listen({ dir: path.join(dataDir, 'run') });
+    return {
+      dataDir,
+      store,
+      leases,
+      worktrees,
+      approvals,
+      policy,
+      hooks,
+      stop: () => {
+        void hooks.close();
+        store.close();
+      },
+    };
   } catch (err) {
     store.close();
     throw err;

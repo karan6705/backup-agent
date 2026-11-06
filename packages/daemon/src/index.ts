@@ -37,3 +37,4 @@ export { loadPolicy, DEFAULT_POLICY_FILE, CATEGORIES, type Category, type Loaded
 export { normalize, type ActionInput, type NormalizedAction, type PolicyContext } from './policy/normalize.js';
 export { analyzeCommand, tokenize, type CommandAnalysis } from './policy/commands.js';
 export { resolvePath, mergeFlags, isCredentialPath, type MergeFlag, type ChangedFile } from './policy/paths.js';
+export { startClaudeAgent, type ClaudeAgent, type ClaudeAgentOptions } from './agents/claude.js';
