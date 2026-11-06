@@ -14,8 +14,15 @@
  *   under the worktree root that no live record owns.
  * - Only branches recorded here are deleted, so the user's own branches are
  *   never touched, even one that happens to look like ours.
+ * - openRoom() fingerprints the repository's local git config (with included
+ *   files expanded). Filter drivers, diff.external, textconv, core.sshCommand
+ *   and submodule settings can all run commands, so once a room is open every
+ *   git call for it first checks the fingerprint and refuses if the config
+ *   changed. The fingerprint lives in memory: a restarted daemon takes a new
+ *   one when the room is opened again.
  */
 
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
@@ -44,8 +51,6 @@ export interface CreateWorktree {
   roomId: string;
   agent: string;
   taskId: string;
-  /** Any folder inside the user's repository; its top level is used. */
-  repo: string;
   /** `HEAD` (the default), a commit id, or a daemon branch. */
   base?: string;
   causalChain?: string[];
@@ -62,6 +67,16 @@ const OWNER_ONLY_DIR = 0o700;
 const FINISHED = new Set(['done', 'failed', 'cancelled']);
 const BASE_RE = /^(?:HEAD|[0-9a-f]{7,64})$/;
 const COMMIT_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+export class RepoConfigChangedError extends Error {
+  constructor(readonly repo: string) {
+    super(
+      `the git config of ${repo} changed since the room started. Filter drivers, diff drivers, ` +
+        'core.sshCommand and submodule settings can run commands, so git stays off for this room until it is opened again',
+    );
+    this.name = 'RepoConfigChangedError';
+  }
+}
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const emptyReport = (): CleanupReport => ({ removed: [], skipped: [], failed: [] });
@@ -100,6 +115,8 @@ export class WorktreeManager {
   /** <dataDir>/worktrees, resolved through any links in dataDir. */
   readonly root: string;
   private readonly git: GitRunner;
+  /** Open rooms: the repository each one works on and its config fingerprint. */
+  private readonly rooms = new Map<string, { repo: string; fingerprint: string }>();
 
   constructor(
     private readonly store: EventStore,
@@ -109,6 +126,32 @@ export class WorktreeManager {
     makePrivateDir(root);
     this.root = fs.realpathSync(root);
     this.git = options.git ?? createGit();
+  }
+
+  /**
+   * Start working on a repository for a room. Takes the config fingerprint
+   * that later git calls for this room are checked against. Opening a room
+   * that is already open checks the fingerprint instead.
+   */
+  async openRoom(roomId: string, repo: string): Promise<string> {
+    const root = await this.repoRoot(repo);
+    if (isInside(this.root, root)) {
+      throw new Error(`worktrees must live outside the repository, but ${this.root} is inside ${root}`);
+    }
+    if (isInside(root, this.root)) throw new Error(`${root} is inside the worktree folder ${this.root}`);
+    const open = this.rooms.get(roomId);
+    if (open) {
+      if (open.repo !== root) throw new Error(`room ${roomId} is already open on ${open.repo}`);
+      await this.checkConfig(roomId, root);
+    } else {
+      this.rooms.set(roomId, { repo: root, fingerprint: await this.configFingerprint(root) });
+    }
+    return root;
+  }
+
+  /** Forget a room's fingerprint, e.g. when the room ends. */
+  closeRoom(roomId: string): void {
+    this.rooms.delete(roomId);
   }
 
   async create(input: CreateWorktree): Promise<Worktree> {
@@ -123,12 +166,10 @@ export class WorktreeManager {
     const prior = this.store.read.worktrees({ roomId, taskId }).find((w) => w.agent === agent);
     if (prior && prior.status !== 'removed') throw new Error(`${agent} already has a worktree for task ${taskId}`);
 
-    const repo = await this.repoRoot(input.repo);
+    const repo = this.rooms.get(roomId)?.repo;
+    if (!repo) throw new Error(`room ${roomId} is not open; call openRoom first`);
+    await this.checkConfig(roomId, repo);
     makePrivateDir(this.root);
-    if (isInside(this.root, repo)) {
-      throw new Error(`worktrees must live outside the repository, but ${this.root} is inside ${repo}`);
-    }
-    if (isInside(repo, this.root)) throw new Error(`${repo} is inside the worktree folder ${this.root}`);
     const dir = path.join(this.root, roomId, agent, taskId);
     assertSafePath(dir, 'worktree path');
     if (fs.lstatSync(dir, { throwIfNoEntry: false })) throw new Error(`${dir} already exists`);
@@ -146,6 +187,8 @@ export class WorktreeManager {
     const wt: Worktree = { roomId, agent, taskId, branch, path: dir, repo, baseCommit };
     const allocated = this.record('allocated', wt, input.causalChain ?? []);
     try {
+      // Checkout runs filter drivers, so check once more right before it.
+      await this.checkConfig(roomId, repo);
       await gitOk(this.git, repo, ['worktree', 'add', '--quiet', '-b', branch, '--', dir, baseCommit]);
       fs.chmodSync(dir, OWNER_ONLY_DIR);
     } catch (err) {
@@ -222,6 +265,7 @@ export class WorktreeManager {
   /** Delete the worktree folder, git's record of it, and its branch. */
   private async teardown(wt: Worktree): Promise<void> {
     const dir = this.ownedPath(wt);
+    if (this.rooms.has(wt.roomId)) await this.checkConfig(wt.roomId, wt.repo);
     if (!fs.existsSync(wt.repo)) {
       // The repository is gone, and its branch with it.
       removeOwnedDir(dir);
@@ -282,6 +326,21 @@ export class WorktreeManager {
     const top = fs.realpathSync((await gitOk(this.git, real, ['rev-parse', '--show-toplevel'])).trim());
     assertSafePath(top, 'repository path');
     return top;
+  }
+
+  /** sha256 of the repository's local config, included files expanded. */
+  private async configFingerprint(repo: string): Promise<string> {
+    const args = ['config', '--local', '--includes', '--null', '--list'];
+    const result = await this.git(args, { cwd: repo });
+    // Exit 1 means no local entries at all.
+    if (result.code !== 0 && result.code !== 1) throw new GitError(args, result);
+    return createHash('sha256').update(result.stdout).digest('hex');
+  }
+
+  private async checkConfig(roomId: string, repo: string): Promise<void> {
+    const open = this.rooms.get(roomId);
+    if (!open || open.repo !== repo) throw new Error(`room ${roomId} is not open on ${repo}`);
+    if ((await this.configFingerprint(repo)) !== open.fingerprint) throw new RepoConfigChangedError(repo);
   }
 
   private async resolveBase(repo: string, base: string): Promise<string> {

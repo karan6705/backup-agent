@@ -21,5 +21,5 @@ export {
   type LeaseRequest,
   type LeaseResult,
 } from './worktrees/leases.js';
-export { WorktreeManager, type Worktree, type CreateWorktree, type CleanupReport } from './worktrees/manager.js';
+export { WorktreeManager, RepoConfigChangedError, type Worktree, type CreateWorktree, type CleanupReport } from './worktrees/manager.js';
 export { cancelTask, type RoomServices } from './coordinator/tasks.js';

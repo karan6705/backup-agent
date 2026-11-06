@@ -14,8 +14,10 @@ const { createGit } = await import('../worktrees/git.js');
 
 afterEach(() => {
   execFile.mockReset();
-  delete process.env.GIT_DIR;
+  for (const key of PLANTED) delete process.env[key];
 });
+
+const PLANTED = ['GIT_DIR', 'GIT_CONFIG_PARAMETERS', 'GIT_EXEC_PATH', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'XAI_API_KEY', 'CODEX_API_KEY'];
 
 describe('createGit', () => {
   it.each([
@@ -31,8 +33,9 @@ describe('createGit', () => {
     expect(execFile).not.toHaveBeenCalled();
   });
 
-  it('passes an argument array with no shell, hooks off, and no inherited GIT_ variables', async () => {
-    process.env.GIT_DIR = '/somewhere/else/.git';
+  it('passes an argument array with no shell, hooks off, and a clean environment', async () => {
+    // Placeholders, not keys: only their absence from the child's environment matters.
+    for (const key of PLANTED) process.env[key] = `planted-${key.toLowerCase()}`;
     execFile.mockImplementation((_bin, _args, _opts, cb) => cb(null, 'ok\n', ''));
     await expect(createGit()(['status', '--porcelain'], { cwd: '/repo' })).resolves.toEqual({ code: 0, stdout: 'ok\n', stderr: '' });
 
@@ -41,8 +44,12 @@ describe('createGit', () => {
     expect(args).toEqual(expect.arrayContaining(['status', '--porcelain']));
     expect(args.slice(0, 4)).toEqual(['-c', expect.stringMatching(/^core\.hooksPath=/), '-c', 'core.fsmonitor=false']);
     expect(opts).toMatchObject({ cwd: '/repo', shell: false });
-    expect(opts.env.GIT_DIR).toBeUndefined();
+    for (const key of PLANTED) expect(opts.env[key], key).toBeUndefined();
+    expect(JSON.stringify(opts.env)).not.toContain('planted-');
+    expect(opts.env.GIT_CONFIG_NOSYSTEM).toBe('1');
     expect(opts.env.GIT_TERMINAL_PROMPT).toBe('0');
+    expect(opts.env.PATH).toBe(process.env.PATH);
+    expect(Object.keys(opts.env).filter((k) => k.startsWith('GIT_')).sort()).toEqual(['GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT']);
   });
 
   it('resolves with a non-zero exit and rejects when git cannot run', async () => {

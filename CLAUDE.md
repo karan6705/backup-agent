@@ -93,9 +93,22 @@ Every call becomes an event. `read_inbox` returns other agents' text wrapped as 
 
 ### Storage
 
-SQLite (better-sqlite3 + Drizzle), WAL mode. Append-only `events` table, hash-chained for tamper evidence. Projection tables: `tasks`, `messages`, `leases`, `approvals`, `agents`, `budgets`. Projections must be fully rebuildable from events after a crash. Vendor transcripts stay in each vendor's own session store; we keep references and summaries.
+SQLite (better-sqlite3 + Drizzle), WAL mode. Append-only `events` table, hash-chained for tamper evidence. Projections must be fully rebuildable from events after a crash. Vendor transcripts stay in each vendor's own session store; we keep references and summaries.
+
+Event types (9): `message`, `plan`, `task`, `lease`, `worktree`, `tool_request`, `decision`, `approval`, `agent`. Projection tables (7): `tasks`, `messages`, `leases`, `worktrees`, `approvals`, `agents`, `budgets`. When the database schema version changes, the daemon drops the projection tables and rebuilds them from events.
 
 Every event has `origin` (`owner`, `own_agent`, `remote_user`, `remote_agent`) and `causal_chain` (ids of events that led to it). The policy engine raises the gate level for any action whose chain contains a remote origin.
+
+### Lease globs
+
+Plans, leases and diff policies use one small glob grammar (`packages/protocol/src/globs.ts`), so overlap has an exact answer:
+
+- Relative, `/`-separated segments. No empty, `.` or `..` segment, no leading `/`.
+- A segment is `**` (any number of whole segments, including none), or literal characters `[A-Za-z0-9._@+-]` mixed with `*` (any run inside the segment), `?` (one character) and `{a,b}` alternatives (not nested, no `/` inside, at most 64 expansions).
+- Refused: character classes, `!` negation, extglobs, escapes, spaces, non-ASCII.
+- Two leases conflict when their globs overlap, at least one is a write lease, and they belong to different holders (agent plus task). Overlap ignores letter case and lets wildcards reach dotfiles, so it errs toward a conflict.
+- Dotfile rule: when checking whether a lease covers a path, a wildcard never matches a leading dot. `src/**` does not cover `src/.env`; the glob must name the dot (`src/.env`, `.*`). Letters compare exactly.
+- Leases expire (default 30 minutes, maximum 4 hours). Only the coordinator grants or renews a lease, and a renewal stays within the 4 hour maximum.
 
 ## Approval matrix (default deny)
 

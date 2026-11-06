@@ -9,8 +9,10 @@
  *   read as an option.
  * - Hooks and fsmonitor are switched off for these calls, so creating or
  *   removing a worktree never runs code from the repository.
- * - The child gets no inherited `GIT_*` variables (which could point git at
- *   another repository) and never prompts for credentials.
+ * - The child gets a clean environment: only the variables git needs to find
+ *   itself, the user's home and a temp folder. No `GIT_*` variable we did not
+ *   set (one could point git at another repository or inject config), no
+ *   system config, no credential prompts, and never an agent's API key.
  *
  * This is the only file in the daemon that imports child_process;
  * git.test.ts fails if another one does.
@@ -43,11 +45,34 @@ const TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const SAFETY_CONFIG = ['-c', `core.hooksPath=${os.devNull}`, '-c', 'core.fsmonitor=false'];
 
-function gitEnv(): NodeJS.ProcessEnv {
+/** Variables copied from the daemon's environment. Everything else, API keys included, stays behind. */
+const PASSED_THROUGH = new Set([
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'LANG',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'XDG_CONFIG_HOME',
+  // Windows: where git finds the system, the user profile and temp.
+  'SystemRoot',
+  'SYSTEMROOT',
+  'windir',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+]);
+
+export function gitEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('GIT_')) env[key] = value;
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && (PASSED_THROUGH.has(key) || key.startsWith('LC_'))) env[key] = value;
   }
+  env.GIT_CONFIG_NOSYSTEM = '1';
   env.GIT_TERMINAL_PROMPT = '0';
   return env;
 }
