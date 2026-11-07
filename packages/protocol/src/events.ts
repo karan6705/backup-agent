@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { AGENT_ID_RE, UUID_V7_RE } from './ids.js';
 import { branchName } from './validators.js';
 import {
+  AGENT_TASK_ACTIONS,
   AgentPayload,
   ApprovalPayload,
   DecisionPayload,
@@ -132,9 +133,11 @@ function checkAuthority(event: Shape, ctx: z.RefinementCtx): void {
       }
       break;
     case 'task':
-      if (action === 'created' && !coordinator) fail('tasks are created by the coordinator from an approved plan');
-      if (action === 'cancelled' && !coordinator) fail('only the coordinator cancels a task');
-      if (human) fail('task progress comes from agents or the coordinator');
+      if ((AGENT_TASK_ACTIONS as readonly string[]).includes(action ?? '')) {
+        if (actor.kind !== 'agent') fail(`a task ${action} comes from the agent asking`);
+      } else if (!coordinator) {
+        fail('only the coordinator creates, assigns, finishes or cancels a task; agents can only ask');
+      }
       break;
     case 'tool_request':
       if (actor.kind !== 'agent') fail('a tool request is raised by the agent that wants to act');

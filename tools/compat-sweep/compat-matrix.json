@@ -51,7 +51,8 @@
       "sandbox": "verified (macOS Seatbelt): {enabled, failIfUnavailable, allowUnsandboxedCommands:false, autoAllowBashIfSandboxed:false, network:{allowedDomains:[], strictAllowlist:true}, filesystem:{denyWrite:[/tmp/claude-<uid>, /private/tmp/claude-<uid>]}} leaves only the working folder writable (home, /tmp and the per-user temp denied) and blocks network (reported in <sandbox_violations>); the PreToolUse hook still runs first. Without the denyWrite, TMPDIR inside the sandbox is /tmp/claude-<uid> and writable.",
       "managed settings": "docs: /Library/Application Support/ClaudeCode (macOS), /etc/claude-code (Linux), C:\\\\Program Files\\\\ClaudeCode (Windows): managed-settings.json, managed-settings.d/*.json, managed-mcp.json; outrank --settings",
       "settings reload": "docs: user, project, local and managed files are watched and reloaded mid-session"
-    }
+    },
+    "mcp": "verified: --mcp-config <0600 file> with one stdio server (team-board) loads under --strict-mcp-config; the tool appears as mcp__team-board__<tool> and the PreToolUse hook fires for it"
   },
   "codex": {
     "version": "0.165.0",

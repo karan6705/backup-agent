@@ -75,3 +75,23 @@ that will fail or must be un-skipped when it is done.
   the policy and leases cover those.
 - **API key mode** (Phase 1): the key comes from the keychain into this
   agent's environment only (`claudeEnv` drops every inherited key today).
+
+## Team Board: open items (step 7)
+
+- **Verification after report_done:** the task moves to `verifying` and the
+  board calls its done listeners, but nothing listens yet. The integrator
+  (merge queue with acceptance checks) is what marks a task `done` or
+  `failed`.
+- **read_inbox cursors** live in memory, so after a daemon restart an agent
+  sees its last 50 messages again. Persist them (an event, or a projection
+  column) with the dispatcher.
+- **ask_human answers:** the question reaches the owner as a message; there is
+  no CLI command yet for the owner to answer it.
+- **Token files** are owner-only, under the daemon data folder. A shell
+  command naming that folder needs a typed confirmation and the file tools
+  cannot touch it, but the same OS user could still read it by hand. Peer
+  credentials on the socket (the connecting process's pid) would bind the
+  token to the shim process.
+- **Delivery to an agent that is not running** is not queued; it is only in
+  read_inbox. The dispatcher should deliver missed messages when it starts the
+  agent.

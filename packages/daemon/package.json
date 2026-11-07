@@ -23,6 +23,7 @@
   "dependencies": {
     "@agent-rooms/adapters": "workspace:*",
     "@agent-rooms/protocol": "workspace:*",
+    "@agent-rooms/team-board-mcp": "workspace:*",
     "better-sqlite3": "13.0.3",
     "drizzle-orm": "0.45.4",
     "re2": "1.27.0",
@@ -30,6 +31,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "catalog:",
     "fast-check": "4.10.2",

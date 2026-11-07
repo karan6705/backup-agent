@@ -85,8 +85,25 @@ export const PlanPayload = z.strictObject({
 
 // ─── task ───────────────────────────────────────────────────────────────────
 
+/**
+ * Agents only ask (`claim_requested`, `handoff_requested`, `done_reported`);
+ * every outcome comes from the coordinator. A done report starts
+ * verification; only the coordinator marks a task done.
+ */
+export const AGENT_TASK_ACTIONS = ['claim_requested', 'handoff_requested', 'done_reported'] as const;
 export const TaskPayload = z.strictObject({
-  action: z.enum(['created', 'claimed', 'started', 'handed_off', 'done', 'failed', 'cancelled']),
+  action: z.enum([
+    'created',
+    ...AGENT_TASK_ACTIONS,
+    'claimed',
+    'claim_denied',
+    'started',
+    'handed_off',
+    'handoff_denied',
+    'done',
+    'failed',
+    'cancelled',
+  ]),
   task_id: Uuid,
   agent: AgentId.optional(),
   to: AgentId.optional(),

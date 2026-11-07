@@ -5,7 +5,7 @@
  * tables exactly.
  */
 
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type { StoredEvent } from '@agent-rooms/protocol';
 import { agents, approvals, budgets, leases, messages, tasks, worktrees } from './schema.js';
@@ -56,11 +56,17 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
 
     case 'task': {
       const p = e.payload;
+      // Requests and denials leave the status alone; a done report starts verification.
+      if (p.action === 'claim_requested' || p.action === 'handoff_requested' || p.action === 'claim_denied' || p.action === 'handoff_denied') {
+        db.update(tasks).set({ updatedSeq: e.seq }).where(eq(tasks.taskId, p.task_id)).run();
+        return;
+      }
       const status = {
         created: 'open',
         claimed: 'claimed',
         started: 'in_progress',
         handed_off: 'claimed',
+        done_reported: 'verifying',
         done: 'done',
         failed: 'failed',
         cancelled: 'cancelled',

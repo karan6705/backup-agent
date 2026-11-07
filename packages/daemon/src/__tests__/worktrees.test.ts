@@ -13,7 +13,7 @@ import { cancelTask } from '../coordinator/tasks.js';
 import { startDaemon, type Daemon } from '../daemon.js';
 import { createGit, type GitRunner } from '../worktrees/git.js';
 import { RepoConfigChangedError } from '../worktrees/manager.js';
-import { ROOM, coordinator, agent, tempDir } from './fixtures.js';
+import { ROOM, coordinator, tempDir } from './fixtures.js';
 
 const silent = { info() {}, warn() {}, error() {} };
 const running: Daemon[] = [];
@@ -316,7 +316,7 @@ describe('startup removes orphaned worktrees', () => {
     fs.writeFileSync(path.join(live.path, 'wip.ts'), 'uncommitted\n');
     const finished = await daemon.worktrees.create({ roomId: ROOM, agent: 'claude', taskId: done });
     daemon.store.append({
-      room_id: ROOM, type: 'task', origin: 'own_agent', actor: agent('claude'), causal_chain: [],
+      room_id: ROOM, type: 'task', origin: 'owner', actor: coordinator, causal_chain: [],
       payload: { action: 'done', task_id: done, agent: 'claude' },
     });
     const dropped = await daemon.worktrees.create({ roomId: ROOM, agent: 'grok', taskId: cancelled });

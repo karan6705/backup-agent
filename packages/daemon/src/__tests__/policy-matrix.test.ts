@@ -95,6 +95,7 @@ const ROWS: Record<string, Array<{ action: ActionInput; sandboxed?: boolean }>> 
 
 const matrix = readMatrix();
 
+
 describe('the approval matrix in CLAUDE.md', () => {
   it('has rows this test knows', () => {
     const known = [...Object.keys(ROWS), "Anything caused by a remote user's message"];

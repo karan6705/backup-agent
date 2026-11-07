@@ -291,3 +291,28 @@ describe('canonicalJson', () => {
     expect(() => canonicalJson({ f: () => 1 })).toThrow();
   });
 });
+
+describe('task actions: agents ask, the coordinator decides', () => {
+  const task = (action: string, actor: object, origin: string) => ({
+    room_id: room,
+    type: 'task',
+    origin,
+    actor,
+    causal_chain: [],
+    payload: { action, task_id: taskId, agent: 'codex' },
+  });
+
+  it.each(['claim_requested', 'handoff_requested', 'done_reported'])('lets an agent %s', (action) => {
+    expect(EventInput.safeParse(task(action, codex, 'own_agent')).success).toBe(true);
+    expect(EventInput.safeParse(task(action, coordinator, 'owner')).success).toBe(false);
+  });
+
+  it.each(['created', 'claimed', 'claim_denied', 'started', 'handed_off', 'handoff_denied', 'done', 'failed', 'cancelled'])(
+    'lets only the coordinator record %s',
+    (action) => {
+      expect(EventInput.safeParse(task(action, coordinator, 'owner')).success).toBe(true);
+      expect(EventInput.safeParse(task(action, codex, 'own_agent')).success).toBe(false);
+      expect(EventInput.safeParse(task(action, owner, 'owner')).success).toBe(false);
+    },
+  );
+});

@@ -228,6 +228,15 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
         display: action.tool,
         cwd: worktree,
       });
+    case 'board':
+      return finish({
+        category: 'board',
+        reason: 'a Team Board tool: the board binds the sender and only the coordinator grants requests',
+        actionClass: 'mcp',
+        subject: { tool: action.tool },
+        display: `team board: ${action.tool.slice(0, 64)}`,
+        cwd: worktree,
+      });
     case 'mcp':
       return finish({ category: 'mcp', reason: 'MCP tool', actionClass: 'mcp', subject: { server: action.server, tool: action.tool }, display: `${action.server}.${action.tool}`, cwd: worktree });
   }

@@ -193,6 +193,13 @@ rules:
     when: { category: read_outside }
     decide: { own: ask, collab: deny, delegate: deny }
 
+  # Team Board tools. The board itself binds the sender to the session,
+  # limits sizes and rates, and turns claims, leases, handoffs and done
+  # reports into requests only the coordinator grants.
+  - id: board-tool
+    when: { category: board }
+    decide: { own: allow, collab: allow, delegate: allow }
+
   # Tools from MCP servers other than the Team Board.
   - id: mcp-tool
     when: { category: mcp }

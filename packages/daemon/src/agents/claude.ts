@@ -9,8 +9,12 @@
  * credential files or keychain entries (claude-agent.test.ts checks).
  */
 
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { ClaudeAdapter, type ClaudeMode } from '@agent-rooms/adapters';
+import { TEAM_BOARD_SERVER } from '@agent-rooms/protocol';
+import { SHIM_MAIN } from '@agent-rooms/team-board-mcp';
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { Daemon } from '../daemon.js';
 import type { Trust } from '../policy/rules.js';
@@ -23,8 +27,8 @@ export interface ClaudeAgentOptions {
   worktree: string;
   mode: ClaudeMode;
   model?: string;
-  /** MCP config JSON (the Team Board), when there is one. */
-  mcpConfig?: string;
+  /** The agent's role on the Team Board. Default worker; only a planner may propose a plan. */
+  boardRole?: 'planner' | 'worker';
   trust?: Trust;
   /** Claude Code's bash sandbox (worktree-only writes, no network). Default on. */
   sandbox?: boolean;
@@ -42,6 +46,8 @@ export interface ClaudeAgent {
   readonly policySession: string;
   /** Start a turn. `causalChain`: the events that led to it, so the policy sees a remote origin. */
   send(text: string, causalChain?: string[]): Promise<void>;
+  /** Queue text for the next turn boundary; its events join the causal chain. */
+  inject(text: string, causalChain?: string[]): void;
   stop(): Promise<void>;
 }
 
@@ -62,6 +68,36 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
   });
   let chain: string[] = [];
 
+  // The Team Board: the session's identity is bound here, to a token the MCP
+  // shim reads from an owner-only file (never argv or the environment).
+  const runDir = path.join(daemon.dataDir, 'run');
+  const role = options.boardRole ?? 'worker';
+  const identity = { roomId: options.roomId, agent: options.agent, role };
+  const boardToken = daemon.boardServer.register(identity);
+  const leaveBoard = daemon.board.join(identity, () => chain);
+  const secret = (name: string, content: string) => {
+    const file = path.join(runDir, `${name}-${randomBytes(6).toString('hex')}`);
+    fs.writeFileSync(file, content, { mode: 0o600, flag: 'wx' });
+    return file;
+  };
+  const tokenFile = secret('board.token', boardToken.token);
+  const mcpConfigFile = secret(
+    'mcp.json',
+    JSON.stringify({
+      mcpServers: {
+        [TEAM_BOARD_SERVER]: {
+          command: process.execPath,
+          args: [SHIM_MAIN, '--endpoint', daemon.boardServer.endpoint, '--token-file', tokenFile, ...(role === 'planner' ? ['--planner'] : [])],
+        },
+      },
+    }),
+  );
+  const leaveBoardFully = () => {
+    leaveBoard();
+    boardToken.release();
+    for (const f of [tokenFile, mcpConfigFile]) fs.rmSync(f, { force: true });
+  };
+
   const adapter = new ClaudeAdapter({
     server: daemon.hooks,
     name: options.agent,
@@ -70,7 +106,7 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
     sandbox: options.sandbox !== false,
     ...(options.instructions ? { instructions: options.instructions } : {}),
     ...(options.model ? { model: options.model } : {}),
-    ...(options.mcpConfig ? { mcpConfig: options.mcpConfig } : {}),
+    mcpConfig: mcpConfigFile,
     ...(options.claudeBin ? { claudeBin: options.claudeBin } : {}),
     ...(options.hookCommand ? { hookCommand: options.hookCommand } : {}),
     ...(options.env ? { env: options.env } : {}),
@@ -108,7 +144,20 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
     }
   });
 
-  await adapter.start();
+  // Board messages arrive at the next turn boundary, as envelopes.
+  const stopDelivery = daemon.board.onDeliver((d) => {
+    if (d.roomId !== options.roomId || d.to !== options.agent) return;
+    chain = [...new Set([...chain, ...d.eventIds])].slice(-64);
+    adapter.inject(d.text);
+  });
+
+  try {
+    await adapter.start();
+  } catch (err) {
+    stopDelivery();
+    leaveBoardFully();
+    throw err;
+  }
   record({ action: 'started' });
   return {
     adapter,
@@ -117,7 +166,14 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
       chain = causalChain;
       await adapter.send(text);
     },
+    inject(text, causalChain = []) {
+      // A superset of the causes is safe: more taint, never less.
+      chain = [...new Set([...chain, ...causalChain])].slice(-64);
+      adapter.inject(text);
+    },
     async stop() {
+      stopDelivery();
+      leaveBoardFully();
       await adapter.stop();
       daemon.policy.endSession(policySession);
       record({ action: 'stopped' });

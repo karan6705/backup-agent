@@ -92,7 +92,8 @@ export function roomScript(room = ROOM) {
     { ...byCoordinator, type: 'task', payload: { action: 'created', task_id: taskA, agent: 'codex' } },
     { ...byCoordinator, type: 'task', payload: { action: 'created', task_id: taskB, agent: 'grok' } },
     { ...byCoordinator, type: 'agent', payload: { action: 'started', agent: 'codex', engine: 'codex' } },
-    { ...byAgent('codex'), type: 'task', payload: { action: 'claimed', task_id: taskA, agent: 'codex' } },
+    { ...byAgent('codex'), type: 'task', payload: { action: 'claim_requested', task_id: taskA, agent: 'codex' } },
+    { ...byCoordinator, type: 'task', payload: { action: 'claimed', task_id: taskA, agent: 'codex' } },
     { ...byCoordinator, type: 'worktree', payload: { action: 'allocated', ...worktree } },
     { ...byCoordinator, type: 'worktree', payload: { action: 'created', ...worktree } },
     {
@@ -162,7 +163,8 @@ export function roomScript(room = ROOM) {
       type: 'agent',
       payload: { action: 'turn_completed', agent: 'codex', engine: 'codex', usage: { input: 800, output: 150, cost_usd: 0.007 } },
     },
-    { ...byAgent('codex'), type: 'task', payload: { action: 'done', task_id: taskA, agent: 'codex', summary: 'added GET /api/todos' } },
+    { ...byAgent('codex'), type: 'task', payload: { action: 'done_reported', task_id: taskA, agent: 'codex', summary: 'added GET /api/todos' } },
+    { ...byCoordinator, type: 'task', payload: { action: 'done', task_id: taskA, agent: 'codex', summary: 'added GET /api/todos' } },
     {
       ...byCoordinator,
       type: 'lease',

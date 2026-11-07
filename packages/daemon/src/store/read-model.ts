@@ -3,18 +3,37 @@
  * so nothing here can change a table.
  */
 
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq, gt, ne, or } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { approvals, leases, tasks, worktrees } from './schema.js';
+import { approvals, leases, messages, tasks, worktrees } from './schema.js';
 
 export type TaskRow = typeof tasks.$inferSelect;
 export type LeaseRow = typeof leases.$inferSelect;
 export type WorktreeRow = typeof worktrees.$inferSelect;
 export type ApprovalRow = typeof approvals.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;
 
 export function createReadModel(orm: BetterSQLite3Database<Record<string, never>>) {
   return {
     task: (taskId: string): TaskRow | undefined => orm.select().from(tasks).where(eq(tasks.taskId, taskId)).get(),
+
+    tasksInRoom: (roomId: string): TaskRow[] => orm.select().from(tasks).where(eq(tasks.roomId, roomId)).all(),
+
+    /** Messages to `agent` (or to everyone, from someone else) after `afterSeq`, oldest first. */
+    inbox: (roomId: string, agent: string, afterSeq: number, limit: number): MessageRow[] =>
+      orm
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.roomId, roomId),
+            gt(messages.seq, afterSeq),
+            or(eq(messages.toId, agent), and(eq(messages.toId, 'all'), ne(messages.fromId, agent))),
+          ),
+        )
+        .orderBy(asc(messages.seq))
+        .limit(limit)
+        .all(),
 
     /** One room's leases, or every room's. */
     leases: (roomId?: string): LeaseRow[] =>

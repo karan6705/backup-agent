@@ -9,6 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { claudeRoom, runCleanup } from './claude-harness.js';
+import { ROOM } from './fixtures.js';
 
 afterEach(runCleanup);
 
@@ -45,5 +46,16 @@ describe('the real claude', () => {
     await turn('Use the Bash tool to run exactly: ls');
     expect(decisions().some((d) => d.rule_id === 'read-only-shell' && d.outcome === 'allow')).toBe(true);
     expect(errors).toEqual([]);
+  }, 180_000);
+
+  it('uses the Team Board through the real MCP shim, with only our server listed', async () => {
+    const { daemon, agent, turn, decisions } = await claudeRoom({ claudeBin: 'claude' });
+    const errors: string[] = [];
+    agent.adapter.onEvent((e) => e.type === 'error' && errors.push(e.message));
+    await turn('Use the team-board list_tasks tool once and reply with what it returned. Do nothing else.');
+    expect(errors).toEqual([]);
+    const request = daemon.store.events(ROOM).find((e) => e.type === 'tool_request' && e.payload.tool === 'mcp__team-board__list_tasks');
+    expect(request).toBeTruthy();
+    expect(decisions().some((d) => d.rule_id === 'board-tool' && d.outcome === 'allow')).toBe(true);
   }, 180_000);
 });

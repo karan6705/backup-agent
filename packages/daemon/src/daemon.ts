@@ -7,6 +7,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { HookServer } from '@agent-rooms/adapters';
+import { BoardServer } from '@agent-rooms/team-board-mcp';
+import { BoardService } from './board/board-service.js';
 import { inspectClaudeManagedSettings } from './agents/claude-managed.js';
 import { createLogger, type Logger } from './logger.js';
 import { ApprovalService, type ApprovalPrompt } from './policy/approvals.js';
@@ -40,6 +42,9 @@ export interface Daemon {
   readonly policy: PolicyEngine;
   /** Where Claude Code's PreToolUse hooks ask the policy engine. */
   readonly hooks: HookServer;
+  /** The Team Board: its rules, and the socket agents' MCP shims call. */
+  readonly board: BoardService;
+  readonly boardServer: BoardServer;
   stop(): void;
 }
 
@@ -86,6 +91,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       });
     }
     const hooks = await HookServer.listen({ dir: path.join(dataDir, 'run') });
+    const board = new BoardService({ store, leases, approvals, ...(options.now ? { now: options.now } : {}) });
+    const boardServer = await BoardServer.listen({ dir: path.join(dataDir, 'run'), handler: board.handle });
     return {
       dataDir,
       store,
@@ -94,8 +101,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       approvals,
       policy,
       hooks,
+      board,
+      boardServer,
       stop: () => {
         void hooks.close();
+        void boardServer.close();
         store.close();
       },
     };

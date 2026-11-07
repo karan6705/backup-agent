@@ -26,6 +26,7 @@ export const CATEGORIES = [
   'merge',
   'push',
   'mcp',
+  'board',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 

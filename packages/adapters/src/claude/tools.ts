@@ -4,7 +4,7 @@
  * `other_tool`, which the policy never allows automatically.
  */
 
-import type { ToolAction } from '@agent-rooms/protocol';
+import { TEAM_BOARD_SERVER, type ToolAction } from '@agent-rooms/protocol';
 
 /** The built-in tools a session gets (`--tools`). Everything else is absent. */
 export const CLAUDE_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'Glob', 'Grep', 'WebFetch'] as const;
@@ -54,7 +54,8 @@ export function mapClaudeToolCall(tool: string, input: unknown, cwd?: string): T
     }
     default: {
       const m = MCP_TOOL.exec(tool);
-      return m ? { kind: 'mcp', server: m[1]!, tool: m[2]! } : unknown;
+      if (!m) return unknown;
+      return m[1] === TEAM_BOARD_SERVER ? { kind: 'board', tool: m[2]! } : { kind: 'mcp', server: m[1]!, tool: m[2]! };
     }
   }
 }

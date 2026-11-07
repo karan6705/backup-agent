@@ -36,7 +36,11 @@
         "@agent-rooms/adapters#test",
         "@agent-rooms/adapters#lint",
         "@agent-rooms/adapters#typecheck",
-        "@agent-rooms/adapters#build"
+        "@agent-rooms/adapters#build",
+        "@agent-rooms/team-board-mcp#test",
+        "@agent-rooms/team-board-mcp#lint",
+        "@agent-rooms/team-board-mcp#typecheck",
+        "@agent-rooms/team-board-mcp#build"
       ]
     }
   }
