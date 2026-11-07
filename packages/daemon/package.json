@@ -17,7 +17,8 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "test:live": "vitest run --config vitest.live.config.ts"
   },
   "dependencies": {
     "@agent-rooms/adapters": "workspace:*",

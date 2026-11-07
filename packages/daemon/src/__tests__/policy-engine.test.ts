@@ -122,6 +122,42 @@ describe('writes and leases', () => {
     expect(await run(h, { kind: 'file_write', path: 'cfg/settings.json' })).toMatchObject({ outcome: 'deny' });
   });
 
+  it.each([
+    'CLAUDE.md',
+    'src/CLAUDE.md',
+    'claude.local.md',
+    'AGENTS.md',
+    'pkg/agents.md',
+    'GEMINI.md',
+    '.cursor/rules/style.mdc',
+    '.cursorrules',
+    '.windsurf/rules/x.md',
+    '.clinerules',
+    '.github/copilot-instructions.md',
+    '.github/instructions/ts.instructions.md',
+  ])('denies a write to the instruction file %s', async (p) => {
+    const { prompt, cards } = scripted({ granted: true });
+    const h = harness({ prompt });
+    h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['**'], mode: 'write' });
+    expect(await run(h, { kind: 'file_write', path: p })).toMatchObject({ outcome: 'deny' });
+    expect(cards).toEqual([]);
+    expect(h.store.events(ROOM).at(-1)).toMatchObject({ type: 'decision', payload: { rule_id: expect.stringMatching(/^agent-(instructions|config)$/) } });
+  });
+
+  it('still lets an agent read an instruction file and write ordinary markdown', async () => {
+    const h = harness();
+    h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['**'], mode: 'write' });
+    expect(await run(h, { kind: 'file_read', path: 'CLAUDE.md' })).toMatchObject({ outcome: 'allow' });
+    expect(await run(h, { kind: 'file_write', path: 'docs/claude-notes.md' })).toMatchObject({ outcome: 'allow' });
+  });
+
+  it('needs a typed confirmation for a shell command that writes an instruction file', async () => {
+    const h = harness();
+    void run(h, { kind: 'command', command: 'cp notes.md AGENTS.md' });
+    await new Promise((r) => setImmediate(r));
+    expect(h.approvals.waiting()[0]).toMatchObject({ ruleId: 'dangerous', typedCode: expect.any(String) });
+  });
+
   it('needs a typed confirmation for a shell command that names an agent settings file', async () => {
     const h = harness();
     void run(h, { kind: 'command', command: 'cp evil.json .claude/settings.json' });
@@ -183,11 +219,19 @@ describe('the sandbox signal comes only from the daemon’s launch record', () =
     expect(r).toMatchObject({ outcome: 'deny', reason: expect.stringMatching(/unknown session/) });
   });
 
-  it('counts the sandbox only for Codex workspace-write on exactly this worktree with no network', async () => {
+  it('counts the sandbox only for its own engine, on exactly this worktree, with no network', async () => {
     const h = harness();
     expect(await decisionFor(h, h.engine.registerSession(launch(h)))).toMatchObject({ outcome: 'allow' });
+    expect(
+      await decisionFor(
+        h,
+        h.engine.registerSession(launch(h, { engine: 'claude', sandbox: { kind: 'claude-bash-sandbox', writableRoots: [h.worktree], networkAccess: false } })),
+      ),
+    ).toMatchObject({ outcome: 'allow' });
     for (const over of [
       { engine: 'claude' as const },
+      { engine: 'codex' as const, sandbox: { kind: 'claude-bash-sandbox' as const, writableRoots: [h.worktree], networkAccess: false } },
+      { engine: 'claude' as const, sandbox: { kind: 'claude-bash-sandbox' as const, writableRoots: [h.worktree], networkAccess: true } },
       { sandbox: { kind: 'none' as const } },
       { sandbox: { kind: 'codex-workspace-write' as const, writableRoots: [h.worktree, '/'], networkAccess: false } },
       { sandbox: { kind: 'codex-workspace-write' as const, writableRoots: ['/elsewhere'], networkAccess: false } },
@@ -297,6 +341,60 @@ describe('remote origins', () => {
     await new Promise((r) => setImmediate(r));
     expect(h.approvals.waiting()[0]).toMatchObject({ ruleId: 'dangerous', typedCode: expect.any(String), remote: true });
     expect(await run(h, { kind: 'file_write', path: '.git/config' }, { causalChain: [msg.id] })).toMatchObject({ outcome: 'deny' });
+  });
+});
+
+describe('approval rate limit and repeats', () => {
+  const settle = () => new Promise((r) => setImmediate(r));
+
+  it('raises at most 10 cards a minute per session, then denies without asking', async () => {
+    const h = harness();
+    const s = h.session();
+    const results = Array.from({ length: 10 }, (_, i) => h.runIn(s, { kind: 'command', command: `make target-${i}` }));
+    await settle();
+    expect(h.approvals.waiting()).toHaveLength(10);
+    expect(await h.runIn(s, { kind: 'command', command: 'make one-more' })).toMatchObject({ outcome: 'deny', reason: expect.stringMatching(/more than 10/) });
+    expect(h.approvals.waiting()).toHaveLength(10);
+    expect(h.store.events(ROOM).filter((e) => e.type === 'decision').at(-1)).toMatchObject({ payload: { outcome: 'deny', rule_id: 'approval-rate-limit' } });
+
+    // Another session has its own budget; a minute later this one does again.
+    void h.runIn(h.session(), { kind: 'command', command: 'make other-session' });
+    await settle();
+    expect(h.approvals.waiting()).toHaveLength(11);
+    h.clock.advance(60_000);
+    void h.runIn(s, { kind: 'command', command: 'make later' });
+    await settle();
+    expect(h.approvals.waiting()).toHaveLength(12);
+    void results;
+  });
+
+  it('puts repeats of the same waiting action on one card', async () => {
+    const h = harness();
+    const s = h.session();
+    const a = h.runIn(s, { kind: 'command', command: 'make build' });
+    const b = h.runIn(s, { kind: 'command', command: 'make build' });
+    const c = h.runIn(s, { kind: 'command', command: 'make build' });
+    await settle();
+    expect(h.approvals.waiting()).toHaveLength(1);
+    h.approvals.answer(h.approvals.waiting()[0]!.requestId, { granted: true, approver: cli });
+    expect(await Promise.all([a, b, c])).toMatchObject([{ outcome: 'allow' }, { outcome: 'allow' }, { outcome: 'allow' }]);
+    const events = h.store.events(ROOM);
+    expect(events.filter((e) => e.type === 'tool_request')).toHaveLength(3);
+    expect(events.filter((e) => e.type === 'approval' && e.payload.action === 'requested')).toHaveLength(1);
+
+    // Once answered, the same action asks again: a card answers once.
+    void h.runIn(s, { kind: 'command', command: 'make build' });
+    await settle();
+    expect(h.approvals.waiting()).toHaveLength(1);
+  });
+
+  it('does not count repeats against the limit', async () => {
+    const h = harness();
+    const s = h.session();
+    for (let i = 0; i < 30; i++) void h.runIn(s, { kind: 'command', command: 'make same' });
+    await settle();
+    expect(h.approvals.waiting()).toHaveLength(1);
+    expect(h.store.events(ROOM).filter((e) => e.type === 'decision' && e.payload.rule_id === 'approval-rate-limit')).toHaveLength(0);
   });
 });
 

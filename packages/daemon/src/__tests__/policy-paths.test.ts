@@ -144,6 +144,9 @@ describe('merge flags', () => {
       { path: 'pkg/package.json', before: '{"scripts":{"a":"b"}}', after: '{"scripts":{"a":"b"},"version":"2.0.0"}' },
       { path: 'broken/package.json', before: '{', after: '{}' },
       { path: 'src/index.ts' },
+      { path: 'CLAUDE.md' },
+      { path: 'pkg/AGENTS.md' },
+      { path: '.cursor/rules/x.mdc' },
     ]);
     expect(flags.map((f) => f.path)).toEqual([
       '.gitattributes',
@@ -153,6 +156,9 @@ describe('merge flags', () => {
       '.gitlab-ci.yml',
       'package.json',
       'broken/package.json',
+      'CLAUDE.md',
+      'pkg/AGENTS.md',
+      '.cursor/rules/x.mdc',
     ]);
   });
 });

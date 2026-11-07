@@ -26,6 +26,10 @@ export interface ClaudeAgentOptions {
   /** MCP config JSON (the Team Board), when there is one. */
   mcpConfig?: string;
   trust?: Trust;
+  /** Claude Code's bash sandbox (worktree-only writes, no network). Default on. */
+  sandbox?: boolean;
+  /** The daemon's instructions for the agent, passed with --append-system-prompt. */
+  instructions?: string;
   /** Tests: a stand-in claude and the hook client run from source. */
   claudeBin?: string;
   hookCommand?: string;
@@ -50,8 +54,11 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
     engine: 'claude',
     worktree,
     trust: options.trust ?? 'own',
-    // Claude runs without a vendor sandbox in this setup, so test runners stay asks.
-    sandbox: { kind: 'none' },
+    // Recorded from this launch config, never from anything the agent reports.
+    sandbox:
+      options.sandbox === false
+        ? { kind: 'none' }
+        : { kind: 'claude-bash-sandbox', writableRoots: [worktree], networkAccess: false },
   });
   let chain: string[] = [];
 
@@ -60,6 +67,8 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
     name: options.agent,
     cwd: worktree,
     mode: options.mode,
+    sandbox: options.sandbox !== false,
+    ...(options.instructions ? { instructions: options.instructions } : {}),
     ...(options.model ? { model: options.model } : {}),
     ...(options.mcpConfig ? { mcpConfig: options.mcpConfig } : {}),
     ...(options.claudeBin ? { claudeBin: options.claudeBin } : {}),

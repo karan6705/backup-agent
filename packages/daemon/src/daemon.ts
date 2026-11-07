@@ -7,6 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { HookServer } from '@agent-rooms/adapters';
+import { inspectClaudeManagedSettings } from './agents/claude-managed.js';
 import { createLogger, type Logger } from './logger.js';
 import { ApprovalService, type ApprovalPrompt } from './policy/approvals.js';
 import { PolicyEngine } from './policy/engine.js';
@@ -26,6 +27,8 @@ export interface DaemonOptions {
   policyFile?: string;
   /** Where approval cards go, e.g. createCliPrompt. */
   prompt?: ApprovalPrompt;
+  /** Claude Code's managed settings folder and MDM profile folders. Tests only; defaults per OS. */
+  claudeManaged?: { dir?: string; profileDirs?: string[] };
 }
 
 export interface Daemon {
@@ -71,6 +74,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const cleanup = await worktrees.reconcile();
     logger.info('startup cleanup', { expiredLeases, expiredApprovals, removed: cleanup.removed, skipped: cleanup.skipped });
     for (const failure of cleanup.failed) logger.warn('could not remove an orphaned worktree', failure);
+
+    const managed = options.claudeManaged
+      ? inspectClaudeManagedSettings(options.claudeManaged.dir, options.claudeManaged.profileDirs ?? [])
+      : inspectClaudeManagedSettings();
+    if (managed.findings.length > 0 || managed.unreadable.length > 0 || managed.profiles.length > 0) {
+      logger.warn('Claude Code managed settings outrank the daemon and set keys that affect agent safety; review them before running Claude agents', {
+        findings: managed.findings,
+        unreadable: managed.unreadable,
+        profilesNotInspected: managed.profiles,
+      });
+    }
     const hooks = await HookServer.listen({ dir: path.join(dataDir, 'run') });
     return {
       dataDir,

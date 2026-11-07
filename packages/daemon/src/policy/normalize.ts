@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import { canonicalJson, type ActionClass, type ToolAction } from '@agent-rooms/protocol';
 import type { LeaseManager } from '../worktrees/leases.js';
 import { analyzeCommand, DANGEROUS_FLAGS, type CommandAnalysis } from './commands.js';
-import { isAgentConfigPath, isCredentialPath, isSecretFile, resolvePath } from './paths.js';
+import { isAgentConfigPath, isAgentInstructionPath, isCredentialPath, isSecretFile, resolvePath } from './paths.js';
 import type { Category, Policy, Trust } from './rules.js';
 
 export interface PolicyContext {
@@ -115,6 +115,9 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
       if (touched.some((p) => isAgentConfigPath(p, worktree, env.home))) {
         return result('dangerous', 'command names an agent settings file (.claude, .mcp.json and the like)');
       }
+      if (touched.some((p) => isAgentInstructionPath(p, worktree))) {
+        return result('dangerous', 'command names an agent instruction file (CLAUDE.md, AGENTS.md and the like)');
+      }
       if (a.kind === 'push') return result('push', 'push, publish or deploy', 'push');
       const secretFile = touched.some((p) => {
         const rel = isInside(p, worktree) ? path.relative(worktree, p).split(path.sep).join('/') : undefined;
@@ -162,6 +165,11 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
       if (protectedReal(v.real)) return result('forbidden', 'the daemon data folder is off limits', { guard: 'daemon-data' });
       if (write && isAgentConfigPath(v.real, worktree, env.home)) {
         return result('forbidden', 'agents never change agent settings (.claude, .mcp.json and the like)', { guard: 'agent-config' });
+      }
+      if (write && isAgentInstructionPath(v.real, worktree)) {
+        return result('forbidden', 'agents never write instruction files (CLAUDE.md, AGENTS.md and the like)', {
+          guard: 'agent-instructions',
+        });
       }
       if (isCredentialPath(v.real, env.home)) return result('dangerous', 'a credential file', { actionClass: 'secret' });
       if (v.inside && v.relative && isSecretFile(v.relative, env.policy.secretFiles, env.policy.publicFiles)) {

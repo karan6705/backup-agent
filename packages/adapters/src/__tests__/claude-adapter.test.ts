@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ClaudeAdapter } from '../claude/adapter.js';
 import { HookServer } from '../claude/hook-server.js';
-import { HOOK_TIMEOUT_SECONDS } from '../claude/launch.js';
+import { HOOK_TIMEOUT_SECONDS, claudeSandboxSettings } from '../claude/launch.js';
 import type { AdapterEvent, PermissionCall } from '../adapter.js';
 import { shortTempDir } from './helpers.js';
 
@@ -74,6 +74,8 @@ describe('launch', () => {
     const settings = JSON.parse(value('--settings')!) as Record<string, unknown>;
     expect(settings).toEqual({
       disableAllHooks: false,
+      disableClaudeAiConnectors: true,
+      sandbox: claudeSandboxSettings(),
       hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: TEST_HOOK_COMMAND, timeout: HOOK_TIMEOUT_SECONDS, onFailure: 'block' }] }] },
     });
     expect(HOOK_TIMEOUT_SECONDS).toBeGreaterThan(15 * 60);
@@ -147,5 +149,58 @@ describe('turns', () => {
     await turnEnd();
     const echoes = events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text);
     expect(echoes.join('')).toContain('echo: from codex: the API is at /api/todos\n\nfrom grok: tests are in test/');
+  });
+});
+
+describe('MCP servers', () => {
+  it('always launches with --strict-mcp-config and claude.ai connectors disabled', async () => {
+    const { launched } = await setup(async () => ({ allow: false, reason: 'x' }));
+    const { argv } = launched();
+    expect(argv).toContain('--strict-mcp-config');
+    const settings = JSON.parse(argv[argv.indexOf('--settings') + 1]!) as Record<string, unknown>;
+    expect(settings.disableClaudeAiConnectors).toBe(true);
+  });
+
+  it('ends the session when it lists any MCP server besides ours', async () => {
+    const base = shortTempDir();
+    const worktree = path.join(base, 'wt');
+    fs.mkdirSync(worktree);
+    fs.writeFileSync(path.join(base, 'fake-claude-knobs.json'), JSON.stringify({ extraMcpServers: ['claude.ai Gmail'] }));
+    const server = await HookServer.listen({ dir: path.join(base, 'run') });
+    cleanup.push(() => server.close());
+    const adapter = new ClaudeAdapter({
+      server,
+      name: 'mcp-test',
+      cwd: worktree,
+      mode: 'manual',
+      claudeBin: FAKE_CLAUDE,
+      hookCommand: TEST_HOOK_COMMAND,
+      mcpConfig: JSON.stringify({ mcpServers: { 'team-board': { command: 'node', args: ['x'] } } }),
+    });
+    cleanup.push(() => adapter.stop());
+    const errors: string[] = [];
+    adapter.onEvent((e) => e.type === 'error' && errors.push(e.message));
+    await expect(adapter.start()).rejects.toThrow(/claude\.ai Gmail/);
+    await expect(adapter.send('hi')).rejects.toThrow(/MCP servers/);
+    expect(errors[0]).toMatch(/claude\.ai Gmail/);
+  });
+
+  it('accepts a session that lists only ours', async () => {
+    const base = shortTempDir();
+    const worktree = path.join(base, 'wt');
+    fs.mkdirSync(worktree);
+    const server = await HookServer.listen({ dir: path.join(base, 'run') });
+    cleanup.push(() => server.close());
+    const adapter = new ClaudeAdapter({
+      server,
+      name: 'mcp-ok',
+      cwd: worktree,
+      mode: 'manual',
+      claudeBin: FAKE_CLAUDE,
+      hookCommand: TEST_HOOK_COMMAND,
+      mcpConfig: JSON.stringify({ mcpServers: { 'team-board': { command: 'node', args: ['x'] } } }),
+    });
+    cleanup.push(() => adapter.stop());
+    await expect(adapter.start()).resolves.toBeUndefined();
   });
 });

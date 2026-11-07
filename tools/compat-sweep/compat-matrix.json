@@ -20,7 +20,8 @@
       "--bare": "forbidden: skips hooks (help text); sets CLAUDE_CODE_SIMPLE=1",
       "--safe-mode": "forbidden: disables hooks (help text); sets CLAUDE_CODE_SAFE_MODE=1",
       "--dangerously-skip-permissions --allow-dangerously-skip-permissions": "forbidden (rule 8)",
-      "--permission-mode bypassPermissions|auto": "forbidden (rule 8)"
+      "--permission-mode bypassPermissions|auto": "forbidden (rule 8)",
+      "--append-system-prompt": "used for daemon instructions; never an instruction file in the worktree"
     },
     "hooks": {
       "PreToolUse stdin": "verified keys: cwd, effort, hook_event_name, permission_mode, prompt_id, session_id, tool_input, tool_name, tool_use_id, transcript_path",
@@ -41,9 +42,16 @@
       "user input": "verified: {type:\"user\", uuid, message:{role:\"user\", content:[{type:\"text\", text}]}}",
       "result": "verified: {type:\"result\", subtype, is_error, result, user_message_uuids, stop_reason, terminal_reason, num_turns, total_cost_usd, permission_denials, session_id}",
       "interrupt": "verified: send {type:\"control_request\", request_id, request:{subtype:\"interrupt\"}}; reply {type:\"control_response\", response:{subtype:\"success\", request_id, response:{still_queued:[]}}}; the turn ends with subtype error_during_execution, terminal_reason aborted_streaming",
-      "system init": "verified: {type:\"system\", subtype:\"init\", cwd, tools, permissionMode, model, claude_code_version, apiKeySource, mcp_servers}"
+      "system init": "verified: {type:\"system\", subtype:\"init\", cwd, tools, permissionMode, model, claude_code_version, apiKeySource, mcp_servers}",
+      "system init timing": "verified: sent when a turn starts (after the first user message, and again each turn), not at launch; lists mcp_servers"
     },
-    "auth": "Phase 0 uses the owner's own `claude` login. apiKeySource reported \"none\" (subscription login). Login depends on HOME, so the child keeps the real HOME."
+    "auth": "Phase 0 uses the owner's own `claude` login. apiKeySource reported \"none\" (subscription login). Login depends on HOME, so the child keeps the real HOME.",
+    "settings": {
+      "disableClaudeAiConnectors": "docs: true is honored from any scope; set in --settings as a second guard behind --strict-mcp-config",
+      "sandbox": "verified (macOS Seatbelt): {enabled, failIfUnavailable, allowUnsandboxedCommands:false, autoAllowBashIfSandboxed:false, network:{allowedDomains:[], strictAllowlist:true}, filesystem:{denyWrite:[/tmp/claude-<uid>, /private/tmp/claude-<uid>]}} leaves only the working folder writable (home, /tmp and the per-user temp denied) and blocks network (reported in <sandbox_violations>); the PreToolUse hook still runs first. Without the denyWrite, TMPDIR inside the sandbox is /tmp/claude-<uid> and writable.",
+      "managed settings": "docs: /Library/Application Support/ClaudeCode (macOS), /etc/claude-code (Linux), C:\\\\Program Files\\\\ClaudeCode (Windows): managed-settings.json, managed-settings.d/*.json, managed-mcp.json; outrank --settings",
+      "settings reload": "docs: user, project, local and managed files are watched and reloaded mid-session"
+    }
   },
   "codex": {
     "version": "0.165.0",

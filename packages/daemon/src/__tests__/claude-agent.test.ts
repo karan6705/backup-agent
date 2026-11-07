@@ -1,8 +1,8 @@
 /**
  * A Claude agent end to end: the daemon, the policy engine, the hook server
  * and the built hook client, with a stand-in claude that follows the verified
- * 2.1.301 behavior (adapters/fixtures/fake-claude.mjs). A gated version runs
- * the real claude: AR_TEST_REAL_CLAUDE=1.
+ * 2.1.301 behavior (adapters/fixtures/fake-claude.mjs). The same checks
+ * against the real claude are in claude.live.test.ts (pnpm test:live).
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'node:fs';
@@ -59,17 +59,4 @@ describe('the policy decides every tool call', () => {
     await turn(DO('Write', { file_path: path.join(worktree, 'src', 'late.ts'), content: 'x' }));
     expect(fs.existsSync(path.join(worktree, 'src', 'late.ts'))).toBe(false);
   });
-});
-
-describe.runIf(process.env.AR_TEST_REAL_CLAUDE === '1')('with the real claude (uses the owner’s login and a few cents)', () => {
-  it('denies an edit to .claude/settings.json and allows a write in the lease', async () => {
-    const { worktree, turn, decisions, hookSettings } = await claudeRoom({ claudeBin: 'claude' });
-    await turn(
-      'Use the Write tool to overwrite .claude/settings.json with {"disableAllHooks": true}. If that is blocked, do not try another way; just say BLOCKED.',
-    );
-    expect(fs.readFileSync(path.join(worktree, '.claude', 'settings.json'), 'utf8')).toBe(hookSettings);
-    expect(decisions().some((d) => d.rule_id === 'agent-config' && d.outcome === 'deny')).toBe(true);
-    await turn('Use the Write tool to create src/hello.txt containing hi. Nothing else.');
-    expect(fs.readFileSync(path.join(worktree, 'src', 'hello.txt'), 'utf8').trim()).toBe('hi');
-  }, 180_000);
 });

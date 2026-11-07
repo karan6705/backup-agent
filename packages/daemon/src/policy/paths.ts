@@ -171,6 +171,38 @@ export function isAgentConfigPath(real: string, worktree: string, home: string):
   return false;
 }
 
+/**
+ * Files agent CLIs read as standing instructions. An agent that could write
+ * one could plant instructions for the next agent (or its own next session),
+ * so writes are always denied anywhere in the worktree, the daemon passes its
+ * instructions on the command line instead, and merges flag any change to
+ * them.
+ */
+const INSTRUCTION_FILES = new Set([
+  'claude.md',
+  'claude.local.md',
+  'agents.md',
+  'agents.override.md',
+  'gemini.md',
+  'copilot-instructions.md',
+  '.cursorrules',
+  '.windsurfrules',
+  '.clinerules',
+  '.goosehints',
+]);
+const INSTRUCTION_DIRS = ['.cursor/rules', '.windsurf/rules', '.clinerules', '.github/instructions', '.roo/rules', '.kiro/steering'];
+
+/** True for an instruction file, given a path relative to the worktree with `/` separators. */
+export function isInstructionFile(relative: string): boolean {
+  const lower = relative.toLowerCase();
+  const name = lower.split('/').at(-1) ?? '';
+  return INSTRUCTION_FILES.has(name) || INSTRUCTION_DIRS.some((d) => lower === d || lower.startsWith(`${d}/`) || lower.includes(`/${d}/`));
+}
+
+export function isAgentInstructionPath(real: string, worktree: string): boolean {
+  return isInside(real, worktree) && isInstructionFile(path.relative(worktree, real).split(path.sep).join('/'));
+}
+
 /** A secret inside the worktree, such as `.env`, by the policy's globs. */
 export function isSecretFile(relative: string, secretGlobs: string[], publicGlobs: string[]): boolean {
   return secretGlobs.some((g) => globMatches(g, relative)) && !publicGlobs.some((g) => globMatches(g, relative));
@@ -218,6 +250,9 @@ export function mergeFlags(changes: ChangedFile[]): MergeFlag[] {
     // Compare with dot-matching off and letters folded, so `.GitHub/Workflows/x.yml` is caught too.
     const lower = change.path.toLowerCase();
     if (name === '.gitattributes') flags.push({ path: change.path, reason: '.gitattributes can attach filter and diff drivers' });
+    if (isInstructionFile(change.path)) {
+      flags.push({ path: change.path, reason: 'agent instruction file: every agent reads it as standing instructions' });
+    }
     if (CI_FILES.some((g) => globMatches(g.toLowerCase(), lower) || lower === g.toLowerCase())) {
       flags.push({ path: change.path, reason: 'CI workflow: runs with the repository secrets' });
     }

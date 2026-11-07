@@ -3,6 +3,17 @@
 Work that is decided but waiting for a later step. Each item names the test
 that will fail or must be un-skipped when it is done.
 
+## BLOCKER before any Windows build: named-pipe permissions
+
+- **What:** on Windows the hook server (and the Team Board) listen on a named
+  pipe. Node cannot set an owner-only ACL on it, so another local user might
+  connect. Agents can only ask through these endpoints, never approve, but a
+  stranger must not be able to raise cards or read decisions either.
+- **Done when:** the pipe is created with an owner-only security descriptor
+  (or replaced by an AF_UNIX socket in an owner-only folder, which Windows 10+
+  supports), with a test run on Windows that a second user is refused.
+- **Added:** 2026-11-06. No Windows build ships until this is closed.
+
 ## Wire the merge check into the merge step
 
 - **What:** the integrator (Phase 1 merge queue) must call `mergeFlags()` from
@@ -41,15 +52,26 @@ that will fail or must be un-skipped when it is done.
   `disableAllHooks: false` in `--settings` (flag settings beat every file
   source; verified against a project file), hook deny beating allow rules
   (verified), and `onFailure: "block"` (verified).
-- **Windows:** the hook server listens on a named pipe, which Node cannot give
-  an owner-only ACL. Verify the default pipe ACL before shipping on Windows.
+- **Windows:** see the blocker at the top of this file.
 - **Managed settings** (`/Library/Application Support/ClaudeCode/managed-settings.json`
   and the like) can set `disableAllHooks` or `allowManagedHooksOnly` and
   outrank `--settings`. The adapter should refuse to start when a managed
   policy would drop our hook; check what `system/init` or `--debug-file`
   reveals about it.
-- **CLAUDE.md in a worktree** is still auto-loaded and agent-writable, so one
-  agent could plant instructions for the next. Decide whether to deny writes
-  to it or pass `--exclude-dynamic-system-prompt-sections` and our own prompt.
+- **Managed settings beyond the files:** startup reads the managed-settings
+  files and reports an MDM profile's presence, but does not parse the macOS
+  profile (`com.anthropic.claudecode`), the Windows registry (`HKLM`/`HKCU`
+  `SOFTWARE\Policies\ClaudeCode`), or server-managed settings from the
+  claude.ai console. Parse the profile with `plutil -convert json` and read
+  the registry before shipping those platforms to managed fleets.
+- **Bash sandbox (on by default, verified on macOS 2.1.301):** only the
+  worktree is writable (the per-user temp folder `/tmp/claude-<uid>` that
+  Claude points TMPDIR at is denied), no network, no unsandboxed retry, and
+  `failIfUnavailable` so Claude exits rather than run unsandboxed. Open:
+  (1) Linux needs bubblewrap and socat, and the per-user temp path there is
+  unverified; (2) test runners and package tools that need a temp folder will
+  fail inside it; consider a per-agent temp folder under the worktree that the
+  merge ignores; (3) the file tools (Write, Edit) are not sandboxed, only Bash;
+  the policy and leases cover those.
 - **API key mode** (Phase 1): the key comes from the keychain into this
   agent's environment only (`claudeEnv` drops every inherited key today).

@@ -24,8 +24,16 @@ const settings = JSON.parse(flag('--settings') ?? '{}');
 const hooks = settings.disableAllHooks ? [] : (settings.hooks?.PreToolUse ?? []).flatMap((m) => m.hooks ?? []);
 const sessionId = randomUUID();
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
-
-out({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), tools: (flag('--tools') ?? '').split(','), permissionMode: 'default', claude_code_version: '2.1.301-fake', mcp_servers: [] });
+// Test knobs, read from beside the working folder (the env allowlist drops variables).
+let knobs = {};
+try { knobs = JSON.parse(fs.readFileSync(`${process.cwd()}/../fake-claude-knobs.json`, 'utf8')); } catch {}
+const mcpConfig = flag('--mcp-config');
+const ours = mcpConfig ? Object.keys(JSON.parse(mcpConfig.trim().startsWith('{') ? mcpConfig : fs.readFileSync(mcpConfig, 'utf8')).mcpServers ?? {}) : [];
+// What the real CLI would list: our servers, plus the owner's connectors unless --strict-mcp-config.
+const servers = [...ours, ...(argv.includes('--strict-mcp-config') ? [] : ['claude.ai Gmail']), ...(knobs.extraMcpServers ?? [])];
+// The real CLI sends system/init when a turn starts; this one also sends it at launch, so start() is quick.
+const init = () => out({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), tools: (flag('--tools') ?? '').split(','), permissionMode: 'default', claude_code_version: '2.1.301-fake', mcp_servers: servers.map((name) => ({ name, status: 'connected' })) });
+init();
 
 function runHooks(tool, input, toolUseId) {
   const hookInput = { session_id: sessionId, prompt_id: randomUUID(), transcript_path: '/dev/null', cwd: process.cwd(), permission_mode: 'default', effort: 'medium', hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input, tool_use_id: toolUseId };
@@ -54,6 +62,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   if (msg.type !== 'user') return;
+  init();
   out({ ...msg, isReplay: true });
   const text = msg.message.content.map((c) => c.text ?? '').join('');
   const denials = [];

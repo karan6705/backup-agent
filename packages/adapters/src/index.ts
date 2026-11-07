@@ -1,4 +1,5 @@
 export * from './adapter.js';
+export { agentEnv } from './env.js';
 export { ClaudeAdapter, type ClaudeAdapterOptions, type ClaudeSessionLike } from './claude/adapter.js';
 export { HookServer, type HookServerOptions } from './claude/hook-server.js';
 export {
@@ -7,6 +8,7 @@ export {
   claudeEnv,
   claudeSessionConfig,
   claudeSettings,
+  claudeSandboxSettings,
   hookCommand,
   hookClientPath,
   type ClaudeLaunch,

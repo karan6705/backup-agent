@@ -21,7 +21,11 @@ export function mapClaudeToolCall(tool: string, input: unknown, cwd?: string): T
   const at = cwd ? { cwd } : {};
   switch (tool) {
     case 'Bash': {
-      // Verified: {command, description}
+      // Verified: {command, description}. A call asking to leave the sandbox is
+      // never the same action as a sandboxed one, so it is an unknown tool: an ask.
+      if ((input as Record<string, unknown> | null)?.dangerouslyDisableSandbox === true) {
+        return { kind: 'other_tool', tool: 'Bash (outside the sandbox)' };
+      }
       const command = field(input, 'command');
       return command ? { kind: 'command', command, ...at } : unknown;
     }

@@ -27,6 +27,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SessionConfig } from '@agent-rooms/engine';
 import { findUnsafePathChar } from '@agent-rooms/protocol';
+import { agentEnv } from '../env.js';
 import { HOOK_ENV } from './hook-protocol.js';
 import { CLAUDE_TOOLS } from './tools.js';
 
@@ -39,20 +40,31 @@ export const HOOK_CLIENT_TIMEOUT_MS = 16 * 60_000;
 
 export type ClaudeMode = 'plan' | 'manual' | 'acceptEdits' | 'dontAsk';
 
-/** Variables copied from the daemon's environment into Claude's. Everything else stays out. */
-const PASSED_THROUGH = new Set(['HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'TMPDIR', 'TMP', 'TEMP', 'TERM',
-  // Windows equivalents.
-  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'PATHEXT']);
-
 export function claudeEnv(hook: { endpoint: string; token: string }, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (value !== undefined && (PASSED_THROUGH.has(key) || key.startsWith('LC_'))) env[key] = value;
-  }
-  env[HOOK_ENV.endpoint] = hook.endpoint;
-  env[HOOK_ENV.token] = hook.token;
-  env[HOOK_ENV.timeoutMs] = String(HOOK_CLIENT_TIMEOUT_MS);
-  return env;
+  return agentEnv(
+    { [HOOK_ENV.endpoint]: hook.endpoint, [HOOK_ENV.token]: hook.token, [HOOK_ENV.timeoutMs]: String(HOOK_CLIENT_TIMEOUT_MS) },
+    source,
+  );
+}
+
+/**
+ * Claude Code's own bash sandbox (Seatbelt on macOS, bubblewrap on Linux),
+ * verified against 2.1.301 with this exact block: only the working folder is
+ * writable (the per-user temp folder Claude points TMPDIR at is denied too),
+ * no network, no unsandboxed retry, and Claude exits at startup rather than
+ * run unsandboxed when the sandbox cannot start.
+ */
+export function claudeSandboxSettings(uid: number | undefined = process.getuid?.()): Record<string, unknown> {
+  const perUserTemp = uid === undefined ? [] : [`/tmp/claude-${uid}`, `/private/tmp/claude-${uid}`];
+  return {
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    autoAllowBashIfSandboxed: false,
+    excludedCommands: [],
+    network: { allowedDomains: [], strictAllowlist: true },
+    filesystem: { denyWrite: perUserTemp },
+  };
 }
 
 /** The compiled hook client next to this file. */
@@ -72,9 +84,12 @@ export function hookCommand(node: string = process.execPath, client: string = ho
   return `'${node}' '${client}'`;
 }
 
-export function claudeSettings(command: string = hookCommand()): Record<string, unknown> {
+export function claudeSettings(command: string = hookCommand(), options: { sandbox?: boolean } = {}): Record<string, unknown> {
   return {
     disableAllHooks: false,
+    // Honored from any scope: a second guard, behind --strict-mcp-config, against the owner's claude.ai connectors.
+    disableClaudeAiConnectors: true,
+    ...(options.sandbox === false ? {} : { sandbox: claudeSandboxSettings() }),
     hooks: {
       PreToolUse: [
         { matcher: '*', hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS, onFailure: 'block' }] },
@@ -95,6 +110,14 @@ export interface ClaudeLaunch {
   mcpConfig?: string;
   /** The claude binary. Default: `claude` on the owner's PATH (never a bundled copy, rule 2). */
   claudeBin?: string;
+  /** Turn on Claude's bash sandbox (worktree-only writes, no network). Default true. */
+  sandbox?: boolean;
+  /**
+   * The daemon's instructions for this agent, passed with
+   * --append-system-prompt. Never written to a file in the worktree: agents
+   * may not write CLAUDE.md or any other instruction file.
+   */
+  instructions?: string;
   /** Where the hook command finds node and the client. Tests only. */
   hookCommand?: string;
   env?: NodeJS.ProcessEnv;
@@ -105,13 +128,22 @@ export function claudeSessionConfig(launch: ClaudeLaunch): SessionConfig {
     name: launch.name,
     cwd: launch.cwd,
     permissionMode: launch.mode,
-    settings: JSON.stringify(claudeSettings(launch.hookCommand ?? hookCommand())),
+    settings: JSON.stringify(claudeSettings(launch.hookCommand ?? hookCommand(), { sandbox: launch.sandbox !== false })),
     settingSources: [],
     strictMcpConfig: true,
     tools: [...CLAUDE_TOOLS],
     env: claudeEnv(launch.hook, launch.env),
     ...(launch.model ? { model: launch.model } : {}),
     ...(launch.mcpConfig ? { mcpConfig: launch.mcpConfig } : {}),
+    ...(launch.instructions ? { appendSystemPrompt: checkedInstructions(launch.instructions) } : {}),
   };
+}
+
+const MAX_INSTRUCTIONS = 32_768;
+
+function checkedInstructions(text: string): string {
+  if (text.length > MAX_INSTRUCTIONS) throw new Error(`instructions are longer than ${MAX_INSTRUCTIONS} characters`);
+  if (text.includes('\0')) throw new Error('instructions contain a NUL character');
+  return text;
 }
 

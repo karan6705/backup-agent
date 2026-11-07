@@ -13,6 +13,9 @@
  *   by its key.
  * - Every request and decision is an event; asks go to the approval service,
  *   which denies after 15 minutes.
+ * - At most APPROVAL_RATE.max new approval cards per session per minute;
+ *   beyond that an ask is denied without asking. A repeat of an action that
+ *   is already waiting on a card waits on that same card.
  */
 
 import * as os from 'node:os';
@@ -21,7 +24,10 @@ import { COORDINATOR } from '../coordinator/actor.js';
 import type { Logger } from '../logger.js';
 import type { EventStore } from '../store/event-store.js';
 import type { LeaseManager } from '../worktrees/leases.js';
-import type { ApprovalService } from './approvals.js';
+import type { ApprovalOutcome, ApprovalService } from './approvals.js';
+
+/** New approval cards one agent session may raise in a window. */
+export const APPROVAL_RATE = { max: 10, windowMs: 60_000 };
 import { normalize, type ActionInput, type NormalizedAction, type PolicyContext } from './normalize.js';
 import { OUTCOMES, type LoadedPolicy, type Outcome, type Rule, type Trust } from './rules.js';
 
@@ -97,19 +103,26 @@ export interface SessionLaunch {
   /** Real path of the agent's worktree. */
   worktree: string;
   trust: Trust;
-  sandbox: { kind: 'none' } | { kind: 'codex-workspace-write'; writableRoots: string[]; networkAccess: boolean };
+  sandbox:
+    | { kind: 'none' }
+    | { kind: 'codex-workspace-write'; writableRoots: string[]; networkAccess: boolean }
+    /** Claude Code's bash sandbox, launched with claudeSandboxSettings (adapters/claude/launch.ts). */
+    | { kind: 'claude-bash-sandbox'; writableRoots: string[]; networkAccess: boolean };
 }
 
 /**
- * The vendor sandbox counts as on only for a Codex session the daemon
- * launched with workspace-write confined to exactly this worktree and no
- * network.
+ * The vendor sandbox counts as on only when the daemon launched it confined
+ * to exactly this worktree with no network: Codex workspace-write, or Claude
+ * Code's bash sandbox, each on its own engine.
  */
 export function sandboxActive(launch: SessionLaunch): boolean {
   const s = launch.sandbox;
+  if (s.kind === 'none') return false;
+  const engineMatches =
+    (s.kind === 'codex-workspace-write' && launch.engine === 'codex') ||
+    (s.kind === 'claude-bash-sandbox' && launch.engine === 'claude');
   return (
-    launch.engine === 'codex' &&
-    s.kind === 'codex-workspace-write' &&
+    engineMatches &&
     s.writableRoots.length === 1 &&
     s.writableRoots[0] === launch.worktree &&
     !s.networkAccess
@@ -140,6 +153,7 @@ export interface PolicyEngineDeps {
   /** Folders no agent may touch, such as the daemon's data folder. */
   protectedDirs?: string[];
   logger?: Logger;
+  now?: () => Date;
 }
 
 const MAX_TEXT = 32_768;
@@ -147,6 +161,10 @@ const clip = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT - 3)}.
 
 export class PolicyEngine {
   private readonly sessions = new Map<string, SessionLaunch>();
+  /** When each session's recent approval cards were raised. */
+  private readonly cardTimes = new Map<string, number[]>();
+  /** Cards still waiting, by session and action key: a repeat waits on the same card. */
+  private readonly waiting = new Map<string, { requestId: string; outcome: Promise<ApprovalOutcome> }>();
 
   constructor(private readonly deps: PolicyEngineDeps) {}
 
@@ -159,6 +177,7 @@ export class PolicyEngine {
 
   endSession(id: string): void {
     this.sessions.delete(id);
+    this.cardTimes.delete(id);
   }
 
   get policy(): LoadedPolicy {
@@ -233,7 +252,19 @@ export class PolicyEngine {
 
       const evaluation = evaluate(this.deps.policy, action, ctx.trust, toolRequest.taint);
       const grant = evaluation.roomGrantable ? store.read.roomGrant(ctx.roomId, action.key) : undefined;
-      const outcome: Outcome = grant ? 'allow' : evaluation.outcome;
+      let outcome: Outcome = grant ? 'allow' : evaluation.outcome;
+
+      // Asks: share a card already waiting for this exact action, else respect the rate limit.
+      const asking = outcome === 'ask' || outcome === 'ask_typed';
+      const waitKey = `${req.session}\u0000${action.key}\u0000${outcome}`;
+      const same = asking ? this.waiting.get(waitKey) : undefined;
+      if (asking && !same && !this.takeCardSlot(req.session)) {
+        outcome = 'deny';
+        evaluation.ruleId = 'approval-rate-limit';
+        evaluation.reason = `more than ${APPROVAL_RATE.max} approval requests in a minute from this agent; denied without asking`;
+      } else if (same) {
+        evaluation.reason = `${evaluation.reason}; same as request ${same.requestId}, which is waiting for an answer`;
+      }
       const decision = store.append({
         room_id: ctx.roomId,
         type: 'decision',
@@ -254,8 +285,12 @@ export class PolicyEngine {
 
       if (outcome === 'allow') return { requestId, outcome: 'allow', scope: grant ? 'room' : 'once' };
       if (outcome === 'deny') return deny(evaluation.reason);
+      if (same) {
+        const shared = await same.outcome;
+        return shared.granted ? { requestId, outcome: 'allow', scope: shared.scope } : deny(shared.reason);
+      }
 
-      const answer = await this.deps.approvals.request({
+      const pending = this.deps.approvals.request({
         requestId,
         roomId: ctx.roomId,
         agent: ctx.agent,
@@ -270,11 +305,31 @@ export class PolicyEngine {
         typed: outcome === 'ask_typed',
         causalChain: [decision.id],
       });
+      this.waiting.set(waitKey, { requestId, outcome: pending });
+      let answer: ApprovalOutcome;
+      try {
+        answer = await pending;
+      } finally {
+        this.waiting.delete(waitKey);
+      }
       return answer.granted ? { requestId, outcome: 'allow', scope: answer.scope } : deny(answer.reason);
     } catch (err) {
       this.deps.logger?.error('policy engine failed; denying', { requestId, error: (err as Error).message });
       return deny(`policy engine failed: ${(err as Error).message}`);
     }
+  }
+
+  /** Count one new card against the session's rate; false when the window is full. */
+  private takeCardSlot(session: string): boolean {
+    const now = (this.deps.now ?? (() => new Date()))().getTime();
+    const recent = (this.cardTimes.get(session) ?? []).filter((t) => now - t < APPROVAL_RATE.windowMs);
+    if (recent.length >= APPROVAL_RATE.max) {
+      this.cardTimes.set(session, recent);
+      return false;
+    }
+    recent.push(now);
+    this.cardTimes.set(session, recent);
+    return true;
   }
 
   /** The tool request's causal chain as events, oldest first, then the request itself. */

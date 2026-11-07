@@ -29,6 +29,9 @@ export interface Harness {
   ctx: (over?: Partial<PolicyContext>) => PolicyContext;
   /** Register a session the way the daemon would at launch, then authorize one action in it. */
   run: (action: ActionInput, over?: Partial<PolicyContext>) => Promise<AuthorizeResult>;
+  /** Register one session; then runIn() sends several requests through it. */
+  session: (over?: Partial<PolicyContext>) => string;
+  runIn: (session: string, action: ActionInput, causalChain?: string[]) => Promise<AuthorizeResult>;
   clock: { now: () => Date; advance: (ms: number) => void };
 }
 
@@ -51,6 +54,7 @@ export function harness(options: { policy?: LoadedPolicy; prompt?: ApprovalPromp
     policy: options.policy ?? loadPolicy(),
     home,
     protectedDirs: [fs.realpathSync(dataDir)],
+    now: clock.now,
   });
   const ctx = (over: Partial<PolicyContext> = {}): PolicyContext => ({
     roomId: ROOM,
@@ -63,7 +67,7 @@ export function harness(options: { policy?: LoadedPolicy; prompt?: ApprovalPromp
     causalChain: [],
     ...over,
   });
-  const run = (action: ActionInput, over: Partial<PolicyContext> = {}) => {
+  const session = (over: Partial<PolicyContext> = {}) => {
     const c = ctx(over);
     const launch: SessionLaunch = {
       roomId: c.roomId,
@@ -74,8 +78,13 @@ export function harness(options: { policy?: LoadedPolicy; prompt?: ApprovalPromp
       trust: c.trust,
       sandbox: c.sandboxed ? { kind: 'codex-workspace-write', writableRoots: [c.worktree], networkAccess: false } : { kind: 'none' },
     };
-    const session = engine.registerSession(launch);
-    return engine.authorize({ session, origin: c.origin, causalChain: c.causalChain, action, vendor: { tool: 'Bash', ref: 'toolu_1' } });
+    return engine.registerSession(launch);
   };
-  return { store, leases, approvals, engine, worktree, home, dataDir, ctx, run, clock };
+  const runIn = (id: string, action: ActionInput, causalChain: string[] = []) =>
+    engine.authorize({ session: id, origin: 'own_agent', causalChain, action, vendor: { tool: 'Bash', ref: 'toolu_1' } });
+  const run = (action: ActionInput, over: Partial<PolicyContext> = {}) => {
+    const c = ctx(over);
+    return engine.authorize({ session: session(over), origin: c.origin, causalChain: c.causalChain, action, vendor: { tool: 'Bash', ref: 'toolu_1' } });
+  };
+  return { store, leases, approvals, engine, worktree, home, dataDir, ctx, run, session, runIn, clock };
 }
