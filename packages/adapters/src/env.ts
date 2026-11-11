@@ -39,3 +39,29 @@ export function agentEnv(set: Record<string, string>, source: NodeJS.ProcessEnv 
   }
   return { ...env, ...set };
 }
+
+/**
+ * Credential files and folders, relative to the home folder, that every
+ * agent's own sandbox denies reading (Claude's sandbox.credentials, Codex's
+ * permission profile). The daemon adds its own data folder.
+ */
+export const SANDBOXED_CREDENTIAL_PATHS = [
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.kube',
+  '.docker/config.json',
+  '.netrc',
+  '.npmrc',
+  '.pypirc',
+  '.git-credentials',
+  '.config/gh',
+  '.config/gcloud',
+  '.azure',
+  '.claude.json',
+  '.claude/.credentials.json',
+  '.codex',
+  '.grok',
+  '.config/opencode',
+  '.local/share/opencode',
+];

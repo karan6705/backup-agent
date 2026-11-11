@@ -18,12 +18,14 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint src",
-    "test:live": "vitest run --config vitest.live.config.ts"
+    "test:live": "vitest run --config vitest.live.config.ts",
+    "keys": "node dist/cli/keys.js"
   },
   "dependencies": {
     "@agent-rooms/adapters": "workspace:*",
     "@agent-rooms/protocol": "workspace:*",
     "@agent-rooms/team-board-mcp": "workspace:*",
+    "@napi-rs/keyring": "2.1.2",
     "better-sqlite3": "13.0.3",
     "drizzle-orm": "0.45.4",
     "re2": "1.27.0",

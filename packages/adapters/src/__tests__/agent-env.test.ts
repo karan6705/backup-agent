@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { agentEnv } from '../env.js';
 import { claudeEnv } from '../claude/launch.js';
+import { codexEnv } from '../codex/launch.js';
 
 const PLANTED: Record<string, string> = {
   OPENAI_API_KEY: 'planted-openai',
@@ -31,6 +32,8 @@ const source = { HOME: '/home/me', PATH: '/usr/bin', LANG: 'en_US.UTF-8', ...PLA
 const ADAPTERS: Array<[string, (src: NodeJS.ProcessEnv) => Record<string, string>, string[]]> = [
   ['shared list', (src) => agentEnv({}, src), []],
   ['claude', (src) => claudeEnv({ endpoint: '/run/h.sock', token: 'a'.repeat(64) }, src), ['AR_HOOK_ENDPOINT', 'AR_HOOK_TOKEN', 'AR_HOOK_TIMEOUT_MS']],
+  // Codex gets its API key over the protocol, never the environment.
+  ['codex', (src) => codexEnv({ home: '/run/codex-home', tempDir: '/tmp/ar-abc123' }, src), ['CODEX_HOME', 'TMPDIR']],
 ];
 
 describe.each(ADAPTERS)('%s environment', (_name, build, ownKeys) => {

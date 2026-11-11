@@ -70,7 +70,7 @@ Pattern borrowed from LangGraph (interrupt, checkpoint, resume by thread ID) but
 `start`, `send`, `inject`, `interrupt`, `onEvent`, `onPermissionRequest`, `stop`.
 
 - **Claude:** spawn `claude -p --output-format stream-json --input-format stream-json` with `--permission-mode` (`plan` for planning, `default` or `acceptEdits` for work, `dontAsk` with empty allowlist for chat-only turns from remote users). Register a `PreToolUse` hook that calls the daemon's local endpoint and returns allow, deny, or ask. Add deny rules for credential paths and pipe-to-shell.
-- **Codex:** `codex app-server` over stdio JSON-RPC. `sandbox: workspaceWrite`, writable roots set to the worktree only, `approvalPolicy: on-request`, approvals answered by our policy engine. Network off by default.
+- **Codex:** `codex app-server` over stdio JSON-RPC, typed from the binary's own `generate-ts` output. A fresh `CODEX_HOME` per session with the worktree marked untrusted, an ephemeral credential store (API key sent over the protocol, never in the environment or on disk), and an `agent-rooms` permission profile: read-only base, writes only in the worktree and the session temp folder, credential reads denied, network off. `approvalPolicy: on-request` with approvals routed to us (never auto review), answered by our policy engine.
 - **ACP agents (Grok, OpenCode, Gemini, others):** `@agentclientprotocol/sdk` client, pinned to ACP v1. Grok runs as `grok agent stdio --no-auto-update`. Every `session/request_permission` goes to the policy engine. Do not advertise fs or terminal capabilities beyond the worktree.
 
 ### Team Board MCP server

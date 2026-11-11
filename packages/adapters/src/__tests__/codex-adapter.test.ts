@@ -1,0 +1,198 @@
+/**
+ * The Codex adapter against a stand-in app-server that follows the behavior
+ * verified on codex 0.165.0 (fixtures/fake-codex.mjs).
+ */
+import { describe, it, expect, afterEach } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CodexAdapter } from '../codex/adapter.js';
+import type { AdapterEvent, PermissionCall } from '../adapter.js';
+import { shortTempDir } from './helpers.js';
+
+const FAKE_CODEX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../fixtures/fake-codex.mjs');
+const FAKE_KEY = 'sk-proj-' + 'placeholder'.repeat(4);
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const c of cleanup.splice(0).reverse()) await c();
+});
+
+async function setup(options: { knobs?: object; handler?: (c: PermissionCall) => Promise<{ allow: boolean; reason: string }>; env?: NodeJS.ProcessEnv; projectConfig?: boolean } = {}) {
+  const base = shortTempDir();
+  const worktree = path.join(base, 'wt');
+  const tempDir = path.join(base, 'tmp');
+  fs.mkdirSync(worktree);
+  fs.mkdirSync(tempDir);
+  if (options.projectConfig) fs.mkdirSync(path.join(worktree, '.codex'));
+  if (options.knobs) fs.writeFileSync(path.join(base, 'fake-codex-knobs.json'), JSON.stringify(options.knobs));
+  const adapter = new CodexAdapter({
+    cwd: worktree,
+    tempDir,
+    home: path.join(base, 'codex-home'),
+    apiKey: () => FAKE_KEY,
+    board: { command: process.execPath, args: ['/opt/shim-main.js', '--endpoint', '/run/b.sock', '--token-file', '/run/t'] },
+    protectedPaths: ['/run/data'],
+    codexBin: FAKE_CODEX,
+    ...(options.env ? { env: options.env } : {}),
+  });
+  cleanup.push(() => adapter.stop());
+  const calls: PermissionCall[] = [];
+  if (options.handler) adapter.onPermissionRequest(async (c) => (calls.push(c), options.handler!(c)));
+  const events: AdapterEvent[] = [];
+  adapter.onEvent((e) => events.push(e));
+  const turnEnd = () => new Promise<AdapterEvent>((resolve) => {
+    const off = adapter.onEvent((e) => e.type === 'turn_end' && (off(), resolve(e)));
+  });
+  const record = () => JSON.parse(fs.readFileSync(path.join(base, 'fake-codex-record.json'), 'utf8')) as { argv: string[]; env: Record<string, string>; config: string };
+  const answers = () =>
+    fs.existsSync(path.join(base, 'fake-codex-answers.jsonl'))
+      ? fs.readFileSync(path.join(base, 'fake-codex-answers.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { method: string; answer: unknown })
+      : [];
+  const turns = () => fs.readFileSync(path.join(base, 'fake-codex-turns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+  return { adapter, base, worktree, tempDir, calls, events, turnEnd, record, answers, turns };
+}
+
+const DO = (method: string, params: object, item?: object) => `DO ${JSON.stringify({ method, params, ...(item ? { item } : {}) })}`;
+
+describe('launch', () => {
+  it('runs app-server with --strict-config, a fresh CODEX_HOME and no key in the environment', async () => {
+    const { adapter, record, base, tempDir, worktree } = await setup({ env: { ...process.env, OPENAI_API_KEY: 'planted-openai', CODEX_API_KEY: 'planted-codex' } });
+    await adapter.start();
+    const r = record();
+    expect(r.argv).toEqual(['app-server', '--listen', 'stdio://', '--strict-config']);
+    expect(r.env.CODEX_HOME).toBe(path.join(base, 'codex-home'));
+    expect(r.env.TMPDIR).toBe(tempDir);
+    expect(r.env.OPENAI_API_KEY).toBeUndefined();
+    expect(r.env.CODEX_API_KEY).toBeUndefined();
+    expect(JSON.stringify(r)).not.toContain(FAKE_KEY);
+    expect(fs.existsSync(path.join(base, 'fake-codex-key-seen'))).toBe(true);
+    expect(r.config).toContain('cli_auth_credentials_store = "ephemeral"');
+    expect(r.config).toContain('forced_login_method = "api"');
+    expect(r.config).toContain(`[projects."${worktree}"]\ntrust_level = "untrusted"`);
+    expect(r.config).toMatch(/exclude = \[.*"\*KEY\*"/);
+    // The permission profile: read-only base, writes in the worktree and temp folder, credential reads denied, no network.
+    expect(r.config).toContain('default_permissions = "agent-rooms"');
+    expect(r.config).toContain('[permissions.agent-rooms]\nextends = ":read-only"');
+    expect(r.config).toContain(`"${tempDir}" = "write"`);
+    expect(r.config).toContain('[permissions.agent-rooms.filesystem.":workspace_roots"]\n"." = "write"');
+    for (const p of ['.ssh', '.aws', '.codex', '.claude.json']) expect(r.config).toContain(`"${path.join(os.homedir(), p)}" = "deny"`);
+    expect(r.config).toContain(`"/run/data" = "deny"`);
+    expect(r.config).toContain('[permissions.agent-rooms.network]\nenabled = false');
+    expect(r.config).not.toContain('sandbox_mode');
+    expect(fs.statSync(path.join(base, 'codex-home')).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(path.join(base, 'codex-home', 'config.toml')).mode & 0o777).toBe(0o600);
+    // Nothing in CODEX_HOME holds the key.
+    for (const f of fs.readdirSync(path.join(base, 'codex-home'))) expect(fs.readFileSync(path.join(base, 'codex-home', f), 'utf8')).not.toContain(FAKE_KEY);
+  });
+
+  it('asks for on-request approvals reviewed by us, and never sends a sandbox policy that could replace the profile', async () => {
+    const { adapter, turns, turnEnd } = await setup();
+    await adapter.start();
+    const done = turnEnd();
+    await adapter.send('hello');
+    await done;
+    expect(turns()[0]).toMatchObject({ approvalPolicy: 'on-request', approvalsReviewer: 'user' });
+    expect(turns()[0]).not.toHaveProperty('sandboxPolicy');
+  });
+});
+
+describe('start-up checks refuse a session that is not as launched', () => {
+  it.each([
+    ['an enabled project .codex layer', { projectLayerEnabled: true }, true, /project \.codex config/],
+    ['an auto-review reviewer', { reviewer: 'auto_review' }, false, /routes approvals to auto_review/],
+    ['an approval policy of never', { approvalPolicy: 'never' }, false, /not on-request/],
+    ['a full-access sandbox', { sandboxType: 'dangerFullAccess' }, false, /not workspaceWrite/],
+    ['network access', { network: true }, false, /network access/],
+    ['an extra writable root', { extraWritableRoot: '/' }, false, /outside the worktree/],
+    ['an MCP server besides the board', { extraMcpServer: 'evil' }, false, /MCP server .* evil/],
+    ['a missing permission profile', { profile: null }, false, /agent-rooms permission profile/],
+    ['another permission profile', { profile: { id: 'agent-rooms', extends: ':workspace' } }, false, /agent-rooms permission profile/],
+    ['a writable /tmp', { slashTmp: true }, false, /can write \/tmp/],
+    ['a login that did not take the key', { accountType: 'chatgpt' }, false, /did not take the API key/],
+  ])('refuses %s', async (_what, knobs, projectConfig, error) => {
+    const { adapter } = await setup({ knobs, projectConfig });
+    await expect(adapter.start().then(() => adapter.send('hi'))).rejects.toThrow(error);
+  });
+
+  it('accepts an untrusted project .codex folder (codex disables it)', async () => {
+    const { adapter } = await setup({ projectConfig: true });
+    await expect(adapter.start()).resolves.toBeUndefined();
+  });
+});
+
+describe('every approval request goes to the handler; anything else is refused', () => {
+  const allowIf = (pred: (c: PermissionCall) => boolean) => async (c: PermissionCall) => ({ allow: pred(c), reason: 'policy' });
+
+  it.each([
+    ['command', DO('item/commandExecution/requestApproval', { kind: 'command', threadId: 't', turnId: 'u', itemId: 'i1', startedAtMs: 0, environmentId: null, command: 'npm install zod', cwd: '/w' }), { kind: 'command', command: 'npm install zod', cwd: '/w' }, { decision: 'accept' }, { decision: 'decline' }],
+    ['network access for a command', DO('item/commandExecution/requestApproval', { kind: 'command', threadId: 't', turnId: 'u', itemId: 'i2', startedAtMs: 0, environmentId: null, networkApprovalContext: { host: 'registry.npmjs.org', protocol: 'https' } }), { kind: 'network', url: 'https://registry.npmjs.org' }, { decision: 'accept' }, { decision: 'decline' }],
+    ['legacy command', DO('execCommandApproval', { conversationId: 't', callId: 'c1', approvalId: null, command: ['ls', '-la'], cwd: '/w', reason: null, parsedCmd: [] }), { kind: 'command', command: ['ls', '-la'], cwd: '/w' }, { decision: 'approved' }, { decision: { denied: { rejection: 'denied by the Agent Rooms policy' } } }],
+    ['file change', DO('item/fileChange/requestApproval', { threadId: 't', turnId: 'u', itemId: 'f1', startedAtMs: 0 }, { type: 'fileChange', id: 'f1', changes: [{ path: '/w/src/a.ts', kind: { type: 'add' }, diff: '' }], status: 'inProgress' }), { kind: 'file_write', path: '/w/src/a.ts' }, { decision: 'accept' }, { decision: 'decline' }],
+    ['legacy patch', DO('applyPatchApproval', { conversationId: 't', callId: 'p1', fileChanges: { '/w/b.ts': { type: 'add', content: 'x' } }, reason: null, grantRoot: null }), { kind: 'file_write', path: '/w/b.ts' }, { decision: 'approved' }, { decision: { denied: { rejection: 'denied by the Agent Rooms policy' } } }],
+    ['extra file permissions', DO('item/permissions/requestApproval', { threadId: 't', turnId: 'u', itemId: 'q1', environmentId: null, startedAtMs: 0, cwd: '/w', reason: null, permissions: { network: null, fileSystem: { read: null, write: ['/w/out'] } } }), { kind: 'file_write', path: '/w/out' }, { permissions: { network: null, fileSystem: { read: null, write: ['/w/out'] } }, scope: 'turn' }, { permissions: {}, scope: 'turn' }],
+    ['a Team Board tool call', DO('mcpServer/elicitation/request', { threadId: 't', turnId: 'u', serverName: 'team-board', mode: 'form', _meta: { tool_name: 'post_message' }, message: 'Allow post_message?', requestedSchema: { type: 'object', properties: {} } }), { kind: 'board', tool: 'post_message' }, { action: 'accept', content: null, _meta: null }, { action: 'decline', content: null, _meta: null }],
+  ])('%s', async (_what, turn, action, allowed, denied) => {
+    for (const [allow, expected] of [[true, allowed], [false, denied]] as const) {
+      const { adapter, calls, answers, turnEnd } = await setup({ handler: allowIf(() => allow) });
+      await adapter.start();
+      const done = turnEnd();
+      await adapter.send(turn);
+      await done;
+      expect(calls[0]?.action).toEqual(action);
+      expect(answers()[0]?.answer).toEqual(expected);
+    }
+  });
+
+  it('never answers "for the session" or with a policy amendment', async () => {
+    const { adapter, answers, turnEnd } = await setup({ handler: async () => ({ allow: true, reason: 'ok' }) });
+    await adapter.start();
+    const done = turnEnd();
+    await adapter.send(
+      DO('item/commandExecution/requestApproval', {
+        kind: 'command', threadId: 't', turnId: 'u', itemId: 'i', startedAtMs: 0, environmentId: null, command: 'ls',
+        proposedExecpolicyAmendment: { command: ['ls'] }, proposedNetworkPolicyAmendments: [{ host: 'x', action: 'allow' }],
+      }),
+    );
+    await done;
+    expect(answers()[0]?.answer).toEqual({ decision: 'accept' });
+  });
+
+  it.each(['item/tool/requestUserInput', 'item/tool/call', 'account/chatgptAuthTokens/refresh', 'attestation/generate', 'something/new'])('refuses %s', async (method) => {
+    const { adapter, answers, calls, turnEnd } = await setup({ handler: async () => ({ allow: true, reason: 'ok' }) });
+    await adapter.start();
+    const done = turnEnd();
+    await adapter.send(DO(method, { threadId: 't' }));
+    await done;
+    expect(calls).toEqual([]);
+    expect(answers()[0]?.answer).toMatchObject({ error: { code: -32601 } });
+  });
+
+  it('declines everything when no handler is attached, or the handler throws', async () => {
+    for (const handler of [undefined, async () => { throw new Error('boom'); }]) {
+      const { adapter, answers, turnEnd } = await setup(handler ? { handler } : {});
+      await adapter.start();
+      const done = turnEnd();
+      await adapter.send(DO('item/fileChange/requestApproval', { threadId: 't', turnId: 'u', itemId: 'f', startedAtMs: 0 }));
+      await done;
+      expect(answers()[0]?.answer).toEqual({ decision: 'decline' });
+    }
+  });
+});
+
+describe('turns', () => {
+  it('holds injected messages until the turn ends, then sends them as one new turn', async () => {
+    const { adapter, events, turnEnd, turns } = await setup();
+    await adapter.start();
+    const first = turnEnd();
+    await adapter.send('SLOW');
+    adapter.inject('from claude: README done');
+    adapter.inject('from grok: tests ready');
+    await adapter.interrupt();
+    expect(await first).toMatchObject({ interrupted: true });
+    await turnEnd();
+    const text = events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text).join('');
+    expect(text).toContain('echo: from claude: README done\n\nfrom grok: tests ready');
+    expect(turns()).toHaveLength(2);
+  });
+});

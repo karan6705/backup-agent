@@ -10,6 +10,7 @@ import { HookServer } from '@agent-rooms/adapters';
 import { BoardServer } from '@agent-rooms/team-board-mcp';
 import { BoardService } from './board/board-service.js';
 import { inspectClaudeManagedSettings } from './agents/claude-managed.js';
+import { ApiKeys, osKeychain, type SecretStore } from './keychain.js';
 import { createLogger, type Logger } from './logger.js';
 import { ApprovalService, type ApprovalPrompt, type Notifier } from './policy/approvals.js';
 import { PolicyEngine } from './policy/engine.js';
@@ -31,6 +32,8 @@ export interface DaemonOptions {
   prompt?: ApprovalPrompt;
   /** Where notices go (summaries and alarms), e.g. createCliNotifier. */
   notifier?: Notifier;
+  /** Where API keys live. Default: the OS keychain. Tests pass an in-memory store. */
+  secrets?: SecretStore;
   /** Claude Code's managed settings folder and MDM profile folders. Tests only; defaults per OS. */
   claudeManaged?: { dir?: string; profileDirs?: string[] };
 }
@@ -47,6 +50,8 @@ export interface Daemon {
   /** The Team Board: its rules, and the socket agents' MCP shims call. */
   readonly board: BoardService;
   readonly boardServer: BoardServer;
+  /** API keys, from the OS keychain. */
+  readonly keys: ApiKeys;
   stop(): void;
 }
 
@@ -124,6 +129,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       hooks,
       board,
       boardServer,
+      keys: new ApiKeys(options.secrets ?? osKeychain()),
       stop: () => {
         void hooks.close();
         void boardServer.close();

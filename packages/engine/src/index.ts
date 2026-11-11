@@ -5,5 +5,5 @@
 export { SessionManager } from './session-manager.js';
 export { PersistentClaudeSession } from './persistent-session.js';
 export { SESSION_EVENT, type SessionEventName } from './constants.js';
-export { assertSafeArgv } from './engine-spawn.js';
+export { assertSafeArgv, spawnEngine } from './engine-spawn.js';
 export type { SessionConfig, SessionSendOptions, TurnResult, PermissionBroker, PermissionDecision } from './types.js';

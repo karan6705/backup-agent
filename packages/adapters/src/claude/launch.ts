@@ -27,7 +27,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SessionConfig } from '@agent-rooms/engine';
 import { findUnsafePathChar } from '@agent-rooms/protocol';
-import { agentEnv } from '../env.js';
+import { agentEnv, SANDBOXED_CREDENTIAL_PATHS } from '../env.js';
 import { HOOK_ENV } from './hook-protocol.js';
 import { CLAUDE_TOOLS } from './tools.js';
 
@@ -64,26 +64,7 @@ export function claudeEnv(
  * file tools follow the policy engine instead. The hook token is unset in
  * sandboxed commands; hooks run outside the sandbox and still get it.
  */
-export const SANDBOX_DENIED_READS = [
-  '~/.ssh',
-  '~/.aws',
-  '~/.gnupg',
-  '~/.kube',
-  '~/.docker/config.json',
-  '~/.netrc',
-  '~/.npmrc',
-  '~/.pypirc',
-  '~/.git-credentials',
-  '~/.config/gh',
-  '~/.config/gcloud',
-  '~/.azure',
-  '~/.claude.json',
-  '~/.claude/.credentials.json',
-  '~/.codex',
-  '~/.grok',
-  '~/.config/opencode',
-  '~/.local/share/opencode',
-];
+export const SANDBOX_DENIED_READS = SANDBOXED_CREDENTIAL_PATHS.map((p) => `~/${p}`);
 
 /**
  * Claude Code's own bash sandbox (Seatbelt on macOS, bubblewrap on Linux),

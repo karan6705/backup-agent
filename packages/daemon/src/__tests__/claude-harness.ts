@@ -16,7 +16,13 @@ export async function runCleanup() {
   for (const c of cleanup.splice(0).reverse()) await c();
 }
 
-export async function claudeRoom(options: { claudeBin?: string; env?: NodeJS.ProcessEnv; answers?: boolean[] } = {}) {
+/** In-memory API keys for tests; the OS keychain is never touched outside the live suite. */
+export function memorySecrets(initial: Record<string, string> = {}) {
+  const map = new Map(Object.entries(initial));
+  return { get: (n: string) => map.get(n), set: (n: string, v: string) => void map.set(n, v), delete: (n: string) => map.delete(n) };
+}
+
+export async function claudeRoom(options: { claudeBin?: string; env?: NodeJS.ProcessEnv; answers?: boolean[]; secrets?: ReturnType<typeof memorySecrets> } = {}) {
   const base = tempDir('ar-agent-');
   fs.mkdirSync(path.join(base, 'wt', 'src'), { recursive: true });
   const worktree = fs.realpathSync(path.join(base, 'wt'));
@@ -28,6 +34,7 @@ export async function claudeRoom(options: { claudeBin?: string; env?: NodeJS.Pro
     dataDir: path.join(base, 'data'),
     logger: silent,
     prompt: async () => ({ granted: answers.shift() ?? false, approver: { kind: 'cli', id: 'tty' } }),
+    secrets: options.secrets ?? memorySecrets(),
   });
   cleanup.push(() => daemon.stop());
   daemon.leases.request({ roomId: ROOM, agent: 'claude', globs: ['**'], mode: 'write' });

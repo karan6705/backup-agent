@@ -189,8 +189,10 @@ const INSTRUCTION_FILES = new Set([
   '.windsurfrules',
   '.clinerules',
   '.goosehints',
+  // Codex loads skills even from an untrusted project (codex 0.165.0 says so at start-up).
+  'skill.md',
 ]);
-const INSTRUCTION_DIRS = ['.cursor/rules', '.windsurf/rules', '.clinerules', '.github/instructions', '.roo/rules', '.kiro/steering'];
+const INSTRUCTION_DIRS = ['.cursor/rules', '.windsurf/rules', '.clinerules', '.github/instructions', '.roo/rules', '.kiro/steering', '.agents'];
 
 /** True for an instruction file, given a path relative to the worktree with `/` separators. */
 export function isInstructionFile(relative: string): boolean {

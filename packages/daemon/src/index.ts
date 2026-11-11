@@ -40,3 +40,6 @@ export { normalize, type ActionInput, type NormalizedAction, type PolicyContext 
 export { analyzeCommand, tokenize, type CommandAnalysis } from './policy/commands.js';
 export { resolvePath, mergeFlags, isCredentialPath, type MergeFlag, type ChangedFile } from './policy/paths.js';
 export { startClaudeAgent, type ClaudeAgent, type ClaudeAgentOptions } from './agents/claude.js';
+export { ApiKeys, API_KEYS, KEYCHAIN_SERVICE, osKeychain, isApiKeyName, type ApiKeyName, type SecretStore } from './keychain.js';
+export { startCodexAgent, type CodexAgent, type CodexAgentOptions } from './agents/codex.js';
+export { launchAgent, type AgentSpec, type LaunchedAgent } from './agents/launch.js';

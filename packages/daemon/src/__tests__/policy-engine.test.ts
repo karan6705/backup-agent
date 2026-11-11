@@ -135,6 +135,8 @@ describe('writes and leases', () => {
     '.clinerules',
     '.github/copilot-instructions.md',
     '.github/instructions/ts.instructions.md',
+    '.agents/skills/deploy/SKILL.md',
+    'tools/skills/x/SKILL.md',
   ])('denies a write to the instruction file %s', async (p) => {
     const { prompt, cards } = scripted({ granted: true });
     const h = harness({ prompt });

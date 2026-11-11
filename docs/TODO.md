@@ -96,3 +96,22 @@ that will fail or must be un-skipped when it is done.
 - **Delivery to an agent that is not running** is not queued; it is only in
   read_inbox. The dispatcher should deliver missed messages when it starts the
   agent.
+
+## Codex adapter: open items (codex 0.165.0)
+
+- **Turn-level checks need the owner's key.** Store it once
+  (`pnpm --filter @agent-rooms/daemon keys set openai`), then run
+  `pnpm --filter @agent-rooms/daemon test:live`. That runs the Phase 0 exit
+  test and shows how codex asks before a Team Board call under
+  `default_tools_approval_mode = "prompt"` (the adapter expects
+  `mcpServer/elicitation/request` and reads the tool name from `_meta`).
+- **Writes inside the worktree are not asked about.** Under on-request,
+  codex writes in its writable roots without a request, so the lease is
+  checked after the fact. Wire the diff_policy check at report_done (with the
+  merge step) so an out-of-lease change fails the task.
+- **Codex skills load even in untrusted projects.** Agent writes to
+  `.agents/**` and any `SKILL.md` are denied; the owner's committed skills
+  still load.
+- **The engine's PersistentCodexAppSession** (from Claw) predates 0.165.0 (its
+  permissions reply lacks the required `scope`). The daemon uses the new
+  adapter; remove or update the engine wrapper.
