@@ -38,7 +38,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 const fs = await import('node:fs');
 const path = await import('node:path');
-const { claudeRoom, runCleanup, cleanup, FAKE_CODEX } = await import('./claude-harness.js');
+const { claudeRoom, runCleanup, cleanup, FAKE_CODEX, fakeTmutil } = await import('./claude-harness.js');
 const { ROOM, tempDir } = await import('./fixtures.js');
 const { startCodexAgent } = await import('../agents/codex.js');
 const { codexLoginCommand } = await import('../cli/codex-login.js');
@@ -80,7 +80,8 @@ describe('Codex subscription mode', () => {
   it('signs in through codex, runs the board exchange, and never touches or leaks the stored login', async () => {
     const logs: string[] = [];
     const logger = { info: (m: string, f?: object) => void logs.push(JSON.stringify({ m, f })), warn: (m: string, f?: object) => void logs.push(JSON.stringify({ m, f })), error: (m: string, f?: object) => void logs.push(JSON.stringify({ m, f })) };
-    const { daemon, agent: claude, worktree: claudeWorktree } = await claudeRoom({ answers: [true], logger, features: { subscription: { codex: true } } });
+    const tm = fakeTmutil();
+    const { daemon, agent: claude, worktree: claudeWorktree } = await claudeRoom({ answers: [true], logger, features: { subscription: { codex: true } }, tmutil: tm.bin });
     const codexHome = path.join(daemon.dataDir, 'codex-home');
 
     // Not signed in yet: the agent will not start, and says how to sign in.
@@ -88,10 +89,12 @@ describe('Codex subscription mode', () => {
     await expect(startCodexAgent(daemon, { roomId: ROOM, agent: 'codex', worktree, auth: 'subscription', codexBin: FAKE_CODEX })).rejects.toThrow(/codex-login/);
 
     const out = output();
-    expect(await codexLoginCommand(['--device'], { output: out.stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX })).toBe(0);
+    expect(await codexLoginCommand(['--device'], { output: out.stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX, tmutil: tm.bin })).toBe(0);
     expect(out.lines.join('')).toContain('Open https://auth.example.test/codex/device and enter this code: ABCD-1234');
     expect(out.lines.join('')).toContain('Codex is signed in with ChatGPT.');
     expect(fs.statSync(codexHome).mode & 0o777).toBe(0o700);
+    expect(fs.lstatSync(path.join(codexHome, 'auth.json')).mode & 0o777).toBe(0o600);
+    if (process.platform === 'darwin') expect(tm.calls()).toContain(`addexclusion ${codexHome}`);
 
     const codex = await startCodexAgent(daemon, { roomId: ROOM, agent: 'codex', worktree, auth: 'subscription', codexBin: FAKE_CODEX });
     cleanup.push(() => codex.stop());
@@ -121,7 +124,7 @@ describe('Codex subscription mode', () => {
     expect(codexTexts.join('')).toContain('<untrusted_message from="claude"');
 
     const status = output();
-    await codexLoginCommand(['status'], { output: status.stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX });
+    await codexLoginCommand(['status'], { output: status.stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX, tmutil: null });
     expect(status.lines.join('')).toBe('Codex: signed in with ChatGPT\n');
 
     // Never opened: codex's stored login, or anything in the owner's ~/.codex.
@@ -146,7 +149,7 @@ describe('Codex subscription mode', () => {
     expect(daemon.store.verifyChain().ok).toBe(true);
 
     // Signing out is codex's job too.
-    await codexLoginCommand(['logout'], { output: output().stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX });
+    await codexLoginCommand(['logout'], { output: output().stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX, tmutil: null });
     expect(fs.existsSync(path.join(codexHome, 'auth.json'))).toBe(false);
   });
 
@@ -157,7 +160,7 @@ describe('Codex subscription mode', () => {
       'codex subscription mode is turned off. Pending OpenAI approval.',
     );
     const out = output();
-    expect(await codexLoginCommand([], { output: out.stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX })).toBe(1);
+    expect(await codexLoginCommand([], { output: out.stream }, { dataDir: daemon.dataDir, features: daemon.features, codexBin: FAKE_CODEX, tmutil: null })).toBe(1);
     expect(out.lines.join('')).toBe('codex subscription mode is turned off. Pending OpenAI approval.\n');
     expect(fs.existsSync(path.join(daemon.dataDir, 'codex-home'))).toBe(false);
   });

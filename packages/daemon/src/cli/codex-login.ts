@@ -14,6 +14,7 @@
 import * as fs from 'node:fs';
 import { codexAccountKind, codexLogin, codexLogout } from '@agent-rooms/adapters';
 import { codexHomeDir, defaultDataDir } from '../daemon.js';
+import { secureCodexHome } from '../agents/codex-home.js';
 import { resolveFeatureFlags, SubscriptionDisabledError, type FeatureFlags } from '../features.js';
 
 export interface CodexLoginDeps {
@@ -24,6 +25,8 @@ export interface CodexLoginDeps {
   codexBin?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** null skips the Time Machine exclusion (tests). */
+  tmutil?: string | null;
 }
 
 export async function codexLoginCommand(argv: string[], io: { output: NodeJS.WritableStream }, deps: CodexLoginDeps = {}): Promise<number> {
@@ -36,6 +39,8 @@ export async function codexLoginCommand(argv: string[], io: { output: NodeJS.Wri
   const dataDir = deps.dataDir ?? defaultDataDir();
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const home = deps.codexHome ?? codexHomeDir(dataDir);
+  const secure = () => secureCodexHome(home, { ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}), logger: { warn: (m) => say(`Warning: ${m}`) } });
+  await secure();
   const common = { home, ...(deps.codexBin ? { codexBin: deps.codexBin } : {}), ...(deps.env ? { env: deps.env } : {}) };
   const [command] = argv.filter((a) => !a.startsWith('--'));
 
@@ -65,6 +70,8 @@ export async function codexLoginCommand(argv: string[], io: { output: NodeJS.Wri
       say('Waiting for you to finish signing in...');
     },
   });
+  // Codex has just written its login: owner-only, out of backups. Checked by metadata only.
+  await secure();
   if (result.signedIn) {
     say(result.alreadySignedIn ? 'Codex is already signed in with ChatGPT.' : 'Codex is signed in with ChatGPT.');
     return 0;

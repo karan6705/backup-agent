@@ -1,0 +1,66 @@
+/**
+ * The persistent CODEX_HOME for Codex subscription mode holds codex's own
+ * ChatGPT login (auth.json, written by codex as 0600; verified on 0.165.0).
+ * Before every sign-in and every subscription session we make sure that:
+ *
+ * - the folder is a real folder (not a link) and owner-only (0700);
+ * - Time Machine leaves it out of backups (`tmutil addexclusion`, a sticky
+ *   exclusion stored on the folder itself; no admin rights needed);
+ * - auth.json, if codex has written one, is a plain file readable only by the
+ *   owner. We look at its metadata (lstat) and fix its mode; we never open it.
+ */
+
+import { execFile } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { Logger } from '../logger.js';
+
+export const TMUTIL = '/usr/bin/tmutil';
+
+export interface SecureCodexHomeOptions {
+  /** The tmutil binary; null skips the backup exclusion (tests). Ignored off macOS. */
+  tmutil?: string | null;
+  logger?: Pick<Logger, 'warn'>;
+  platform?: NodeJS.Platform;
+}
+
+export async function secureCodexHome(home: string, options: SecureCodexHomeOptions = {}): Promise<void> {
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(home);
+  if (!st.isDirectory()) throw new Error(`${home} must be a folder, not a link or file`);
+  if (st.uid !== process.getuid?.()) throw new Error(`${home} belongs to another user`);
+  fs.chmodSync(home, 0o700);
+
+  const auth = path.join(home, 'auth.json');
+  const a = lstatOrNull(auth);
+  if (a) {
+    if (!a.isFile()) throw new Error(`${auth} must be a plain file, not a link`);
+    if ((a.mode & 0o077) !== 0) {
+      fs.chmodSync(auth, 0o600);
+      options.logger?.warn('codex login file was readable by others; set it to owner-only', { file: auth });
+    }
+  }
+
+  const tmutil = options.tmutil === undefined ? TMUTIL : options.tmutil;
+  if ((options.platform ?? process.platform) === 'darwin' && tmutil) {
+    try {
+      await run(tmutil, ['addexclusion', home]);
+    } catch (err) {
+      options.logger?.warn('could not exclude the codex login folder from Time Machine backups', { folder: home, error: String(err) });
+    }
+  }
+}
+
+function lstatOrNull(file: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function run(bin: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(bin, args, { shell: false, timeout: 10_000 }, (err) => (err ? reject(err) : resolve()));
+  });
+}

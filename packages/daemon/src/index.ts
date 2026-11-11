@@ -1,4 +1,5 @@
 export { startDaemon, defaultDataDir, codexHomeDir, type Daemon, type DaemonOptions } from './daemon.js';
+export { secureCodexHome, TMUTIL } from './agents/codex-home.js';
 export {
   assertSubscription,
   buildKind,

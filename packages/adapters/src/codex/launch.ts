@@ -12,8 +12,9 @@
  *   (memory-only) store; or codex's own ChatGPT login, which codex stores
  *   and refreshes in its home ("file" store: inside a folder every sandbox
  *   denies, unlike the login keychain). `forced_login_method` refuses the
- *   other kind. Memories and prompt history are off, so nothing carries over
- *   between sessions that share the persistent home.
+ *   other kind. Memories, prompt history and multi-agent tools are off, so
+ *   nothing carries over between sessions that share the persistent home and
+ *   no agent can reach another room's thread.
  * - The worktree is marked untrusted. Untrusted, codex skips the project's
  *   .codex/ config, hooks and rules. Without the explicit entry, codex marks
  *   the project trusted on the first thread (verified), after which the
@@ -82,8 +83,17 @@ export function codexConfigToml(mode: CodexAuthMode): string {
     '[history]',
     'persistence = "none"',
     '',
+    // Off: anything that carries state between sessions sharing a home, lets
+    // the agent start or resume other agents (other rooms' threads live in the
+    // same home), or adds tools and connectors from outside the room.
     '[features]',
     'memories = false',
+    'collab = false',
+    'multi_agent = false',
+    'multi_agent_v2 = false',
+    'apps = false',
+    'remote_plugin = false',
+    'tool_suggest = false',
     '',
     `[permissions.${CODEX_PROFILE}]`,
     'extends = ":read-only"',
@@ -173,4 +183,27 @@ export function codexThreadStart(options: {
       },
     },
   };
+}
+
+const homeQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Codex creates its sqlite state on first start, and two app-servers doing
+ * that at once on one home fail ("failed to initialize sqlite state
+ * runtime", verified on 0.165.0). Run `fn` after every earlier start on the
+ * same CODEX_HOME has finished, failed or not.
+ */
+export function startLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const home = path.resolve(dir);
+  const previous = homeQueues.get(home) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  homeQueues.set(home, settled);
+  void settled.then(() => {
+    if (homeQueues.get(home) === settled) homeQueues.delete(home);
+  });
+  return run;
 }

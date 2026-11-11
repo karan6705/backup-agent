@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexAdapter } from '../codex/adapter.js';
 import { codexLogin, codexLogout, type CodexAuth } from '../codex/auth.js';
+import { startLock } from '../codex/launch.js';
 import type { AdapterEvent, PermissionCall } from '../adapter.js';
 import { shortTempDir } from './helpers.js';
 
@@ -306,5 +307,33 @@ describe('auth modes', () => {
     await end;
     expect(asked).toEqual(['initial', 'unauthorized']);
     expect(answers()).toEqual([{ method: 'account/chatgptAuthTokens/refresh', answer: { accessToken: 'access-2', chatgptAccountId: 'acct-1', chatgptPlanType: 'plus' } }]);
+  });
+});
+
+describe('sessions sharing one CODEX_HOME', () => {
+  it('start one at a time, so codex never initializes its state twice at once', async () => {
+    const base = shortTempDir();
+    const home = path.join(base, 'shared-home');
+    await codexLogin({ home, method: 'device', show: () => undefined, codexBin: FAKE_CODEX });
+    const a = await setup({ auth: { mode: 'subscription' }, home });
+    const b = await setup({ auth: { mode: 'subscription' }, home });
+    // The stand-in exits like codex when another process is initializing the same home.
+    await Promise.all([a.adapter.start(), b.adapter.start(), codexLogin({ home, method: 'device', show: () => undefined, codexBin: FAKE_CODEX })]);
+    expect(a.events.some((e) => e.type === 'ready')).toBe(true);
+    expect(b.events.some((e) => e.type === 'ready')).toBe(true);
+  });
+
+  it('a failed start does not hold up the next one', async () => {
+    const order: string[] = [];
+    const first = startLock('/x/home', async () => {
+      order.push('first');
+      throw new Error('boom');
+    });
+    const second = startLock('/x/home/', async () => order.push('second'));
+    const other = startLock('/y/home', async () => order.push('other'));
+    await expect(first).rejects.toThrow('boom');
+    await second;
+    await other;
+    expect(order.indexOf('second')).toBeGreaterThan(order.indexOf('first'));
   });
 });

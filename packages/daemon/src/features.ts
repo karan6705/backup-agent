@@ -5,6 +5,10 @@
  * now the flags are local: on for development, and for a release build only
  * the ones a vendor allows. A remote flag service replaces the defaults
  * before launch (docs/TODO.md).
+ *
+ * Fails closed: every build is a release build unless it is explicitly
+ * marked as development (AR_BUILD=development, set only by the repo's own
+ * dev scripts). A missing or misspelled value gets release defaults.
  */
 
 export type SubscriptionVendor = 'claude' | 'codex' | 'grok';
@@ -21,9 +25,9 @@ export const SUBSCRIPTION_PENDING_NOTE: Partial<Record<SubscriptionVendor, strin
 
 export type BuildKind = 'development' | 'release';
 
-/** A release build says so with AR_BUILD=release (set by the packaged app). Anything else is development. */
+/** Development only when AR_BUILD is exactly "development"; anything else, including unset, is a release. */
 export function buildKind(env: NodeJS.ProcessEnv = process.env): BuildKind {
-  return env.AR_BUILD === 'release' ? 'release' : 'development';
+  return env.AR_BUILD === 'development' ? 'development' : 'release';
 }
 
 export function defaultFeatureFlags(build: BuildKind = buildKind()): FeatureFlags {

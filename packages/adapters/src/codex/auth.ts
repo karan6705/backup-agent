@@ -21,7 +21,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 import { spawnEngine } from '@agent-rooms/engine';
-import { CODEX_ARGS, codexEnv, prepareCodexHome, type CodexAuthMode } from './launch.js';
+import { CODEX_ARGS, codexEnv, prepareCodexHome, startLock, type CodexAuthMode } from './launch.js';
 import type { AccountLoginCompletedNotification } from './protocol/v2/AccountLoginCompletedNotification.js';
 import type { ChatgptAuthTokensRefreshParams } from './protocol/v2/ChatgptAuthTokensRefreshParams.js';
 import type { ChatgptAuthTokensRefreshResponse } from './protocol/v2/ChatgptAuthTokensRefreshResponse.js';
@@ -105,6 +105,27 @@ async function withAccountServer<T>(
   options: { home: string; codexBin?: string; env?: NodeJS.ProcessEnv },
   fn: (peer: JsonRpcPeer, exited: Promise<string>) => Promise<T>,
 ): Promise<T> {
+  // Take a turn with agent sessions starting on the same home (see startLock);
+  // the turn ends once codex has initialized.
+  let release: () => void = () => undefined;
+  await new Promise<void>((ourTurn) => {
+    void startLock(options.home, () => {
+      ourTurn();
+      return new Promise<void>((done) => (release = done));
+    });
+  });
+  try {
+    return await accountServer(options, fn, () => release());
+  } finally {
+    release();
+  }
+}
+
+async function accountServer<T>(
+  options: { home: string; codexBin?: string; env?: NodeJS.ProcessEnv },
+  fn: (peer: JsonRpcPeer, exited: Promise<string>) => Promise<T>,
+  started: () => void,
+): Promise<T> {
   prepareCodexHome(options.home, 'subscription');
   const proc: ChildProcess = spawnEngine(options.codexBin ?? 'codex', CODEX_ARGS, {
     cwd: options.home,
@@ -123,6 +144,7 @@ async function withAccountServer<T>(
   try {
     await peer.request('initialize', { clientInfo: { name: 'agent-rooms', title: 'Agent Rooms', version: '0.0.0' }, capabilities: null });
     peer.notify('initialized');
+    started();
     return await fn(peer, exited);
   } finally {
     peer.close(new Error('done'));

@@ -25,7 +25,7 @@ import { TEAM_BOARD_SERVER, type ToolAction } from '@agent-rooms/protocol';
 import type { ChildProcess } from 'node:child_process';
 import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler } from '../adapter.js';
 import { authenticate, refreshTokens, type CodexAuth } from './auth.js';
-import { CODEX_ARGS, CODEX_PROFILE, codexEnv, codexSessionOverrides, codexThreadStart, prepareCodexHome, type BoardServerLaunch } from './launch.js';
+import { CODEX_ARGS, CODEX_PROFILE, codexEnv, codexSessionOverrides, codexThreadStart, prepareCodexHome, startLock, type BoardServerLaunch } from './launch.js';
 import type { ChatgptAuthTokensRefreshParams } from './protocol/v2/ChatgptAuthTokensRefreshParams.js';
 import type { ApplyPatchApprovalParams } from './protocol/ApplyPatchApprovalParams.js';
 import type { ExecCommandApprovalParams } from './protocol/ExecCommandApprovalParams.js';
@@ -96,6 +96,11 @@ export class CodexAdapter implements AgentAdapter {
 
   async start(): Promise<void> {
     if (this.proc) throw new Error('already started');
+    // Starts on one home take turns (see startLock).
+    await startLock(this.options.home, () => this.startUnlocked());
+  }
+
+  private async startUnlocked(): Promise<void> {
     const { cwd, tempDir, home } = this.options;
     prepareCodexHome(home, this.options.auth.mode);
     const args = [...CODEX_ARGS, ...codexSessionOverrides({ worktree: cwd, tempDir, home, ...(this.options.protectedPaths ? { protectedPaths: this.options.protectedPaths } : {}) })];

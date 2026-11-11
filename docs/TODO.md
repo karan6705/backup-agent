@@ -149,3 +149,39 @@ that will fail or must be un-skipped when it is done.
   `subscription mode: the same board exchange on the owner's ChatGPT login`
   passes; record the result in the compat matrix.
 - **Added:** 2026-11-11.
+
+## Codex subscription: concurrent token refresh on the shared login
+
+- **Risk:** every subscription session runs its own `codex app-server` on the
+  one persistent CODEX_HOME, so they share one ChatGPT login. If two refresh
+  at the same moment and OpenAI rotates refresh tokens (the old one stops
+  working once used), the slower process can be left with a dead refresh
+  token and be signed out, and might write that state back to auth.json.
+- **What we know:** codex 0.165.0 has auth reload paths ("Reloading auth for
+  account", "Skipping auth reload due to account id mismatch"), so it
+  probably re-reads auth.json before giving up. No file lock around refresh
+  was found. A refresh cannot be forced from outside (it is codex's own
+  timer, and we never touch the tokens), so this is unverified.
+- **Meanwhile:** the live test `one ChatGPT login, two rooms at once` runs two
+  sessions in parallel. A signed-out session refuses its next turn with
+  "codex is not signed in"; the owner runs `codex-login` again.
+- **Fix options if it bites:** (a) one shared app-server process for all
+  subscription sessions, with a thread per agent (needs per-thread
+  permission profiles, which 0.165.0 sets per process); (b) a watchdog that
+  notices `account/updated` with no account and stops the other sessions
+  before they write. Ask OpenAI how app-server handles rotation for
+  multi-process clients.
+- **Added:** 2026-11-12.
+
+## Codex subscription: shared state files
+
+- **What:** sessions sharing the home share codex's sqlite state (threads,
+  logs, goals, queue). Verified: parallel starts on an existing home work,
+  starts on a fresh home race (handled by startLock), a session's own
+  `thread/loaded/list` shows only its thread, and the multi-agent tools that
+  could reach other threads are off. Not yet verified: whether any codex
+  feature added later reads another thread's rollout. The live test checks
+  that a second room's session cannot repeat a word told to the first.
+- **Done when:** the compat sweep re-runs the shared-home probes on each
+  codex upgrade (new state file versions bring the start race back).
+- **Added:** 2026-11-12.

@@ -10,10 +10,23 @@ describe('feature flags', () => {
     expect(defaultFeatureFlags('release').subscription).toEqual({ claude: true, codex: false, grok: false });
   });
 
-  it('know a release build only from AR_BUILD=release', () => {
+  it('treat every build as a release unless it is explicitly marked as development', () => {
+    expect(buildKind({ AR_BUILD: 'development' })).toBe('development');
+    expect(buildKind({})).toBe('release');
     expect(buildKind({ AR_BUILD: 'release' })).toBe('release');
-    expect(buildKind({ NODE_ENV: 'production' })).toBe('development');
-    expect(buildKind({})).toBe('development');
+    for (const v of ['', 'dev', 'Development', 'development ', 'true', '1']) expect(buildKind({ AR_BUILD: v })).toBe('release');
+    expect(buildKind({ NODE_ENV: 'development' })).toBe('release');
+  });
+
+  it('give an unset environment release defaults', () => {
+    expect(defaultFeatureFlags(buildKind({})).subscription).toEqual({ claude: true, codex: false, grok: false });
+    const saved = process.env.AR_BUILD;
+    delete process.env.AR_BUILD;
+    try {
+      expect(resolveFeatureFlags().subscription).toEqual({ claude: true, codex: false, grok: false });
+    } finally {
+      if (saved !== undefined) process.env.AR_BUILD = saved;
+    }
   });
 
   it('take overrides per vendor', () => {

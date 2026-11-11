@@ -63,7 +63,7 @@ describe('createGit', () => {
 });
 
 describe('process launches in the daemon', () => {
-  it('happen only in worktrees/git.ts', () => {
+  it('happen only in worktrees/git.ts and the codex home backup exclusion', () => {
     const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -77,6 +77,11 @@ describe('process launches in the daemon', () => {
       }
     };
     walk(src);
-    expect(offenders).toEqual([path.join('worktrees', 'git.ts')]);
+    // agents/codex-home.ts runs only /usr/bin/tmutil addexclusion <home>: a fixed binary, an argument array, no shell.
+    expect(offenders.sort()).toEqual([path.join('agents', 'codex-home.ts'), path.join('worktrees', 'git.ts')]);
+    const home = fs.readFileSync(path.join(src, 'agents', 'codex-home.ts'), 'utf8');
+    expect(home.match(/execFile\(/g)).toHaveLength(1);
+    expect(home).toContain("run(tmutil, ['addexclusion', home])");
+    expect(home).toContain('shell: false');
   });
 });

@@ -28,6 +28,17 @@ const argv = process.argv.slice(2);
 try {
   fs.writeFileSync(beside('fake-codex-record.json'), JSON.stringify({ argv, env: process.env, config: homeConfig }));
 } catch {}
+// Like codex 0.165.0 creating its sqlite state: a second process starting on
+// the same home meanwhile fails.
+const initMark = path.join(home, '.fake-codex-initializing');
+try {
+  fs.writeFileSync(initMark, String(process.pid), { flag: 'wx' });
+} catch {
+  process.stderr.write(`Error: failed to initialize sqlite state runtime under ${home}\n`);
+  process.exit(1);
+}
+await new Promise((r) => setTimeout(r, 150));
+fs.rmSync(initMark, { force: true });
 const forced = (homeConfig.match(/^forced_login_method = "([^"]+)"/m) ?? [])[1];
 const authFile = path.join(home, 'auth.json');
 /** What a stored ChatGPT login looks like to a leak scan: a JWT-shaped access token. */

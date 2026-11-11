@@ -17,6 +17,7 @@ import { PolicyEngine } from './policy/engine.js';
 import { DEFAULT_POLICY_FILE, loadPolicy } from './policy/rules.js';
 import { EventStore } from './store/event-store.js';
 import type { GitRunner } from './worktrees/git.js';
+import { TMUTIL } from './agents/codex-home.js';
 import { resolveFeatureFlags, type FeatureFlags } from './features.js';
 import { LeaseManager } from './worktrees/leases.js';
 import { WorktreeManager } from './worktrees/manager.js';
@@ -37,6 +38,8 @@ export interface DaemonOptions {
   secrets?: SecretStore;
   /** Codex subscription mode's persistent CODEX_HOME. Default: codex-home in the data folder. */
   codexHome?: string;
+  /** The Time Machine tool for the codex login folder's backup exclusion; null skips it. Default /usr/bin/tmutil. */
+  tmutil?: string | null;
   /** Feature flag overrides; the rest come from the build kind (features.ts). */
   features?: { subscription?: Partial<FeatureFlags['subscription']> };
   /** Claude Code's managed settings folder and MDM profile folders. Tests only; defaults per OS. */
@@ -60,6 +63,8 @@ export interface Daemon {
   readonly features: FeatureFlags;
   /** Where codex keeps its own ChatGPT login (subscription mode). No agent may read it. */
   readonly codexHome: string;
+  readonly tmutil: string | null;
+  readonly logger: Logger;
   stop(): void;
 }
 
@@ -149,6 +154,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       keys: new ApiKeys(options.secrets ?? osKeychain()),
       features: resolveFeatureFlags(options.features),
       codexHome: options.codexHome ?? codexHomeDir(dataDir),
+      tmutil: options.tmutil === undefined ? TMUTIL : options.tmutil,
+      logger,
       stop: () => {
         void hooks.close();
         void boardServer.close();

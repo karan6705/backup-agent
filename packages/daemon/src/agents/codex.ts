@@ -18,6 +18,7 @@
 import { CodexAdapter, type CodexAuth } from '@agent-rooms/adapters';
 import type { Daemon } from '../daemon.js';
 import { assertSubscription } from '../features.js';
+import { secureCodexHome } from './codex-home.js';
 import type { ApiKeys } from '../keychain.js';
 import type { Trust } from '../policy/rules.js';
 import { agentProtectedPaths, launchAgent, type LaunchedAgent } from './launch.js';
@@ -43,20 +44,17 @@ export interface CodexAgentOptions {
 
 export type CodexAgent = LaunchedAgent<CodexAdapter>;
 
-export function startCodexAgent(daemon: Daemon, options: CodexAgentOptions): Promise<CodexAgent> {
+export async function startCodexAgent(daemon: Daemon, options: CodexAgentOptions): Promise<CodexAgent> {
   const mode = options.auth ?? 'apiKey';
   let auth: CodexAuth;
   if (mode === 'subscription') {
-    try {
-      assertSubscription(daemon.features, 'codex');
-    } catch (err) {
-      return Promise.reject(err as Error);
-    }
+    assertSubscription(daemon.features, 'codex');
+    await secureCodexHome(daemon.codexHome, { tmutil: daemon.tmutil, logger: daemon.logger });
     auth = { mode: 'subscription' };
   } else {
     const keys = options.keys ?? daemon.keys;
     if (!keys.has('openai')) {
-      return Promise.reject(new Error('no OpenAI API key in the keychain; store one with: pnpm --filter @agent-rooms/daemon keys set openai'));
+      throw new Error('no OpenAI API key in the keychain; store one with: pnpm --filter @agent-rooms/daemon keys set openai');
     }
     auth = {
       mode: 'apiKey',

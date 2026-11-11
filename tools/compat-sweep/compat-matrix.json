@@ -75,7 +75,9 @@
       "account/login/start {type:chatgpt}": "verified: returns {loginId, authUrl}; account/login/cancel ends it with account/login/completed {success:false}",
       "account/login/start {type:chatgptDeviceCode}": "verified: returns {loginId, verificationUrl, userCode}; cancel as above",
       "cli_auth_credentials_store = \"file\" in the app-owned CODEX_HOME": "chosen for subscription mode: codex keeps (and refreshes) its own login inside a folder both sandboxes deny; the keychain store was not used because sandboxed commands are not confined from the login keychain",
-      "completed ChatGPT sign-in and token refresh": "unverified until the owner signs in (codex-login) and runs the live subscription test"
+      "completed ChatGPT sign-in and token refresh": "unverified until the owner signs in (codex-login) and runs the live subscription test",
+      "cli_auth_credentials_store = \"file\"": "verified: codex writes CODEX_HOME/auth.json as 0600 (checked with a placeholder API key through the file store; the ChatGPT login uses the same store)",
+      "token refresh with a shared login": "unverified (cannot force a refresh): codex has \"Reloading auth for account\" and \"Skipping auth reload due to account id mismatch\" paths, which suggest it re-reads auth.json before trusting its own copy; see docs/TODO.md"
     },
     "trust": {
       "untrusted project": "verified: config/read shows the project .codex layer disabled (config, hooks, exec policies); skills still load",
@@ -95,7 +97,9 @@
     "unverified": "anything inside a model turn: approval request timing, the MCP tool approval form, interrupt, the exit scenario. Needs the owner key in the keychain; then pnpm --filter @agent-rooms/daemon test:live",
     "state": {
       "persistent CODEX_HOME": "verified: codex writes its own sqlite state (state, logs, goals, memories, queue), installation_id, skills/ and tmp/ there",
-      "[features] memories = false, [history] persistence = \"none\"": "verified: accepted by --strict-config and reported by config/read (memories was already off by default)"
+      "[features] memories = false, [history] persistence = \"none\"": "verified: accepted by --strict-config and reported by config/read (memories was already off by default)",
+      "two app-servers on one CODEX_HOME": "verified: with the sqlite files already there, 12 of 12 parallel starts worked (thread/start in both, no lock errors). On a FRESH home, parallel starts often fail one process with \"failed to initialize sqlite state runtime\" (5 of 6 runs), so the adapter serializes starts per home (startLock); a codex upgrade that adds new state files would hit the same race",
+      "threads across sessions": "verified: thread/loaded/list shows only the process's own thread; thread/list is shared through state_5.sqlite but only we can call it. Multi-agent tools (spawn/resume/list agents) could reach other threads, so features collab, multi_agent, multi_agent_v2 are off, with apps, remote_plugin, tool_suggest (all accepted by --strict-config)"
     }
   },
   "grok": {

@@ -32,6 +32,8 @@ export async function claudeRoom(
     logger?: DaemonOptions['logger'];
     features?: DaemonOptions['features'];
     codexHome?: string;
+    /** Default: none (no Time Machine changes from tests). */
+    tmutil?: string | null;
   } = {},
 ) {
   const base = tempDir('ar-agent-');
@@ -46,6 +48,7 @@ export async function claudeRoom(
     logger: options.logger ?? silent,
     ...(options.features ? { features: options.features } : {}),
     ...(options.codexHome ? { codexHome: options.codexHome } : {}),
+    tmutil: options.tmutil ?? null,
     prompt: async () => ({ granted: answers.shift() ?? false, approver: { kind: 'cli', id: 'tty' } }),
     secrets: options.secrets ?? memorySecrets(),
   });
@@ -71,3 +74,11 @@ export async function claudeRoom(
   return { daemon, agent, worktree, turn, decisions, hookSettings };
 }
 
+
+/** A stand-in tmutil that records its arguments, one call per line, in `<dir>/tmutil-calls`. */
+export function fakeTmutil(): { bin: string; calls: () => string[] } {
+  const dir = tempDir('ar-tmutil-');
+  const bin = path.join(dir, 'tmutil');
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${path.join(dir, 'tmutil-calls')}'\n`, { mode: 0o755 });
+  return { bin, calls: () => (fs.existsSync(path.join(dir, 'tmutil-calls')) ? fs.readFileSync(path.join(dir, 'tmutil-calls'), 'utf8').trim().split('\n') : []) };
+}
