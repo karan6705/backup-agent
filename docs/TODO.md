@@ -69,10 +69,12 @@ that will fail or must be un-skipped when it is done.
   Claude points TMPDIR at is denied), no network, no unsandboxed retry, and
   `failIfUnavailable` so Claude exits rather than run unsandboxed. Open:
   (1) Linux needs bubblewrap and socat, and the per-user temp path there is
-  unverified; (2) test runners and package tools that need a temp folder will
-  fail inside it; consider a per-agent temp folder under the worktree that the
-  merge ignores; (3) the file tools (Write, Edit) are not sandboxed, only Bash;
-  the policy and leases cover those.
+  unverified; (2) each session now has its own /tmp/ar-<random> temp folder
+  (CLAUDE_CODE_TMPDIR; it must stay short or Claude falls back to the shared
+  one), and a test runner works inside the sandbox; (3) the file tools
+  (Write, Edit) are not sandboxed, only Bash; the policy and leases cover
+  those; (4) the keychain tool (`security`) still runs inside the sandbox;
+  the policy asks before `security find-*`.
 - **API key mode** (Phase 1): the key comes from the keychain into this
   agent's environment only (`claudeEnv` drops every inherited key today).
 
@@ -82,16 +84,15 @@ that will fail or must be un-skipped when it is done.
   board calls its done listeners, but nothing listens yet. The integrator
   (merge queue with acceptance checks) is what marks a task `done` or
   `failed`.
-- **read_inbox cursors** live in memory, so after a daemon restart an agent
-  sees its last 50 messages again. Persist them (an event, or a projection
-  column) with the dispatcher.
 - **ask_human answers:** the question reaches the owner as a message; there is
   no CLI command yet for the owner to answer it.
-- **Token files** are owner-only, under the daemon data folder. A shell
-  command naming that folder needs a typed confirmation and the file tools
-  cannot touch it, but the same OS user could still read it by hand. Peer
-  credentials on the socket (the connecting process's pid) would bind the
-  token to the shim process.
+- **Board token binding uses the connection, not the peer pid.** Node has no
+  API for SO_PEERCRED or LOCAL_PEERPID, and getpeereid only gives the uid
+  (the same for every agent). The only npm packages for it are Linux-only and
+  unmaintained since 2016. Instead the token is single-use: the shim deletes
+  its file at startup and binds one connection; any second presentation is
+  refused, revokes the session and alarms the owner. A small N-API addon
+  with prebuilds could add a pid check later.
 - **Delivery to an agent that is not running** is not queued; it is only in
   read_inbox. The dispatcher should deliver missed messages when it starts the
   agent.

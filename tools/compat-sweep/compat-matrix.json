@@ -50,7 +50,9 @@
       "disableClaudeAiConnectors": "docs: true is honored from any scope; set in --settings as a second guard behind --strict-mcp-config",
       "sandbox": "verified (macOS Seatbelt): {enabled, failIfUnavailable, allowUnsandboxedCommands:false, autoAllowBashIfSandboxed:false, network:{allowedDomains:[], strictAllowlist:true}, filesystem:{denyWrite:[/tmp/claude-<uid>, /private/tmp/claude-<uid>]}} leaves only the working folder writable (home, /tmp and the per-user temp denied) and blocks network (reported in <sandbox_violations>); the PreToolUse hook still runs first. Without the denyWrite, TMPDIR inside the sandbox is /tmp/claude-<uid> and writable.",
       "managed settings": "docs: /Library/Application Support/ClaudeCode (macOS), /etc/claude-code (Linux), C:\\\\Program Files\\\\ClaudeCode (Windows): managed-settings.json, managed-settings.d/*.json, managed-mcp.json; outrank --settings",
-      "settings reload": "docs: user, project, local and managed files are watched and reloaded mid-session"
+      "settings reload": "docs: user, project, local and managed files are watched and reloaded mid-session",
+      "sandbox credentials": "verified (2.1.301): sandbox.credentials.files mode deny makes a path unreadable (it does not even appear to exist) for sandboxed Bash; envVars mode deny unsets a variable in sandboxed commands only, hooks keep it. denyRead does not cover the Read tool.",
+      "CLAUDE_CODE_TMPDIR": "verified (2.1.301): sandboxed TMPDIR becomes <dir>/claude-<uid> when <dir> is short (25 characters worked; 47 fell back to /tmp/claude-<uid>); Claude internal temp files always move there"
     },
     "mcp": "verified: --mcp-config <0600 file> with one stdio server (team-board) loads under --strict-mcp-config; the tool appears as mcp__team-board__<tool> and the PreToolUse hook fires for it"
   },

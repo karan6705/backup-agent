@@ -222,6 +222,18 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
           .run();
         return;
       }
+      if (p.action === 'inbox_read') {
+        // Positions only move forward, so a replay lands on the same value.
+        const seq = p.read_through_seq!;
+        db.insert(agents)
+          .values({ roomId: e.room_id, agent: p.agent, engine: p.engine, status: 'registered', inboxReadSeq: seq, updatedSeq: e.seq })
+          .onConflictDoUpdate({
+            target: [agents.roomId, agents.agent],
+            set: { inboxReadSeq: sql`max(${agents.inboxReadSeq}, ${seq})`, updatedSeq: e.seq },
+          })
+          .run();
+        return;
+      }
       const status = { started: 'running', stopped: 'stopped', error: 'error' }[p.action];
       const set = {
         engine: p.engine,

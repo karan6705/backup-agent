@@ -60,3 +60,23 @@ describe('the policy decides every tool call', () => {
     expect(fs.existsSync(path.join(worktree, 'src', 'late.ts'))).toBe(false);
   });
 });
+
+describe('the session temp folder', () => {
+  it('is a fresh owner-only /tmp/ar- folder, writable in the sandbox, and removed with the session', async () => {
+    const { agent, worktree } = await claudeRoom();
+    const record = JSON.parse(fs.readFileSync(path.join(path.dirname(worktree), 'fake-claude-record.json'), 'utf8')) as {
+      argv: string[];
+      env: Record<string, string>;
+    };
+    const tempDir = record.env.CLAUDE_CODE_TMPDIR!;
+    expect(tempDir).toMatch(/^\/tmp\/ar-[A-Za-z0-9]{6}$/);
+    expect(fs.statSync(tempDir).mode & 0o777).toBe(0o700);
+    expect(record.env.npm_config_cache).toBe(`${tempDir}/npm-cache`);
+    const sandbox = (JSON.parse(record.argv[record.argv.indexOf('--settings') + 1]!) as { sandbox: { filesystem: { allowWrite: string[] }; credentials: { files: Array<{ path: string }>; envVars: Array<{ name: string }> } } }).sandbox;
+    expect(sandbox.filesystem.allowWrite).toEqual([tempDir]);
+    expect(sandbox.credentials.envVars).toEqual([{ name: 'AR_HOOK_TOKEN', mode: 'deny' }]);
+    expect(sandbox.credentials.files.map((f) => f.path)).toEqual(expect.arrayContaining(['~/.ssh', '~/.aws', '~/.claude.json', '~/.claude/.credentials.json']));
+    await agent.stop();
+    expect(fs.existsSync(tempDir)).toBe(false);
+  });
+});

@@ -11,6 +11,7 @@
 
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { ClaudeAdapter, type ClaudeMode } from '@agent-rooms/adapters';
 import { TEAM_BOARD_SERVER } from '@agent-rooms/protocol';
@@ -53,18 +54,20 @@ export interface ClaudeAgent {
 
 export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptions): Promise<ClaudeAgent> {
   const worktree = fs.realpathSync(options.worktree);
+  const tempDir = makeSessionTempDir();
   const policySession = daemon.policy.registerSession({
     roomId: options.roomId,
     agent: options.agent,
     ...(options.taskId !== undefined ? { taskId: options.taskId } : {}),
     engine: 'claude',
     worktree,
+    tempDir,
     trust: options.trust ?? 'own',
     // Recorded from this launch config, never from anything the agent reports.
     sandbox:
       options.sandbox === false
         ? { kind: 'none' }
-        : { kind: 'claude-bash-sandbox', writableRoots: [worktree], networkAccess: false },
+        : { kind: 'claude-bash-sandbox', writableRoots: [worktree, tempDir], networkAccess: false },
   });
   let chain: string[] = [];
 
@@ -74,7 +77,7 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
   const role = options.boardRole ?? 'worker';
   const identity = { roomId: options.roomId, agent: options.agent, role };
   const boardToken = daemon.boardServer.register(identity);
-  const leaveBoard = daemon.board.join(identity, () => chain);
+  const leaveBoard = daemon.board.join(identity, { engine: 'claude', chain: () => chain });
   const secret = (name: string, content: string) => {
     const file = path.join(runDir, `${name}-${randomBytes(6).toString('hex')}`);
     fs.writeFileSync(file, content, { mode: 0o600, flag: 'wx' });
@@ -104,6 +107,8 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
     cwd: worktree,
     mode: options.mode,
     sandbox: options.sandbox !== false,
+    tempDir,
+    protectedPaths: [fs.realpathSync(daemon.dataDir)],
     ...(options.instructions ? { instructions: options.instructions } : {}),
     ...(options.model ? { model: options.model } : {}),
     mcpConfig: mcpConfigFile,
@@ -146,9 +151,10 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
 
   // Board messages arrive at the next turn boundary, as envelopes.
   const stopDelivery = daemon.board.onDeliver((d) => {
-    if (d.roomId !== options.roomId || d.to !== options.agent) return;
+    if (d.roomId !== options.roomId || d.to !== options.agent) return false;
     chain = [...new Set([...chain, ...d.eventIds])].slice(-64);
     adapter.inject(d.text);
+    return true;
   });
 
   try {
@@ -156,6 +162,7 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
   } catch (err) {
     stopDelivery();
     leaveBoardFully();
+    removeSessionTempDir(tempDir);
     throw err;
   }
   record({ action: 'started' });
@@ -176,7 +183,27 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
       leaveBoardFully();
       await adapter.stop();
       daemon.policy.endSession(policySession);
+      removeSessionTempDir(tempDir);
       record({ action: 'stopped' });
     },
   };
+}
+
+/**
+ * The session's own temp folder: a fresh owner-only /tmp/ar-<random>. Claude
+ * points sandboxed commands' TMPDIR under it only when the path is short
+ * (verified on 2.1.301: a 25-character path worked, a 47-character one fell
+ * back to the shared per-user folder), so it cannot live under the data
+ * folder in the home directory.
+ */
+export function makeSessionTempDir(): string {
+  const dir = fs.mkdtempSync(process.platform === 'win32' ? path.join(os.tmpdir(), 'ar-') : '/tmp/ar-');
+  fs.chmodSync(dir, 0o700);
+  return dir;
+}
+
+export function removeSessionTempDir(dir: string): void {
+  // Only ever a folder this module made.
+  if (!/[\\/]ar-[A-Za-z0-9]{6}$/.test(dir)) throw new Error(`refusing to remove ${dir}`);
+  fs.rmSync(dir, { recursive: true, force: true });
 }

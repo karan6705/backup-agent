@@ -11,7 +11,7 @@ import { BoardServer } from '@agent-rooms/team-board-mcp';
 import { BoardService } from './board/board-service.js';
 import { inspectClaudeManagedSettings } from './agents/claude-managed.js';
 import { createLogger, type Logger } from './logger.js';
-import { ApprovalService, type ApprovalPrompt } from './policy/approvals.js';
+import { ApprovalService, type ApprovalPrompt, type Notifier } from './policy/approvals.js';
 import { PolicyEngine } from './policy/engine.js';
 import { DEFAULT_POLICY_FILE, loadPolicy } from './policy/rules.js';
 import { EventStore } from './store/event-store.js';
@@ -29,6 +29,8 @@ export interface DaemonOptions {
   policyFile?: string;
   /** Where approval cards go, e.g. createCliPrompt. */
   prompt?: ApprovalPrompt;
+  /** Where notices go (summaries and alarms), e.g. createCliNotifier. */
+  notifier?: Notifier;
   /** Claude Code's managed settings folder and MDM profile folders. Tests only; defaults per OS. */
   claudeManaged?: { dir?: string; profileDirs?: string[] };
 }
@@ -67,7 +69,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   logger.info('event log verified', { file: store.file });
   try {
     const leases = new LeaseManager(store, options.now ? { now: options.now } : {});
-    const approvals = new ApprovalService(store, { ...(options.now ? { now: options.now } : {}), ...(options.prompt ? { prompt: options.prompt } : {}) });
+    const approvals = new ApprovalService(store, {
+      ...(options.now ? { now: options.now } : {}),
+      ...(options.prompt ? { prompt: options.prompt } : {}),
+      ...(options.notifier ? { notifier: options.notifier } : {}),
+    });
     const worktrees = new WorktreeManager(store, { dataDir, approvals, ...(options.git ? { git: options.git } : {}) });
     const loaded = loadPolicy(options.policyFile ?? DEFAULT_POLICY_FILE);
     if (loaded.ok) logger.info('policy rules loaded', { file: loaded.policy.file, rules: loaded.policy.rules.length });
@@ -93,6 +99,21 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const hooks = await HookServer.listen({ dir: path.join(dataDir, 'run') });
     const board = new BoardService({ store, leases, approvals, ...(options.now ? { now: options.now } : {}) });
     const boardServer = await BoardServer.listen({ dir: path.join(dataDir, 'run'), handler: board.handle });
+    boardServer.onSecurityEvent((e) => {
+      if (e.kind === 'token_reused') {
+        logger.warn('a Team Board token was presented twice; the session was revoked', { room: e.identity.roomId, agent: e.identity.agent });
+        approvals.notify({
+          roomId: e.identity.roomId,
+          agent: e.identity.agent,
+          title: 'Team Board token reused',
+          body:
+            `Another connection presented ${e.identity.agent}'s Team Board token. Only the agent's own board process should ever hold it, ` +
+            `so the board session was revoked. ${e.identity.agent} can no longer post or read until it is restarted.`,
+        });
+      } else {
+        logger.warn('an agent lost its Team Board connection', { room: e.identity.roomId, agent: e.identity.agent });
+      }
+    });
     return {
       dataDir,
       store,

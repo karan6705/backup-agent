@@ -5,7 +5,7 @@
 
 import { and, asc, eq, gt, ne, or } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { approvals, leases, messages, tasks, worktrees } from './schema.js';
+import { agents, approvals, leases, messages, tasks, worktrees } from './schema.js';
 
 export type TaskRow = typeof tasks.$inferSelect;
 export type LeaseRow = typeof leases.$inferSelect;
@@ -16,6 +16,14 @@ export type MessageRow = typeof messages.$inferSelect;
 export function createReadModel(orm: BetterSQLite3Database<Record<string, never>>) {
   return {
     task: (taskId: string): TaskRow | undefined => orm.select().from(tasks).where(eq(tasks.taskId, taskId)).get(),
+
+    /** Board messages up to this seq have been given to the agent (read_inbox or a turn-boundary delivery). */
+    inboxReadSeq: (roomId: string, agent: string): number =>
+      orm
+        .select({ seq: agents.inboxReadSeq })
+        .from(agents)
+        .where(and(eq(agents.roomId, roomId), eq(agents.agent, agent)))
+        .get()?.seq ?? 0,
 
     tasksInRoom: (roomId: string): TaskRow[] => orm.select().from(tasks).where(eq(tasks.roomId, roomId)).all(),
 

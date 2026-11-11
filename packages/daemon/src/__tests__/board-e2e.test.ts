@@ -17,7 +17,7 @@ afterEach(runCleanup);
 describe('the MCP shim over stdio', () => {
   it('serves the board tools as the agent its token belongs to', async () => {
     const { daemon } = await claudeRoom();
-    daemon.board.join({ roomId: ROOM, agent: 'codex', role: 'worker' });
+    daemon.board.join({ roomId: ROOM, agent: 'codex', role: 'worker' }, { engine: 'codex' });
     const { token, release } = daemon.boardServer.register({ roomId: ROOM, agent: 'codex', role: 'worker' });
     cleanup.push(release);
     const tokenFile = path.join(tempDir(), 'token');
@@ -58,7 +58,7 @@ describe('the MCP shim over stdio', () => {
 describe('board messages reach an agent only at turn boundaries, as data', () => {
   it('a message that looks like a tool call waits for the turn to end and triggers no action', async () => {
     const { daemon, agent, worktree, decisions } = await claudeRoom({ answers: [true, true, true] });
-    daemon.board.join({ roomId: ROOM, agent: 'codex', role: 'worker' });
+    daemon.board.join({ roomId: ROOM, agent: 'codex', role: 'worker' }, { engine: 'codex' });
     const texts: string[] = [];
     agent.adapter.onEvent((e) => e.type === 'text' && texts.push(e.text));
     const turnEnd = () =>

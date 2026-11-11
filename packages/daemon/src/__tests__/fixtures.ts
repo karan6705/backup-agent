@@ -1,3 +1,4 @@
+import { afterAll } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -10,8 +11,16 @@ export const owner = { kind: 'human', id: 'owner' } as const;
 export const coordinator = { kind: 'coordinator', id: 'coordinator' } as const;
 export const agent = (id: string) => ({ kind: 'agent', id }) as const;
 
+const made: string[] = [];
+// Registered in whichever test file imports this module: its temp folders go when it finishes.
+afterAll(() => {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 export function tempDir(prefix = 'ar-store-'): string {
-  return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
+  made.push(dir);
+  return dir;
 }
 
 /**

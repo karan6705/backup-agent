@@ -9,6 +9,7 @@ export {
   claudeSessionConfig,
   claudeSettings,
   claudeSandboxSettings,
+  SANDBOX_DENIED_READS,
   hookCommand,
   hookClientPath,
   type ClaudeLaunch,

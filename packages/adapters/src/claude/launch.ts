@@ -40,12 +40,50 @@ export const HOOK_CLIENT_TIMEOUT_MS = 16 * 60_000;
 
 export type ClaudeMode = 'plan' | 'manual' | 'acceptEdits' | 'dontAsk';
 
-export function claudeEnv(hook: { endpoint: string; token: string }, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function claudeEnv(
+  hook: { endpoint: string; token: string },
+  source: NodeJS.ProcessEnv = process.env,
+  tempDir?: string,
+): Record<string, string> {
   return agentEnv(
-    { [HOOK_ENV.endpoint]: hook.endpoint, [HOOK_ENV.token]: hook.token, [HOOK_ENV.timeoutMs]: String(HOOK_CLIENT_TIMEOUT_MS) },
+    {
+      [HOOK_ENV.endpoint]: hook.endpoint,
+      [HOOK_ENV.token]: hook.token,
+      [HOOK_ENV.timeoutMs]: String(HOOK_CLIENT_TIMEOUT_MS),
+      // The session's own temp folder. Claude appends /claude-<uid> and points
+      // sandboxed commands' TMPDIR there (verified on 2.1.301 for a short path).
+      ...(tempDir ? { CLAUDE_CODE_TMPDIR: tempDir, npm_config_cache: `${tempDir}/npm-cache` } : {}),
+    },
     source,
   );
 }
+
+/**
+ * Files sandboxed commands may not read (`sandbox.credentials`, mode deny;
+ * verified on 2.1.301: a denied path does not even appear to exist). The
+ * file tools follow the policy engine instead. The hook token is unset in
+ * sandboxed commands; hooks run outside the sandbox and still get it.
+ */
+export const SANDBOX_DENIED_READS = [
+  '~/.ssh',
+  '~/.aws',
+  '~/.gnupg',
+  '~/.kube',
+  '~/.docker/config.json',
+  '~/.netrc',
+  '~/.npmrc',
+  '~/.pypirc',
+  '~/.git-credentials',
+  '~/.config/gh',
+  '~/.config/gcloud',
+  '~/.azure',
+  '~/.claude.json',
+  '~/.claude/.credentials.json',
+  '~/.codex',
+  '~/.grok',
+  '~/.config/opencode',
+  '~/.local/share/opencode',
+];
 
 /**
  * Claude Code's own bash sandbox (Seatbelt on macOS, bubblewrap on Linux),
@@ -54,7 +92,10 @@ export function claudeEnv(hook: { endpoint: string; token: string }, source: Nod
  * no network, no unsandboxed retry, and Claude exits at startup rather than
  * run unsandboxed when the sandbox cannot start.
  */
-export function claudeSandboxSettings(uid: number | undefined = process.getuid?.()): Record<string, unknown> {
+export function claudeSandboxSettings(
+  options: { uid?: number; tempDir?: string; protectedPaths?: string[] } = {},
+): Record<string, unknown> {
+  const uid = options.uid ?? process.getuid?.();
   const perUserTemp = uid === undefined ? [] : [`/tmp/claude-${uid}`, `/private/tmp/claude-${uid}`];
   return {
     enabled: true,
@@ -63,7 +104,11 @@ export function claudeSandboxSettings(uid: number | undefined = process.getuid?.
     autoAllowBashIfSandboxed: false,
     excludedCommands: [],
     network: { allowedDomains: [], strictAllowlist: true },
-    filesystem: { denyWrite: perUserTemp },
+    filesystem: { denyWrite: perUserTemp, allowWrite: options.tempDir ? [options.tempDir] : [] },
+    credentials: {
+      files: [...SANDBOX_DENIED_READS, ...(options.protectedPaths ?? [])].map((p) => ({ path: p, mode: 'deny' })),
+      envVars: [{ name: HOOK_ENV.token, mode: 'deny' }],
+    },
   };
 }
 
@@ -84,12 +129,22 @@ export function hookCommand(node: string = process.execPath, client: string = ho
   return `'${node}' '${client}'`;
 }
 
-export function claudeSettings(command: string = hookCommand(), options: { sandbox?: boolean } = {}): Record<string, unknown> {
+export function claudeSettings(
+  command: string = hookCommand(),
+  options: { sandbox?: boolean; tempDir?: string; protectedPaths?: string[] } = {},
+): Record<string, unknown> {
   return {
     disableAllHooks: false,
     // Honored from any scope: a second guard, behind --strict-mcp-config, against the owner's claude.ai connectors.
     disableClaudeAiConnectors: true,
-    ...(options.sandbox === false ? {} : { sandbox: claudeSandboxSettings() }),
+    ...(options.sandbox === false
+      ? {}
+      : {
+          sandbox: claudeSandboxSettings({
+            ...(options.tempDir ? { tempDir: options.tempDir } : {}),
+            ...(options.protectedPaths ? { protectedPaths: options.protectedPaths } : {}),
+          }),
+        }),
     hooks: {
       PreToolUse: [
         { matcher: '*', hooks: [{ type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS, onFailure: 'block' }] },
@@ -113,6 +168,14 @@ export interface ClaudeLaunch {
   /** Turn on Claude's bash sandbox (worktree-only writes, no network). Default true. */
   sandbox?: boolean;
   /**
+   * The session's own temp folder, writable in the sandbox. Must be a short
+   * path (Claude falls back to a shared folder for long ones); the daemon
+   * uses /tmp/ar-<random>.
+   */
+  tempDir?: string;
+  /** More paths sandboxed commands may not read, such as the daemon's data folder. */
+  protectedPaths?: string[];
+  /**
    * The daemon's instructions for this agent, passed with
    * --append-system-prompt. Never written to a file in the worktree: agents
    * may not write CLAUDE.md or any other instruction file.
@@ -128,11 +191,17 @@ export function claudeSessionConfig(launch: ClaudeLaunch): SessionConfig {
     name: launch.name,
     cwd: launch.cwd,
     permissionMode: launch.mode,
-    settings: JSON.stringify(claudeSettings(launch.hookCommand ?? hookCommand(), { sandbox: launch.sandbox !== false })),
+    settings: JSON.stringify(
+      claudeSettings(launch.hookCommand ?? hookCommand(), {
+        sandbox: launch.sandbox !== false,
+        ...(launch.tempDir ? { tempDir: launch.tempDir } : {}),
+        ...(launch.protectedPaths ? { protectedPaths: launch.protectedPaths } : {}),
+      }),
+    ),
     settingSources: [],
     strictMcpConfig: true,
     tools: [...CLAUDE_TOOLS],
-    env: claudeEnv(launch.hook, launch.env),
+    env: claudeEnv(launch.hook, launch.env, launch.tempDir),
     ...(launch.model ? { model: launch.model } : {}),
     ...(launch.mcpConfig ? { mcpConfig: launch.mcpConfig } : {}),
     ...(launch.instructions ? { appendSystemPrompt: checkedInstructions(launch.instructions) } : {}),

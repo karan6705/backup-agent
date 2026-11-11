@@ -31,8 +31,10 @@ export {
   type ApprovalCard,
   type ApprovalOutcome,
   type ApprovalPrompt,
+  type Notice,
+  type Notifier,
 } from './policy/approvals.js';
-export { createCliPrompt, renderApprovalCard, terminalSafe } from './policy/cli-prompt.js';
+export { createCliNotifier, createCliPrompt, renderApprovalCard, terminalSafe } from './policy/cli-prompt.js';
 export { loadPolicy, DEFAULT_POLICY_FILE, CATEGORIES, type Category, type LoadedPolicy, type Policy } from './policy/rules.js';
 export { normalize, type ActionInput, type NormalizedAction, type PolicyContext } from './policy/normalize.js';
 export { analyzeCommand, tokenize, type CommandAnalysis } from './policy/commands.js';

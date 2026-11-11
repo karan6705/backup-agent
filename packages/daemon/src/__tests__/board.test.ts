@@ -25,10 +25,10 @@ async function room(options: { answers?: boolean[] } = {}) {
   });
   running.push(daemon);
   const id = (agent: string, role: BoardIdentity['role'] = 'worker'): BoardIdentity => ({ roomId: ROOM, agent, role });
-  for (const a of ['codex', 'claude', 'grok']) daemon.board.join(id(a));
-  daemon.board.join(id('planner', 'planner'));
+  for (const a of ['codex', 'claude', 'grok']) daemon.board.join(id(a), { engine: 'codex' });
+  daemon.board.join(id('planner', 'planner'), { engine: 'codex' });
   const deliveries: Delivery[] = [];
-  daemon.board.onDeliver((d) => deliveries.push(d));
+  daemon.board.onDeliver((d) => void deliveries.push(d));
   const call = (agent: string, tool: BoardTool, args: unknown, role: BoardIdentity['role'] = 'worker') =>
     daemon.board.handle(id(agent, role), tool, args) as Promise<Record<string, unknown> & string>;
   const types = () => daemon.store.events(ROOM).map((e) => `${e.type}${'action' in e.payload ? `:${(e.payload as { action: string }).action}` : ''}`);
@@ -52,7 +52,7 @@ describe('post_message', () => {
   it('records the session’s agent as the sender and delivers an envelope', async () => {
     const { daemon, call, deliveries } = await room();
     const r = await call('codex', 'post_message', { to: 'claude', body: 'the API is at /api/todos' });
-    const msg = daemon.store.events(ROOM).at(-1)!;
+    const msg = daemon.store.events(ROOM).filter((e) => e.type === 'message').at(-1)!;
     expect(msg).toMatchObject({ type: 'message', actor: { kind: 'agent', id: 'codex' }, payload: { from: 'codex', to: 'claude', kind: 'board' } });
     expect(r).toMatchObject({ message_id: msg.id, delivered_to: ['claude'] });
     expect(deliveries).toHaveLength(1);
@@ -114,6 +114,42 @@ describe('read_inbox', () => {
     expect(inbox).not.toContain('for grok');
     expect(inbox).not.toContain('claude to all');
     expect(await call('claude', 'read_inbox', {})).toBe('No new messages.');
+  });
+});
+
+describe('inbox positions are events', () => {
+  it('a message delivered at a turn boundary is never returned by read_inbox', async () => {
+    const { daemon, call } = await room();
+    daemon.board.onDeliver((d) => d.to === 'claude');
+    await call('codex', 'post_message', { to: 'claude', body: 'pushed' });
+    expect(await call('claude', 'read_inbox', {})).toBe('No new messages.');
+    expect(daemon.store.events(ROOM).at(-1)).toMatchObject({ type: 'agent', actor: { kind: 'coordinator' }, payload: { action: 'inbox_read', agent: 'claude' } });
+  });
+
+  it('survive a daemon restart: nothing is returned twice, new messages are', async () => {
+    const dataDir = path.join(tempDir(), 'data');
+    const first = await startDaemon({ dataDir, logger: silent });
+    const codex = { roomId: ROOM, agent: 'codex', role: 'worker' } as const;
+    const claude = { roomId: ROOM, agent: 'claude', role: 'worker' } as const;
+    first.board.join(codex, { engine: 'codex' });
+    first.board.join(claude, { engine: 'claude' });
+    await first.board.handle(codex, 'post_message', { to: 'claude', body: 'one' });
+    await first.board.handle(codex, 'post_message', { to: 'claude', body: 'two' });
+    expect(await first.board.handle(claude, 'read_inbox', {})).toContain('two');
+    first.stop();
+
+    const second = await startDaemon({ dataDir, logger: silent });
+    running.push(second);
+    second.board.join(codex, { engine: 'codex' });
+    second.board.join(claude, { engine: 'claude' });
+    expect(await second.board.handle(claude, 'read_inbox', {})).toBe('No new messages.');
+    await second.board.handle(codex, 'post_message', { to: 'claude', body: 'three' });
+    const inbox = (await second.board.handle(claude, 'read_inbox', {})) as string;
+    expect(inbox).toContain('three');
+    expect(inbox).not.toContain('two');
+    // The position is in the log, so a projection rebuild keeps it.
+    second.store.rebuildProjections();
+    expect(await second.board.handle(claude, 'read_inbox', {})).toBe('No new messages.');
   });
 });
 

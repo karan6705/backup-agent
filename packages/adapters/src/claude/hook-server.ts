@@ -36,6 +36,8 @@ const MAX_SOCKET_PATH = 100;
 const digest = (token: string) => createHash('sha256').update(token).digest();
 
 export class HookServer {
+  /** Set when listen() had to make a short socket folder in /tmp. */
+  private fallbackDir: string | undefined;
   private readonly handlers = new Map<string, { digest: Buffer; handler: PermissionHandler }>();
 
   private constructor(
@@ -47,6 +49,7 @@ export class HookServer {
 
   static async listen(options: HookServerOptions): Promise<HookServer> {
     let endpoint: string;
+    let fallbackDir: string | undefined;
     if (process.platform === 'win32') {
       endpoint = `\\\\.\\pipe\\agent-rooms-hooks-${randomBytes(8).toString('hex')}`;
     } else {
@@ -59,6 +62,7 @@ export class HookServer {
         // Too long for a socket address: use a fresh owner-only folder in /tmp instead.
         const short = fs.mkdtempSync('/tmp/ar-');
         fs.chmodSync(short, 0o700);
+        fallbackDir = short;
         endpoint = path.join(short, name);
       }
     }
@@ -74,6 +78,7 @@ export class HookServer {
       hooks.server.listen(endpoint, () => resolve());
     });
     if (process.platform !== 'win32') fs.chmodSync(endpoint, 0o600);
+    hooks.fallbackDir = fallbackDir;
     return hooks;
   }
 
@@ -88,6 +93,8 @@ export class HookServer {
   async close(): Promise<void> {
     this.handlers.clear();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
+    // A short socket folder made because the requested one was too long.
+    if (this.fallbackDir) fs.rmSync(this.fallbackDir, { recursive: true, force: true });
   }
 
   private lookup(token: string): PermissionHandler | undefined {

@@ -56,6 +56,7 @@ export interface DoneReport {
 
 interface Member {
   identity: BoardIdentity;
+  engine: 'claude' | 'codex' | 'acp';
   /** The agent's current causal chain (the events that led to its current turn). */
   chain: () => string[];
 }
@@ -66,9 +67,9 @@ const ACTIVE = new Set(['claimed', 'in_progress']);
 
 export class BoardService {
   private readonly members = new Map<string, Member>();
-  private readonly cursors = new Map<string, number>();
   private readonly postTimes = new Map<string, number[]>();
-  private readonly deliveryListeners = new Set<(d: Delivery) => void>();
+  /** Each returns true when it handed the delivery to the recipient's adapter. */
+  private readonly deliveryListeners = new Set<(d: Delivery) => boolean | void>();
   private readonly doneListeners = new Set<(r: DoneReport) => void>();
   private readonly now: () => Date;
 
@@ -79,14 +80,18 @@ export class BoardService {
   }
 
   /** An agent joins the room's board when the daemon launches it. */
-  join(identity: BoardIdentity, chain: () => string[] = () => []): () => void {
+  join(identity: BoardIdentity, options: { engine: Member['engine']; chain?: () => string[] }): () => void {
     const k = key(identity.roomId, identity.agent);
-    this.members.set(k, { identity: { ...identity }, chain });
+    this.members.set(k, { identity: { ...identity }, engine: options.engine, chain: options.chain ?? (() => []) });
     return () => this.members.delete(k);
   }
 
-  /** Called with each delivery; the daemon hands it to the recipient's adapter (inject: next turn boundary). */
-  onDeliver(listener: (d: Delivery) => void): () => void {
+  /**
+   * Called with each delivery; the daemon hands it to the recipient's adapter
+   * (inject: next turn boundary) and returns true. Only a delivery some
+   * listener took counts as read.
+   */
+  onDeliver(listener: (d: Delivery) => boolean | void): () => void {
     this.deliveryListeners.add(listener);
     return () => this.deliveryListeners.delete(listener);
   }
@@ -180,16 +185,26 @@ export class BoardService {
 
   private deliver(roomId: string, to: string, events: StoredEvent[]): void {
     const text = [ENVELOPE_PREAMBLE, ...events.map(envelopeOf)].join('\n');
-    for (const l of this.deliveryListeners) l({ roomId, to, eventIds: events.map((e) => e.id), text });
+    let taken = false;
+    for (const l of this.deliveryListeners) if (l({ roomId, to, eventIds: events.map((e) => e.id), text }) === true) taken = true;
+    // Handed to the agent: read_inbox will not return these again, after a restart too.
+    const recipient = this.members.get(key(roomId, to));
+    if (taken && recipient) this.markRead(recipient, Math.max(...events.map((e) => e.seq)));
+  }
+
+  /** Record that `m` has been given every board message through `seq`. Positions only move forward. */
+  private markRead(m: Member, seq: number): void {
+    const { roomId, agent } = m.identity;
+    if (seq <= this.deps.store.read.inboxReadSeq(roomId, agent)) return;
+    this.coordinatorEvent(roomId, 'agent', { action: 'inbox_read', agent, engine: m.engine, read_through_seq: seq }, []);
   }
 
   private readInbox(m: Member) {
     const { roomId, agent } = m.identity;
-    const k = key(roomId, agent);
-    const rows = this.deps.store.read.inbox(roomId, agent, this.cursors.get(k) ?? 0, BOARD_LIMITS.maxInboxBatch);
+    const rows = this.deps.store.read.inbox(roomId, agent, this.deps.store.read.inboxReadSeq(roomId, agent), BOARD_LIMITS.maxInboxBatch);
     if (rows.length === 0) return 'No new messages.';
-    this.cursors.set(k, rows.at(-1)!.seq);
     const events = rows.map((r) => this.deps.store.event(r.eventId)).filter((e): e is StoredEvent => e !== undefined);
+    this.markRead(m, rows.at(-1)!.seq);
     return [ENVELOPE_PREAMBLE, ...events.map(envelopeOf)].join('\n');
   }
 

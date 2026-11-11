@@ -16,8 +16,9 @@ import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite
  * Bumped whenever a projection table changes. Opening an older database drops
  * the projection tables and rebuilds them from the events.
  * 2: worktrees. 3: approvals.action_key and approvals.granted_event_id.
+ * 4: agents.inbox_read_seq.
  */
-export const DB_SCHEMA_VERSION = 3;
+export const DB_SCHEMA_VERSION = 4;
 
 export const EVENTS_DDL = `
 CREATE TABLE IF NOT EXISTS events (
@@ -109,6 +110,7 @@ CREATE TABLE IF NOT EXISTS agents (
   status             TEXT NOT NULL,
   vendor_session_ref TEXT,
   last_error         TEXT,
+  inbox_read_seq     INTEGER NOT NULL DEFAULT 0,
   updated_seq        INTEGER NOT NULL,
   PRIMARY KEY (room_id, agent)
 );
@@ -232,6 +234,7 @@ export const agents = sqliteTable(
     status: text('status').notNull(),
     vendorSessionRef: text('vendor_session_ref'),
     lastError: text('last_error'),
+    inboxReadSeq: integer('inbox_read_seq').notNull().default(0),
     updatedSeq: integer('updated_seq').notNull(),
   },
   (t) => [primaryKey({ columns: [t.roomId, t.agent] })],

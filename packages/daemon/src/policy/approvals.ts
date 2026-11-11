@@ -42,6 +42,17 @@ export interface ApprovalAnswer {
 /** Shows a card and resolves with the human's answer. Aborted when the request expires. */
 export type ApprovalPrompt = (card: ApprovalCard, signal: AbortSignal) => Promise<ApprovalAnswer>;
 
+/** Something the owner should know that needs no answer: a summary or an alarm. */
+export interface Notice {
+  roomId: string;
+  /** The agent it concerns. */
+  agent: string;
+  title: string;
+  body: string;
+}
+
+export type Notifier = (notice: Notice) => void;
+
 export interface ApprovalOutcome {
   granted: boolean;
   scope: GrantScope;
@@ -66,14 +77,40 @@ export class ApprovalService {
   private readonly ttlMs: number;
   private readonly pending = new Map<string, Pending>();
   private prompt: ApprovalPrompt | undefined;
+  private notifier: Notifier | undefined;
 
   constructor(
     private readonly store: EventStore,
-    options: { now?: () => Date; ttlMs?: number; prompt?: ApprovalPrompt } = {},
+    options: { now?: () => Date; ttlMs?: number; prompt?: ApprovalPrompt; notifier?: Notifier } = {},
   ) {
     this.now = options.now ?? (() => new Date());
     this.ttlMs = options.ttlMs ?? APPROVAL_TTL_MS;
     this.prompt = options.prompt;
+    this.notifier = options.notifier;
+  }
+
+  setNotifier(notifier: Notifier | undefined): void {
+    this.notifier = notifier;
+  }
+
+  /**
+   * Tell the owner something that needs no answer. Recorded as a system
+   * message to the owner (so it survives a restart and reaches every
+   * screen), then shown by the notifier.
+   */
+  notify(notice: Notice): void {
+    this.store.append({
+      room_id: notice.roomId,
+      type: 'message',
+      ...COORDINATOR,
+      causal_chain: [],
+      payload: { kind: 'system', from: 'coordinator', to: 'owner', body: `${notice.title}: ${notice.body}`.slice(0, 8_000) },
+    });
+    try {
+      this.notifier?.(notice);
+    } catch {
+      // A broken notifier must not break the caller; the message is recorded.
+    }
   }
 
   /** Where cards go. Without one, requests wait for answer() until they expire. */

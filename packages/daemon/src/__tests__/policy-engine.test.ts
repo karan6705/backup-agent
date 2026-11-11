@@ -228,6 +228,23 @@ describe('the sandbox signal comes only from the daemon’s launch record', () =
         h.engine.registerSession(launch(h, { engine: 'claude', sandbox: { kind: 'claude-bash-sandbox', writableRoots: [h.worktree], networkAccess: false } })),
       ),
     ).toMatchObject({ outcome: 'allow' });
+    // The session's own temp folder may be writable too, and nothing else.
+    expect(
+      await decisionFor(
+        h,
+        h.engine.registerSession(
+          launch(h, { engine: 'claude', tempDir: '/tmp/ar-abc123', sandbox: { kind: 'claude-bash-sandbox', writableRoots: [h.worktree, '/tmp/ar-abc123'], networkAccess: false } }),
+        ),
+      ),
+    ).toMatchObject({ outcome: 'allow' });
+    expect(
+      await decisionFor(
+        h,
+        h.engine.registerSession(
+          launch(h, { engine: 'claude', tempDir: '/tmp/ar-abc123', sandbox: { kind: 'claude-bash-sandbox', writableRoots: [h.worktree, '/tmp'], networkAccess: false } }),
+        ),
+      ),
+    ).toMatchObject({ outcome: 'ask' });
     for (const over of [
       { engine: 'claude' as const },
       { engine: 'codex' as const, sandbox: { kind: 'claude-bash-sandbox' as const, writableRoots: [h.worktree], networkAccess: false } },
@@ -366,6 +383,26 @@ describe('approval rate limit and repeats', () => {
     await settle();
     expect(h.approvals.waiting()).toHaveLength(12);
     void results;
+  });
+
+  it('sends one summary card per burst, saying how many requests were dropped', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-06T09:00:00.000Z') });
+    const h = harness();
+    const notices: Array<{ title: string; body: string; agent: string }> = [];
+    h.approvals.setNotifier((n) => notices.push(n));
+    const s = h.session();
+    for (let i = 0; i < 10; i++) void h.runIn(s, { kind: 'command', command: `make t-${i}` });
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 3; i++) expect(await h.runIn(s, { kind: 'command', command: `make drop-${i}` })).toMatchObject({ outcome: 'deny' });
+    expect(notices).toEqual([]);
+    h.clock.advance(60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ agent: 'codex', title: 'Approval requests dropped', body: expect.stringContaining('3 requests were denied without asking you') });
+    expect(h.store.events(ROOM).filter((e) => e.type === 'message').at(-1)).toMatchObject({
+      actor: { kind: 'coordinator' },
+      payload: { kind: 'system', to: 'owner', body: expect.stringContaining('3 requests were denied') },
+    });
   });
 
   it('puts repeats of the same waiting action on one card', async () => {

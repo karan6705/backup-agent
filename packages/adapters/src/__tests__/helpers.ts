@@ -1,12 +1,20 @@
+import { afterAll } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as net from 'node:net';
 
 /** A short temp folder: Unix socket paths must stay under ~100 bytes. */
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 export function shortTempDir(): string {
   const base = process.platform === 'darwin' ? '/tmp' : os.tmpdir();
-  return fs.realpathSync(fs.mkdtempSync(path.join(base, 'ar-')));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, 'ar-')));
+  made.push(dir);
+  return dir;
 }
 
 /** Send one raw line to a socket and read the whole reply. */

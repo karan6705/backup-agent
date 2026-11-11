@@ -102,6 +102,8 @@ export interface SessionLaunch {
   engine: 'claude' | 'codex' | 'acp';
   /** Real path of the agent's worktree. */
   worktree: string;
+  /** The session's own temp folder, created and removed by the daemon. */
+  tempDir?: string;
   trust: Trust;
   sandbox:
     | { kind: 'none' }
@@ -121,10 +123,13 @@ export function sandboxActive(launch: SessionLaunch): boolean {
   const engineMatches =
     (s.kind === 'codex-workspace-write' && launch.engine === 'codex') ||
     (s.kind === 'claude-bash-sandbox' && launch.engine === 'claude');
+  // Writable: the worktree, plus at most the session's own temp folder.
+  const allowed = new Set([launch.worktree, ...(launch.tempDir ? [launch.tempDir] : [])]);
   return (
     engineMatches &&
-    s.writableRoots.length === 1 &&
-    s.writableRoots[0] === launch.worktree &&
+    s.writableRoots.includes(launch.worktree) &&
+    s.writableRoots.every((r) => allowed.has(r)) &&
+    new Set(s.writableRoots).size === s.writableRoots.length &&
     !s.networkAccess
   );
 }
@@ -163,6 +168,8 @@ export class PolicyEngine {
   private readonly sessions = new Map<string, SessionLaunch>();
   /** When each session's recent approval cards were raised. */
   private readonly cardTimes = new Map<string, number[]>();
+  /** Requests the rate limit dropped, per session, until the summary goes out. */
+  private readonly dropped = new Map<string, { count: number; timer: ReturnType<typeof setTimeout>; launch: SessionLaunch }>();
   /** Cards still waiting, by session and action key: a repeat waits on the same card. */
   private readonly waiting = new Map<string, { requestId: string; outcome: Promise<ApprovalOutcome> }>();
 
@@ -176,6 +183,7 @@ export class PolicyEngine {
   }
 
   endSession(id: string): void {
+    this.flushDropped(id);
     this.sessions.delete(id);
     this.cardTimes.delete(id);
   }
@@ -259,6 +267,7 @@ export class PolicyEngine {
       const waitKey = `${req.session}\u0000${action.key}\u0000${outcome}`;
       const same = asking ? this.waiting.get(waitKey) : undefined;
       if (asking && !same && !this.takeCardSlot(req.session)) {
+        this.noteDropped(req.session, launch);
         outcome = 'deny';
         evaluation.ruleId = 'approval-rate-limit';
         evaluation.reason = `more than ${APPROVAL_RATE.max} approval requests in a minute from this agent; denied without asking`;
@@ -317,6 +326,40 @@ export class PolicyEngine {
       this.deps.logger?.error('policy engine failed; denying', { requestId, error: (err as Error).message });
       return deny(`policy engine failed: ${(err as Error).message}`);
     }
+  }
+
+  /**
+   * Count a request the rate limit dropped. The first drop of a burst starts
+   * a timer for when the window has room again; then one summary card tells
+   * the owner how many were dropped.
+   */
+  private noteDropped(session: string, launch: SessionLaunch): void {
+    const existing = this.dropped.get(session);
+    if (existing) {
+      existing.count++;
+      return;
+    }
+    const now = (this.deps.now ?? (() => new Date()))().getTime();
+    const oldest = (this.cardTimes.get(session) ?? [now])[0] ?? now;
+    const timer = setTimeout(() => this.flushDropped(session), Math.max(0, oldest + APPROVAL_RATE.windowMs - now));
+    timer.unref?.();
+    this.dropped.set(session, { count: 1, timer, launch });
+  }
+
+  private flushDropped(session: string): void {
+    const d = this.dropped.get(session);
+    if (!d) return;
+    this.dropped.delete(session);
+    clearTimeout(d.timer);
+    this.deps.approvals.notify({
+      roomId: d.launch.roomId,
+      agent: d.launch.agent,
+      title: 'Approval requests dropped',
+      body:
+        `${d.launch.agent} asked for more than ${APPROVAL_RATE.max} approvals in a minute. ` +
+        `${d.count} ${d.count === 1 ? 'request was' : 'requests were'} denied without asking you. ` +
+        'Each one is in the event log as a denied decision (rule approval-rate-limit).',
+    });
   }
 
   /** Count one new card against the session's rate; false when the window is full. */

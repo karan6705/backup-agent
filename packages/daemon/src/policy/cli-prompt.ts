@@ -9,7 +9,7 @@
 
 import * as readline from 'node:readline';
 import type { StoredEvent } from '@agent-rooms/protocol';
-import type { ApprovalAnswer, ApprovalCard, ApprovalPrompt } from './approvals.js';
+import type { ApprovalAnswer, ApprovalCard, ApprovalPrompt, Notifier } from './approvals.js';
 
 // eslint-disable-next-line no-control-regex -- finding control characters is this regex's job
 const UNSAFE_FOR_TERMINAL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
@@ -56,6 +56,13 @@ export function renderApprovalCard(card: ApprovalCard): string {
       : 'Allow? Type y to allow. Anything else denies.',
   );
   return `${lines.join('\n')}\n`;
+}
+
+/** Prints notices (summaries and alarms that need no answer) to `output`. */
+export function createCliNotifier(output: NodeJS.WritableStream): Notifier {
+  return (notice) => {
+    output.write(`\n=== ${terminalSafe(notice.title, 120)} (${envelopeAttr(notice.agent)}) ===\n${terminalSafe(notice.body, 2_000)}\n`);
+  };
 }
 
 /** A prompt that prints cards to `output` and reads one answer line per card from `input`, in order. */

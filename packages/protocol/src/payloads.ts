@@ -270,8 +270,13 @@ export const ApprovalPayload = z.strictObject({
 
 // ─── agent ──────────────────────────────────────────────────────────────────
 
-export const AgentPayload = z.strictObject({
-  action: z.enum(['started', 'stopped', 'turn_completed', 'error']),
+export const AgentPayload = z
+  .strictObject({
+  /**
+   * `inbox_read`: the agent has been given every board message up to
+   * `read_through_seq`, by read_inbox or by delivery at a turn boundary.
+   */
+  action: z.enum(['started', 'stopped', 'turn_completed', 'error', 'inbox_read']),
   agent: AgentId,
   engine: z.enum(['claude', 'codex', 'acp']),
   /** The vendor's session or thread id. The transcript stays in the vendor's own store. */
@@ -284,7 +289,11 @@ export const AgentPayload = z.strictObject({
     })
     .optional(),
   error: z.string().max(1024).optional(),
-});
+  read_through_seq: z.number().int().positive().optional(),
+})
+  .refine((a) => (a.action === 'inbox_read') === (a.read_through_seq !== undefined), {
+    message: 'an inbox_read event, and only one, carries read_through_seq',
+  });
 
 export type MessagePayload = z.infer<typeof MessagePayload>;
 export type PlanPayload = z.infer<typeof PlanPayload>;
