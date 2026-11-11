@@ -19,7 +19,8 @@
     "test": "vitest run",
     "lint": "eslint src",
     "test:live": "vitest run --config vitest.live.config.ts",
-    "keys": "node dist/cli/keys.js"
+    "keys": "node dist/cli/keys.js",
+    "codex-login": "node dist/cli/codex-login.js"
   },
   "dependencies": {
     "@agent-rooms/adapters": "workspace:*",

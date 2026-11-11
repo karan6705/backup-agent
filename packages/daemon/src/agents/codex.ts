@@ -1,27 +1,35 @@
 /**
- * Launching a Codex agent (`codex app-server`) in its worktree, in API-key
- * mode (CLAUDE.md: the only Codex mode at launch). The key comes from the OS
- * keychain at login and goes to codex over the protocol, into an ephemeral
- * credential store: never a file, the environment, a log or an event. Each
- * session gets a fresh CODEX_HOME in the daemon's run folder, so the owner's
- * ~/.codex config, profiles and MCP servers never load. Subscription
- * (ChatGPT) login stays behind a disabled flag until OpenAI approves it.
+ * Launching a Codex agent (`codex app-server`) in its worktree. Two modes:
+ *
+ * - apiKey (default): the key comes from the OS keychain at login and goes
+ *   to codex over the protocol, into an ephemeral credential store: never a
+ *   file, the environment, a log or an event. A fresh CODEX_HOME per session.
+ * - subscription: codex's own ChatGPT login, made once with `codex-login`
+ *   and kept and refreshed by codex in the persistent ~/.agent-rooms/codex-home
+ *   (never the owner's ~/.codex). We never read, copy or log those tokens.
+ *   Behind the codex subscription flag: off in release builds, "Pending
+ *   OpenAI approval."
+ *
+ * Either way the config.toml in CODEX_HOME is ours, rewritten every launch,
+ * and sandboxed commands can never read CODEX_HOME or the data folder.
  * Shared plumbing: ./launch.ts.
  */
 
-import * as fs from 'node:fs';
-import { CodexAdapter } from '@agent-rooms/adapters';
+import { CodexAdapter, type CodexAuth } from '@agent-rooms/adapters';
 import type { Daemon } from '../daemon.js';
+import { assertSubscription } from '../features.js';
 import type { ApiKeys } from '../keychain.js';
 import type { Trust } from '../policy/rules.js';
-import { launchAgent, type LaunchedAgent } from './launch.js';
+import { agentProtectedPaths, launchAgent, type LaunchedAgent } from './launch.js';
 
 export interface CodexAgentOptions {
   roomId: string;
   agent: string;
   taskId?: string;
   worktree: string;
-  /** Where the OpenAI key is. Default: the daemon's keychain-backed ApiKeys. */
+  /** How codex signs in. Default apiKey. */
+  auth?: 'apiKey' | 'subscription';
+  /** Where the OpenAI key is (apiKey mode). Default: the daemon's keychain-backed ApiKeys. */
   keys?: ApiKeys;
   model?: string;
   boardRole?: 'planner' | 'worker';
@@ -36,9 +44,28 @@ export interface CodexAgentOptions {
 export type CodexAgent = LaunchedAgent<CodexAdapter>;
 
 export function startCodexAgent(daemon: Daemon, options: CodexAgentOptions): Promise<CodexAgent> {
-  const keys = options.keys ?? daemon.keys;
-  if (!keys.has('openai')) {
-    return Promise.reject(new Error('no OpenAI API key in the keychain; store one with: pnpm --filter @agent-rooms/daemon keys set openai'));
+  const mode = options.auth ?? 'apiKey';
+  let auth: CodexAuth;
+  if (mode === 'subscription') {
+    try {
+      assertSubscription(daemon.features, 'codex');
+    } catch (err) {
+      return Promise.reject(err as Error);
+    }
+    auth = { mode: 'subscription' };
+  } else {
+    const keys = options.keys ?? daemon.keys;
+    if (!keys.has('openai')) {
+      return Promise.reject(new Error('no OpenAI API key in the keychain; store one with: pnpm --filter @agent-rooms/daemon keys set openai'));
+    }
+    auth = {
+      mode: 'apiKey',
+      apiKey: () => {
+        const key = keys.get('openai');
+        if (!key) throw new Error('the OpenAI API key is no longer in the keychain');
+        return key;
+      },
+    };
   }
   return launchAgent(
     daemon,
@@ -57,14 +84,11 @@ export function startCodexAgent(daemon: Daemon, options: CodexAgentOptions): Pro
       new CodexAdapter({
         cwd: worktree,
         tempDir,
-        home: privateDir('codex-home'),
+        // The subscription home persists (codex keeps its login there); an API-key home is the session's own.
+        home: mode === 'subscription' ? daemon.codexHome : privateDir('codex-home'),
+        auth,
         board,
-        protectedPaths: [fs.realpathSync(daemon.dataDir)],
-        apiKey: () => {
-          const key = keys.get('openai');
-          if (!key) throw new Error('the OpenAI API key is no longer in the keychain');
-          return key;
-        },
+        protectedPaths: agentProtectedPaths(daemon),
         ...(options.model ? { model: options.model } : {}),
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.codexBin ? { codexBin: options.codexBin } : {}),

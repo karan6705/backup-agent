@@ -4,7 +4,10 @@
 //
 // Knobs, read from fake-codex-knobs.json beside the working folder:
 //   projectLayerEnabled, reviewer, approvalPolicy, sandboxType, network,
-//   extraWritableRoot, extraMcpServer, accountType.
+//   extraWritableRoot, extraMcpServer, accountType, loginFails.
+// Sign-in follows codex 0.165.0: forced_login_method in config.toml refuses
+// the other kind; a ChatGPT sign-in completes on its own a moment later and
+// stores a fake token in CODEX_HOME/auth.json, as codex does with its own.
 // A turn whose text is `DO <json>` sends that server request
 // ({"method": ..., "params": ...}) and records our answer in
 // fake-codex-answers.jsonl beside the working folder.
@@ -20,13 +23,21 @@ const beside = (name) => path.join(cwd, '..', name);
 let knobs = {};
 try { knobs = JSON.parse(fs.readFileSync(beside('fake-codex-knobs.json'), 'utf8')); } catch {}
 const home = process.env.CODEX_HOME;
-fs.writeFileSync(beside('fake-codex-record.json'), JSON.stringify({ argv: process.argv.slice(2), env: process.env, config: fs.readFileSync(path.join(home, 'config.toml'), 'utf8') }));
+const homeConfig = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+const argv = process.argv.slice(2);
+try {
+  fs.writeFileSync(beside('fake-codex-record.json'), JSON.stringify({ argv, env: process.env, config: homeConfig }));
+} catch {}
+const forced = (homeConfig.match(/^forced_login_method = "([^"]+)"/m) ?? [])[1];
+const authFile = path.join(home, 'auth.json');
+/** What a stored ChatGPT login looks like to a leak scan: a JWT-shaped access token. */
+const FAKE_STORED_TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJmYWtlLWNvZGV4LXN0b3JlZC10b2tlbiJ9.ZmFrZS1zaWduYXR1cmUtZmFrZS1zaWduYXR1cmU';
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 let nextId = 1000;
 const waiting = new Map();
 const ask = (method, params) => new Promise((resolve) => { const id = nextId++; waiting.set(id, resolve); send({ id, method, params }); });
-let loggedIn = false;
+let loggedIn;
 let threadId;
 let mcpServers = {};
 
@@ -34,10 +45,37 @@ async function handle(m) {
   const reply = (result) => send({ id: m.id, result });
   switch (m.method) {
     case 'initialize': return reply({ userAgent: 'fake/0.165.0', codexHome: home, platformFamily: 'unix', platformOs: 'macos' });
-    case 'account/login/start':
-      if (m.params?.type === 'apiKey' && m.params.apiKey) { loggedIn = true; fs.writeFileSync(beside('fake-codex-key-seen'), 'yes'); }
-      return reply({ type: 'apiKey' });
-    case 'account/read': return reply({ account: loggedIn ? { type: knobs.accountType ?? 'apiKey' } : null, requiresOpenaiAuth: true, workspaceRouting: null });
+    case 'account/login/start': {
+      const type = m.params?.type;
+      if (type === 'apiKey') {
+        if (forced === 'chatgpt') return send({ id: m.id, error: { code: -32600, message: 'API key login is disabled. Use ChatGPT login instead.' } });
+        if (m.params.apiKey) { loggedIn = 'apiKey'; fs.writeFileSync(beside('fake-codex-key-seen'), 'yes'); }
+        return reply({ type: 'apiKey' });
+      }
+      if (forced === 'api') return send({ id: m.id, error: { code: -32600, message: 'ChatGPT login is disabled. Use API key login instead.' } });
+      if (type === 'chatgptAuthTokens') {
+        loggedIn = 'chatgpt';
+        fs.writeFileSync(beside('fake-codex-tokens-seen'), 'yes');
+        return reply({ type });
+      }
+      const loginId = randomUUID();
+      reply(type === 'chatgptDeviceCode'
+        ? { type, loginId, verificationUrl: 'https://auth.example.test/codex/device', userCode: 'ABCD-1234' }
+        : { type: 'chatgpt', loginId, authUrl: 'https://auth.example.test/oauth/authorize?fake=1' });
+      setTimeout(() => {
+        if (!knobs.loginFails) fs.writeFileSync(authFile, JSON.stringify({ tokens: { access_token: FAKE_STORED_TOKEN } }), { mode: 0o600 });
+        send({ method: 'account/login/completed', params: { loginId, success: !knobs.loginFails, error: knobs.loginFails ? 'Login was not completed' : null, onboardingEntrypoint: null } });
+      }, 50);
+      return;
+    }
+    case 'account/login/cancel': return reply({ status: 'canceled' });
+    case 'account/logout': fs.rmSync(authFile, { force: true }); return reply({});
+    case 'account/read': {
+      // A ChatGPT login stored by "codex" in its home counts unless this home forces API keys.
+      const stored = forced !== 'api' && fs.existsSync(authFile) ? 'chatgpt' : undefined;
+      const kind = knobs.accountType ?? loggedIn ?? stored;
+      return reply({ account: kind ? (kind === 'chatgpt' ? { type: kind, email: 'owner@example.test', planType: 'plus' } : { type: kind }) : null, requiresOpenaiAuth: true, workspaceRouting: null });
+    }
     case 'config/read': return reply({ config: {}, origins: {}, layers: [
       ...(fs.existsSync(path.join(cwd, '.codex')) ? [{ name: { type: 'project', dotCodexFolder: path.join(cwd, '.codex') }, version: '1', config: {}, disabledReason: knobs.projectLayerEnabled ? null : 'untrusted' }] : []),
       { name: { type: 'user', file: path.join(home, 'config.toml'), profile: null }, version: '1', config: {}, disabledReason: null },
@@ -45,10 +83,11 @@ async function handle(m) {
     case 'thread/start': {
       threadId = randomUUID();
       mcpServers = m.params?.config?.mcp_servers ?? {};
-      // Like codex 0.165.0 under the agent-rooms profile: the profile's write folders, as read from CODEX_HOME.
-      const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
-      const roots = [...config.matchAll(/^"(\/[^"]+)" = "write"$/gm)].map((x) => x[1]);
-      const profileId = (config.match(/^default_permissions = "([^"]+)"/m) ?? [])[1];
+      // Like codex 0.165.0 under the agent-rooms profile: the write folders from the
+      // profile's filesystem table (passed with -c), the profile from CODEX_HOME.
+      const fsArg = argv.find((a) => a.startsWith('permissions.') && a.includes('.filesystem=')) ?? '';
+      const roots = [...fsArg.matchAll(/"(\/[^"]+)" = "write"/g)].map((x) => x[1]);
+      const profileId = (homeConfig.match(/^default_permissions = "([^"]+)"/m) ?? [])[1];
       reply({
         thread: { id: threadId },
         approvalPolicy: knobs.approvalPolicy ?? m.params.approvalPolicy,

@@ -17,5 +17,18 @@ export {
 } from './claude/launch.js';
 export { CLAUDE_TOOLS, mapClaudeToolCall } from './claude/tools.js';
 export { CodexAdapter, type CodexAdapterOptions } from './codex/adapter.js';
-export { CODEX_VERIFIED_VERSION, CODEX_ARGS, CODEX_PROFILE, codexConfigToml, codexEnv, codexThreadStart, prepareCodexHome, type BoardServerLaunch, type CodexHomeOptions } from './codex/launch.js';
+export {
+  CODEX_VERIFIED_VERSION,
+  CODEX_ARGS,
+  CODEX_PROFILE,
+  codexConfigToml,
+  codexEnv,
+  codexSessionOverrides,
+  codexThreadStart,
+  prepareCodexHome,
+  type BoardServerLaunch,
+  type CodexAuthMode,
+  type CodexSessionPaths,
+} from './codex/launch.js';
+export { CODEX_LOGIN_HINT, codexAccountKind, codexLogin, codexLogout, type ChatgptTokens, type CodexAuth, type CodexLoginOptions, type CodexLoginResult } from './codex/auth.js';
 export * from './claude/hook-protocol.js';

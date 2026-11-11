@@ -4,8 +4,9 @@
  *
  * Start-up checks, all fatal, so a session that does not look exactly as
  * launched never takes a turn:
- * - API-key login over the protocol into an ephemeral credential store, then
- *   account/read must say apiKey.
+ * - Authentication by the session's mode (./auth.ts): API key or our own
+ *   tokens over the protocol, or codex's own ChatGPT login; account/read must
+ *   then report the account kind the mode expects.
  * - config/read for the worktree: a project .codex layer must be disabled.
  * - thread/start must come back on-request, reviewed by the user (us),
  *   workspace-write, no network, writable roots inside {worktree, temp}.
@@ -15,14 +16,17 @@
  * permission and MCP approvals (and their legacy forms) go to the policy
  * engine; we only ever answer accept or decline, never "for the session" or
  * a policy amendment. Everything else (user-input prompts, dynamic tool
- * calls, ChatGPT token refresh, attestation, unknown methods) is refused.
+ * calls, attestation, unknown methods) is refused, and so is a ChatGPT token
+ * refresh except in an externalTokens session.
  */
 
 import { spawnEngine } from '@agent-rooms/engine';
 import { TEAM_BOARD_SERVER, type ToolAction } from '@agent-rooms/protocol';
 import type { ChildProcess } from 'node:child_process';
 import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler } from '../adapter.js';
-import { CODEX_ARGS, CODEX_PROFILE, codexEnv, codexThreadStart, prepareCodexHome, type BoardServerLaunch } from './launch.js';
+import { authenticate, refreshTokens, type CodexAuth } from './auth.js';
+import { CODEX_ARGS, CODEX_PROFILE, codexEnv, codexSessionOverrides, codexThreadStart, prepareCodexHome, type BoardServerLaunch } from './launch.js';
+import type { ChatgptAuthTokensRefreshParams } from './protocol/v2/ChatgptAuthTokensRefreshParams.js';
 import type { ApplyPatchApprovalParams } from './protocol/ApplyPatchApprovalParams.js';
 import type { ExecCommandApprovalParams } from './protocol/ExecCommandApprovalParams.js';
 import type { ReviewDecision } from './protocol/ReviewDecision.js';
@@ -46,13 +50,14 @@ export interface CodexAdapterOptions {
   cwd: string;
   /** The session's own temp folder, writable in the sandbox. */
   tempDir: string;
-  /** A fresh, owner-only folder for this session's CODEX_HOME. */
-  home: string;
   /**
-   * Returns the OpenAI API key, read from the keychain only when the adapter
-   * logs in. The key goes to codex over the protocol, never the environment.
+   * CODEX_HOME, owner-only: a fresh folder per session for apiKey and
+   * externalTokens, the app's persistent one for subscription. Never ~/.codex.
+   * Sandboxed commands can never read it.
    */
-  apiKey: () => string;
+  home: string;
+  /** How the session signs in (./auth.ts). */
+  auth: CodexAuth;
   board: BoardServerLaunch;
   /** More folders sandboxed commands may not read, such as the daemon's data folder. */
   protectedPaths?: string[];
@@ -92,8 +97,9 @@ export class CodexAdapter implements AgentAdapter {
   async start(): Promise<void> {
     if (this.proc) throw new Error('already started');
     const { cwd, tempDir, home } = this.options;
-    prepareCodexHome(home, { worktree: cwd, tempDir, ...(this.options.protectedPaths ? { protectedPaths: this.options.protectedPaths } : {}) });
-    const proc = spawnEngine(this.options.codexBin ?? 'codex', CODEX_ARGS, {
+    prepareCodexHome(home, this.options.auth.mode);
+    const args = [...CODEX_ARGS, ...codexSessionOverrides({ worktree: cwd, tempDir, home, ...(this.options.protectedPaths ? { protectedPaths: this.options.protectedPaths } : {}) })];
+    const proc = spawnEngine(this.options.codexBin ?? 'codex', args, {
       cwd,
       env: codexEnv({ home, tempDir }, this.options.env),
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -114,9 +120,11 @@ export class CodexAdapter implements AgentAdapter {
       await peer.request('initialize', { clientInfo: { name: 'agent-rooms', title: 'Agent Rooms', version: '0.0.0' }, capabilities: null });
       peer.notify('initialized');
 
-      await peer.request('account/login/start', { type: 'apiKey', apiKey: this.options.apiKey() });
-      const account = await peer.request<{ account: { type: string } | null }>('account/read', { refreshToken: false });
-      if (account.account?.type !== 'apiKey') this.refuse(`codex did not take the API key (account: ${account.account?.type ?? 'none'})`);
+      const authProblem = await authenticate(peer, this.options.auth);
+      if (authProblem) {
+        this.refuse(authProblem);
+        throw new Error(authProblem);
+      }
 
       const config = await peer.request<ConfigReadResponse>('config/read', { includeLayers: true, cwd });
       const project = (config.layers ?? []).find((l) => l.name.type === 'project' && l.disabledReason === null);
@@ -321,9 +329,15 @@ export class CodexAdapter implements AgentAdapter {
         const ok = await this.decide({ tool: method, ref: `${p.serverName}:${toolName}`, actions: [action], raw: p });
         return { action: ok ? 'accept' : 'decline', content: null, _meta: null } satisfies McpServerElicitationRequestResponse;
       }
+      case 'account/chatgptAuthTokens/refresh': {
+        // Only our own OAuth (externalTokens) has tokens to give; codex refreshes a subscription itself.
+        const tokens = await refreshTokens(this.options.auth, params as ChatgptAuthTokensRefreshParams);
+        if (!tokens) throw new RpcError(METHOD_NOT_FOUND, 'this session has no ChatGPT tokens to give');
+        return tokens;
+      }
       default:
-        // item/tool/requestUserInput, item/tool/call, account/chatgptAuthTokens/refresh,
-        // attestation/generate, and anything newer: not ours to grant.
+        // item/tool/requestUserInput, item/tool/call, attestation/generate,
+        // and anything newer: not ours to grant.
         throw new RpcError(METHOD_NOT_FOUND, `Agent Rooms does not handle ${method}`);
     }
   }

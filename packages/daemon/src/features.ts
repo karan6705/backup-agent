@@ -1,0 +1,56 @@
+/**
+ * Feature flags. Each vendor's subscription mode (the owner's own plan,
+ * signed in through the vendor's own CLI) sits behind its own flag, so one
+ * can be turned off overnight if a vendor's policy changes (CLAUDE.md). For
+ * now the flags are local: on for development, and for a release build only
+ * the ones a vendor allows. A remote flag service replaces the defaults
+ * before launch (docs/TODO.md).
+ */
+
+export type SubscriptionVendor = 'claude' | 'codex' | 'grok';
+
+export interface FeatureFlags {
+  subscription: Record<SubscriptionVendor, boolean>;
+}
+
+/** Why a vendor's subscription mode is off in a release build. Shown to the owner. */
+export const SUBSCRIPTION_PENDING_NOTE: Partial<Record<SubscriptionVendor, string>> = {
+  codex: 'Pending OpenAI approval.',
+  grok: 'Pending written confirmation from xAI.',
+};
+
+export type BuildKind = 'development' | 'release';
+
+/** A release build says so with AR_BUILD=release (set by the packaged app). Anything else is development. */
+export function buildKind(env: NodeJS.ProcessEnv = process.env): BuildKind {
+  return env.AR_BUILD === 'release' ? 'release' : 'development';
+}
+
+export function defaultFeatureFlags(build: BuildKind = buildKind()): FeatureFlags {
+  const dev = build === 'development';
+  return {
+    subscription: {
+      // Allowed through the owner's own unmodified `claude` CLI and login.
+      claude: true,
+      codex: dev,
+      grok: dev,
+    },
+  };
+}
+
+export function resolveFeatureFlags(overrides: { subscription?: Partial<Record<SubscriptionVendor, boolean>> } = {}, build?: BuildKind): FeatureFlags {
+  const base = defaultFeatureFlags(build);
+  return { subscription: { ...base.subscription, ...overrides.subscription } };
+}
+
+export class SubscriptionDisabledError extends Error {
+  constructor(readonly vendor: SubscriptionVendor) {
+    const note = SUBSCRIPTION_PENDING_NOTE[vendor];
+    super(`${vendor} subscription mode is turned off${note ? `. ${note}` : ''}`);
+    this.name = 'SubscriptionDisabledError';
+  }
+}
+
+export function assertSubscription(flags: FeatureFlags, vendor: SubscriptionVendor): void {
+  if (!flags.subscription[vendor]) throw new SubscriptionDisabledError(vendor);
+}

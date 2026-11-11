@@ -115,3 +115,37 @@ that will fail or must be un-skipped when it is done.
 - **The engine's PersistentCodexAppSession** (from Claw) predates 0.165.0 (its
   permissions reply lacks the required `scope`). The daemon uses the new
   adapter; remove or update the engine wrapper.
+
+## Remote feature flags
+
+- **What:** subscription modes are behind local per-vendor flags
+  (`packages/daemon/src/features.ts`: on in development, Codex and Grok off in
+  release builds). CLAUDE.md wants remote flags that can turn a vendor off
+  overnight. The cloud API serves signed flags; the daemon caches them and
+  fails closed (off) for Codex and Grok when it cannot fetch them.
+- **Done when:** `resolveFeatureFlags` reads the remote values, with tests for
+  the fetch failing and for a flag turned off while an agent runs.
+- **Added:** 2026-11-11.
+
+## Codex: our own ChatGPT OAuth (externalTokens)
+
+- **What:** if OpenAI approves Sign in with ChatGPT for our app, our app runs
+  the OAuth with our own client ID and passes the tokens to `codex
+  app-server` (`account/login/start {type: chatgptAuthTokens}`, then answers
+  `account/chatgptAuthTokens/refresh`). The adapter path exists
+  (`CodexAuth` mode `externalTokens` in `adapters/src/codex/auth.ts`, with a
+  stand-in test); the OAuth client, token storage in the keychain and the
+  daemon option do not.
+- **Done when:** OpenAI approves; then a daemon `auth: 'externalTokens'`
+  option, a keychain-backed token source, and a live test.
+- **Added:** 2026-11-11.
+
+## Codex subscription: verify a completed sign-in
+
+- **What:** sign-in start and cancel were verified on codex 0.165.0; a
+  completed sign-in, codex's own token refresh, and two sessions sharing the
+  persistent home need the owner's ChatGPT account.
+- **Done when:** the owner runs `codex-login`, then the live test
+  `subscription mode: the same board exchange on the owner's ChatGPT login`
+  passes; record the result in the compat matrix.
+- **Added:** 2026-11-11.

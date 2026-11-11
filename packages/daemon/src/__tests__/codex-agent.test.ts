@@ -6,14 +6,12 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { AdapterEvent } from '@agent-rooms/adapters';
 import { databaseFiles } from '../store/db.js';
 import { startCodexAgent } from '../agents/codex.js';
-import { claudeRoom, cleanup, memorySecrets, runCleanup } from './claude-harness.js';
+import { claudeRoom, cleanup, FAKE_CODEX, memorySecrets, runCleanup } from './claude-harness.js';
 import { ROOM, tempDir } from './fixtures.js';
 
-export const FAKE_CODEX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../adapters/fixtures/fake-codex.mjs');
 const KEY = 'sk-proj-' + 'Zq8XkP2mR7tN4vB9wL3cY6hJ' + 'Ab3Cd5Ef7Gh9';
 
 afterEach(runCleanup);
@@ -34,7 +32,8 @@ async function codexRoom(options: { answers?: boolean[]; key?: boolean } = {}) {
   };
   const answers = () =>
     fs.readFileSync(path.join(path.dirname(worktree), 'fake-codex-answers.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { answer: unknown });
-  const record = () => JSON.parse(fs.readFileSync(path.join(path.dirname(worktree), 'fake-codex-record.json'), 'utf8')) as { env: Record<string, string>; config: string };
+  const record = () =>
+    JSON.parse(fs.readFileSync(path.join(path.dirname(worktree), 'fake-codex-record.json'), 'utf8')) as { argv: string[]; env: Record<string, string>; config: string };
   return { ...room, codex, codexWorktree: worktree, turn, answers, record, lines };
 }
 
@@ -46,7 +45,9 @@ describe('a Codex agent', () => {
   it('is recorded with its own sandbox, from the daemon’s launch config', async () => {
     const { daemon, codex, codexWorktree, record } = await codexRoom();
     const r = record();
-    expect(r.config).toContain(`"${fs.realpathSync(daemon.dataDir)}" = "deny"`);
+    const data = fs.realpathSync(daemon.dataDir);
+    expect(r.argv.join(' ')).toContain(`"${data}" = "deny"`);
+    expect(r.argv.join(' ')).toContain(`"${path.join(data, 'codex-home')}" = "deny"`);
     expect(r.env.TMPDIR).toMatch(/^\/tmp\/ar-[A-Za-z0-9]{6}$/);
     expect(r.env.CODEX_HOME!.startsWith(path.join(daemon.dataDir, 'run'))).toBe(true);
     const started = daemon.store.events(ROOM).filter((e) => e.type === 'agent' && e.payload.agent === 'codex');

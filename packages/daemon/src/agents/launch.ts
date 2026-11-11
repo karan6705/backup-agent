@@ -18,6 +18,12 @@ import type { Daemon } from '../daemon.js';
 import type { SessionLaunch } from '../policy/engine.js';
 import type { Trust } from '../policy/rules.js';
 
+/** Folders no agent may read: the data folder, and the persistent codex home by name. */
+export function agentProtectedPaths(daemon: Daemon): string[] {
+  const real = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : path.join(fs.realpathSync(path.dirname(p)), path.basename(p)));
+  return [...new Set([fs.realpathSync(daemon.dataDir), real(daemon.codexHome)])];
+}
+
 export interface AgentSpec {
   roomId: string;
   agent: string;

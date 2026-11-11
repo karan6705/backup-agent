@@ -24,10 +24,10 @@ The user types in one chat: "Build a todo app with login. Claude plans and does 
 ## Vendor auth status (October 2026, re-check before launch)
 
 - **Claude Code:** subscription mode allowed only through the unmodified `claude` CLI with the user's own login. API key mode allowed. Do not use the Claude Agent SDK with subscription auth.
-- **Codex:** API key mode only at launch. Subscription mode in a paid app requires OpenAI's Sign in with ChatGPT approval. Keep it behind a disabled feature flag ("Pending OpenAI approval"). Once approved, the flow is different: our app runs the OAuth and passes the token to `codex app-server`, so design the Codex adapter with two auth paths.
+- **Codex:** API key mode, plus subscription mode as a core feature: codex runs its own ChatGPT sign-in through app-server (browser or device code) and keeps and refreshes the login in one persistent app-owned `CODEX_HOME` (`~/.agent-rooms/codex-home`, 0700, never `~/.codex`) whose `config.toml` we rewrite on every launch and that every sandbox denies. We never read, copy or log its tokens. A paid app needs OpenAI's Sign in with ChatGPT approval, so the flag is on for development and off by default in release builds ("Pending OpenAI approval."). If approved, a third auth path (`externalTokens`, already in `adapters/src/codex/auth.ts`) has our app run the OAuth with our own client ID and pass the tokens to `codex app-server`.
 - **Grok Build:** API key mode (`XAI_API_KEY`) by default. Subscription mode via cached `grok login` behind a feature flag until xAI confirms commercial use in writing.
 
-Every vendor subscription mode sits behind a remote feature flag so it can be turned off overnight if a policy changes.
+Every vendor subscription mode sits behind a remote feature flag so it can be turned off overnight if a policy changes. Until the remote flag service exists, `packages/daemon/src/features.ts` holds per-vendor local flags: on for development, and in a release build (`AR_BUILD=release`) only Claude.
 
 ## Architecture
 
@@ -70,7 +70,7 @@ Pattern borrowed from LangGraph (interrupt, checkpoint, resume by thread ID) but
 `start`, `send`, `inject`, `interrupt`, `onEvent`, `onPermissionRequest`, `stop`.
 
 - **Claude:** spawn `claude -p --output-format stream-json --input-format stream-json` with `--permission-mode` (`plan` for planning, `default` or `acceptEdits` for work, `dontAsk` with empty allowlist for chat-only turns from remote users). Register a `PreToolUse` hook that calls the daemon's local endpoint and returns allow, deny, or ask. Add deny rules for credential paths and pipe-to-shell.
-- **Codex:** `codex app-server` over stdio JSON-RPC, typed from the binary's own `generate-ts` output. A fresh `CODEX_HOME` per session with the worktree marked untrusted, an ephemeral credential store (API key sent over the protocol, never in the environment or on disk), and an `agent-rooms` permission profile: read-only base, writes only in the worktree and the session temp folder, credential reads denied, network off. `approvalPolicy: on-request` with approvals routed to us (never auto review), answered by our policy engine.
+- **Codex:** `codex app-server` over stdio JSON-RPC, typed from the binary's own `generate-ts` output. A `CODEX_HOME` that is never `~/.codex` (fresh per session for API keys, the persistent app-owned one for subscription), with a config we rewrite every launch and per-session paths passed as `-c` inline tables, the worktree marked untrusted, an ephemeral credential store for API keys (sent over the protocol, never in the environment or on disk), and an `agent-rooms` permission profile: read-only base, writes only in the worktree and the session temp folder, credential reads denied, network off. `approvalPolicy: on-request` with approvals routed to us (never auto review), answered by our policy engine.
 - **ACP agents (Grok, OpenCode, Gemini, others):** `@agentclientprotocol/sdk` client, pinned to ACP v1. Grok runs as `grok agent stdio --no-auto-update`. Every `session/request_permission` goes to the policy engine. Do not advertise fs or terminal capabilities beyond the worktree.
 
 ### Team Board MCP server

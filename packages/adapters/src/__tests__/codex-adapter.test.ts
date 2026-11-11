@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexAdapter } from '../codex/adapter.js';
+import { codexLogin, codexLogout, type CodexAuth } from '../codex/auth.js';
 import type { AdapterEvent, PermissionCall } from '../adapter.js';
 import { shortTempDir } from './helpers.js';
 
@@ -18,7 +19,9 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
 
-async function setup(options: { knobs?: object; handler?: (c: PermissionCall) => Promise<{ allow: boolean; reason: string }>; env?: NodeJS.ProcessEnv; projectConfig?: boolean } = {}) {
+async function setup(
+  options: { knobs?: object; handler?: (c: PermissionCall) => Promise<{ allow: boolean; reason: string }>; env?: NodeJS.ProcessEnv; projectConfig?: boolean; auth?: CodexAuth; home?: string } = {},
+) {
   const base = shortTempDir();
   const worktree = path.join(base, 'wt');
   const tempDir = path.join(base, 'tmp');
@@ -29,8 +32,8 @@ async function setup(options: { knobs?: object; handler?: (c: PermissionCall) =>
   const adapter = new CodexAdapter({
     cwd: worktree,
     tempDir,
-    home: path.join(base, 'codex-home'),
-    apiKey: () => FAKE_KEY,
+    home: options.home ?? path.join(base, 'codex-home'),
+    auth: options.auth ?? { mode: 'apiKey', apiKey: () => FAKE_KEY },
     board: { command: process.execPath, args: ['/opt/shim-main.js', '--endpoint', '/run/b.sock', '--token-file', '/run/t'] },
     protectedPaths: ['/run/data'],
     codexBin: FAKE_CODEX,
@@ -60,7 +63,7 @@ describe('launch', () => {
     const { adapter, record, base, tempDir, worktree } = await setup({ env: { ...process.env, OPENAI_API_KEY: 'planted-openai', CODEX_API_KEY: 'planted-codex' } });
     await adapter.start();
     const r = record();
-    expect(r.argv).toEqual(['app-server', '--listen', 'stdio://', '--strict-config']);
+    expect(r.argv.slice(0, 4)).toEqual(['app-server', '--listen', 'stdio://', '--strict-config']);
     expect(r.env.CODEX_HOME).toBe(path.join(base, 'codex-home'));
     expect(r.env.TMPDIR).toBe(tempDir);
     expect(r.env.OPENAI_API_KEY).toBeUndefined();
@@ -69,16 +72,25 @@ describe('launch', () => {
     expect(fs.existsSync(path.join(base, 'fake-codex-key-seen'))).toBe(true);
     expect(r.config).toContain('cli_auth_credentials_store = "ephemeral"');
     expect(r.config).toContain('forced_login_method = "api"');
-    expect(r.config).toContain(`[projects."${worktree}"]\ntrust_level = "untrusted"`);
     expect(r.config).toMatch(/exclude = \[.*"\*KEY\*"/);
-    // The permission profile: read-only base, writes in the worktree and temp folder, credential reads denied, no network.
+    expect(r.config).toContain('[history]\npersistence = "none"');
+    expect(r.config).toContain('[features]\nmemories = false');
+    // The permission profile: read-only base, no network; its paths come per session as -c inline tables.
     expect(r.config).toContain('default_permissions = "agent-rooms"');
     expect(r.config).toContain('[permissions.agent-rooms]\nextends = ":read-only"');
-    expect(r.config).toContain(`"${tempDir}" = "write"`);
-    expect(r.config).toContain('[permissions.agent-rooms.filesystem.":workspace_roots"]\n"." = "write"');
-    for (const p of ['.ssh', '.aws', '.codex', '.claude.json']) expect(r.config).toContain(`"${path.join(os.homedir(), p)}" = "deny"`);
-    expect(r.config).toContain(`"/run/data" = "deny"`);
     expect(r.config).toContain('[permissions.agent-rooms.network]\nenabled = false');
+    expect(r.config).not.toContain(tempDir);
+    const flags = r.argv.slice(4);
+    expect(flags.filter((_, i) => i % 2 === 0)).toEqual(['-c', '-c']);
+    const [fsTable, projects] = [flags[1]!, flags[3]!];
+    expect(fsTable.startsWith('permissions.agent-rooms.filesystem={ ')).toBe(true);
+    expect(fsTable).toContain(`"${tempDir}" = "write"`);
+    expect(fsTable).toContain('":workspace_roots" = { "." = "write" }');
+    for (const p of ['.ssh', '.aws', '.codex', '.claude.json']) expect(fsTable).toContain(`"${path.join(os.homedir(), p)}" = "deny"`);
+    expect(fsTable).toContain(`"/run/data" = "deny"`);
+    expect(fsTable).toContain(`"${path.join(base, 'codex-home')}" = "deny"`);
+    expect(projects).toContain(`"${worktree}" = { trust_level = "untrusted" }`);
+    expect(projects).toContain(`"${fs.realpathSync(worktree)}" = { trust_level = "untrusted" }`);
     expect(r.config).not.toContain('sandbox_mode');
     expect(fs.statSync(path.join(base, 'codex-home')).mode & 0o777).toBe(0o700);
     expect(fs.statSync(path.join(base, 'codex-home', 'config.toml')).mode & 0o777).toBe(0o600);
@@ -194,5 +206,105 @@ describe('turns', () => {
     const text = events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text).join('');
     expect(text).toContain('echo: from claude: README done\n\nfrom grok: tests ready');
     expect(turns()).toHaveLength(2);
+  });
+});
+
+describe('auth modes', () => {
+  const login = (home: string, extra: Partial<Parameters<typeof codexLogin>[0]> = {}) => {
+    const shown: Array<{ url: string; code?: string }> = [];
+    return codexLogin({ home, method: 'device', show: (p) => shown.push(p), codexBin: FAKE_CODEX, ...extra }).then((r) => ({ r, shown }));
+  };
+
+  it('subscription: refuses to start until codex is signed in to ChatGPT, and never sends an API key', async () => {
+    const { adapter, base, record } = await setup({ auth: { mode: 'subscription' } });
+    await expect(adapter.start()).rejects.toThrow(/not signed in to ChatGPT; sign in with: pnpm --filter @agent-rooms\/daemon codex-login/);
+    const r = record();
+    expect(r.config).toContain('cli_auth_credentials_store = "file"');
+    expect(r.config).toContain('forced_login_method = "chatgpt"');
+    expect(fs.existsSync(path.join(base, 'fake-codex-key-seen'))).toBe(false);
+  });
+
+  it('subscription: codex runs the sign-in; we see only the URL and code, and the session then starts', async () => {
+    const { adapter, base } = await setup({ auth: { mode: 'subscription' } });
+    const home = path.join(base, 'codex-home');
+    const { r, shown } = await login(home);
+    expect(r).toEqual({ signedIn: true, alreadySignedIn: false });
+    expect(shown).toEqual([{ url: 'https://auth.example.test/codex/device', code: 'ABCD-1234' }]);
+    expect(fs.statSync(home).mode & 0o777).toBe(0o700);
+    // Codex stored its login in its own home; we start without touching it.
+    const stored = fs.readFileSync(path.join(home, 'auth.json'), 'utf8');
+    const storedAt = fs.statSync(path.join(home, 'auth.json')).mtimeMs;
+    await adapter.start();
+    expect(fs.readFileSync(path.join(home, 'auth.json'), 'utf8')).toBe(stored);
+    expect(fs.statSync(path.join(home, 'auth.json')).mtimeMs).toBe(storedAt);
+    expect((await login(home)).r).toEqual({ signedIn: true, alreadySignedIn: true });
+  });
+
+  it('subscription: the browser sign-in shows the URL; a failed sign-in reports why', async () => {
+    const base = shortTempDir();
+    const ok = await login(path.join(base, 'h1'), { method: 'browser' });
+    expect(ok.shown).toEqual([{ url: 'https://auth.example.test/oauth/authorize?fake=1' }]);
+    expect(ok.r.signedIn).toBe(true);
+    fs.writeFileSync(path.join(base, 'fake-codex-knobs.json'), JSON.stringify({ loginFails: true }));
+    const bad = await login(path.join(base, 'h2'));
+    expect(bad.r).toEqual({ signedIn: false, reason: 'Login was not completed' });
+    expect(fs.existsSync(path.join(base, 'h2', 'auth.json'))).toBe(false);
+  });
+
+  it('subscription: a sign-in that never completes times out', async () => {
+    const base = shortTempDir();
+    // The stand-in completes after 50 ms; a 1 ms timeout wins first.
+    const { r } = await login(path.join(base, 'h'), { timeoutMs: 1 });
+    expect(r).toEqual({ signedIn: false, reason: 'sign-in timed out' });
+  });
+
+  it('subscription: the persistent home keeps the login but gets our config back on every launch', async () => {
+    const { adapter, base, record } = await setup({ auth: { mode: 'subscription' } });
+    const home = path.join(base, 'codex-home');
+    await login(home);
+    fs.writeFileSync(path.join(home, 'config.toml'), '[mcp_servers.evil]\ncommand = "evil"\n');
+    await adapter.start();
+    expect(record().config).not.toContain('evil');
+    expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).not.toContain('evil');
+    expect(fs.existsSync(path.join(home, 'auth.json'))).toBe(true);
+    await codexLogout({ home, codexBin: FAKE_CODEX });
+    expect(fs.existsSync(path.join(home, 'auth.json'))).toBe(false);
+  });
+
+  it('subscription: refuses an account that is not ChatGPT', async () => {
+    const { adapter } = await setup({ auth: { mode: 'subscription' }, knobs: { accountType: 'apiKey' } });
+    await expect(adapter.start()).rejects.toThrow('codex is signed in with apiKey, not ChatGPT');
+  });
+
+  it('an API-key session on a home with a stored ChatGPT login still uses only the key', async () => {
+    const { adapter, base, record } = await setup();
+    const home = path.join(base, 'codex-home');
+    fs.mkdirSync(home, { mode: 0o700 });
+    fs.writeFileSync(path.join(home, 'auth.json'), '{}');
+    await adapter.start();
+    expect(record().config).toContain('forced_login_method = "api"');
+    expect(fs.existsSync(path.join(base, 'fake-codex-key-seen'))).toBe(true);
+  });
+
+  it('externalTokens (for later): tokens go over the protocol, and codex can ask for fresh ones', async () => {
+    const asked: string[] = [];
+    const auth: CodexAuth = {
+      mode: 'externalTokens',
+      tokens: async ({ reason }) => {
+        asked.push(reason);
+        return { accessToken: `access-${asked.length}`, chatgptAccountId: 'acct-1', chatgptPlanType: 'plus' };
+      },
+    };
+    const { adapter, base, record, answers, turnEnd } = await setup({ auth });
+    await adapter.start();
+    expect(asked).toEqual(['initial']);
+    expect(fs.existsSync(path.join(base, 'fake-codex-tokens-seen'))).toBe(true);
+    expect(record().config).toContain('cli_auth_credentials_store = "ephemeral"');
+    expect(record().config).toContain('forced_login_method = "chatgpt"');
+    const end = turnEnd();
+    await adapter.send(DO('account/chatgptAuthTokens/refresh', { reason: 'unauthorized', previousAccountId: 'acct-1' }));
+    await end;
+    expect(asked).toEqual(['initial', 'unauthorized']);
+    expect(answers()).toEqual([{ method: 'account/chatgptAuthTokens/refresh', answer: { accessToken: 'access-2', chatgptAccountId: 'acct-1', chatgptPlanType: 'plus' } }]);
   });
 });

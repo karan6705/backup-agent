@@ -17,6 +17,7 @@ import { PolicyEngine } from './policy/engine.js';
 import { DEFAULT_POLICY_FILE, loadPolicy } from './policy/rules.js';
 import { EventStore } from './store/event-store.js';
 import type { GitRunner } from './worktrees/git.js';
+import { resolveFeatureFlags, type FeatureFlags } from './features.js';
 import { LeaseManager } from './worktrees/leases.js';
 import { WorktreeManager } from './worktrees/manager.js';
 
@@ -34,6 +35,10 @@ export interface DaemonOptions {
   notifier?: Notifier;
   /** Where API keys live. Default: the OS keychain. Tests pass an in-memory store. */
   secrets?: SecretStore;
+  /** Codex subscription mode's persistent CODEX_HOME. Default: codex-home in the data folder. */
+  codexHome?: string;
+  /** Feature flag overrides; the rest come from the build kind (features.ts). */
+  features?: { subscription?: Partial<FeatureFlags['subscription']> };
   /** Claude Code's managed settings folder and MDM profile folders. Tests only; defaults per OS. */
   claudeManaged?: { dir?: string; profileDirs?: string[] };
 }
@@ -52,11 +57,23 @@ export interface Daemon {
   readonly boardServer: BoardServer;
   /** API keys, from the OS keychain. */
   readonly keys: ApiKeys;
+  readonly features: FeatureFlags;
+  /** Where codex keeps its own ChatGPT login (subscription mode). No agent may read it. */
+  readonly codexHome: string;
   stop(): void;
 }
 
 export function defaultDataDir(): string {
   return process.env.AR_DATA_DIR || path.join(os.homedir(), '.agent-rooms');
+}
+
+/**
+ * The persistent CODEX_HOME for Codex subscription mode: codex keeps its own
+ * ChatGPT login here, apart from the owner's ~/.codex. Inside the data
+ * folder, so every sandbox already denies it; agents get it denied by name too.
+ */
+export function codexHomeDir(dataDir: string): string {
+  return path.join(dataDir, 'codex-home');
 }
 
 /**
@@ -130,6 +147,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       board,
       boardServer,
       keys: new ApiKeys(options.secrets ?? osKeychain()),
+      features: resolveFeatureFlags(options.features),
+      codexHome: options.codexHome ?? codexHomeDir(dataDir),
       stop: () => {
         void hooks.close();
         void boardServer.close();

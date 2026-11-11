@@ -1,4 +1,15 @@
-export { startDaemon, defaultDataDir, type Daemon, type DaemonOptions } from './daemon.js';
+export { startDaemon, defaultDataDir, codexHomeDir, type Daemon, type DaemonOptions } from './daemon.js';
+export {
+  assertSubscription,
+  buildKind,
+  defaultFeatureFlags,
+  resolveFeatureFlags,
+  SubscriptionDisabledError,
+  SUBSCRIPTION_PENDING_NOTE,
+  type BuildKind,
+  type FeatureFlags,
+  type SubscriptionVendor,
+} from './features.js';
 export {
   EventStore,
   ChainBrokenError,

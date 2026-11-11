@@ -6,15 +6,16 @@
  * the policy engine through the PreToolUse hook; nothing the agent writes is
  * parsed into an action. Shared plumbing: ./launch.ts.
  *
- * Phase 0 uses the owner's own `claude` login. Nothing here reads Claude's
- * credential files or keychain entries (claude-credentials.test.ts checks).
+ * Phase 0 uses the owner's own `claude` login (Claude's subscription mode,
+ * behind its feature flag). Nothing here reads Claude's credential files or
+ * keychain entries (claude-credentials.test.ts checks).
  */
 
-import * as fs from 'node:fs';
 import { ClaudeAdapter, type ClaudeMode } from '@agent-rooms/adapters';
 import type { Daemon } from '../daemon.js';
+import { assertSubscription } from '../features.js';
 import type { Trust } from '../policy/rules.js';
-import { launchAgent, type LaunchedAgent } from './launch.js';
+import { agentProtectedPaths, launchAgent, type LaunchedAgent } from './launch.js';
 
 export { makeSessionTempDir, removeSessionTempDir } from './launch.js';
 
@@ -42,6 +43,12 @@ export interface ClaudeAgentOptions {
 export type ClaudeAgent = LaunchedAgent<ClaudeAdapter>;
 
 export function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptions): Promise<ClaudeAgent> {
+  // The owner's own `claude` login is Claude's subscription mode.
+  try {
+    assertSubscription(daemon.features, 'claude');
+  } catch (err) {
+    return Promise.reject(err as Error);
+  }
   const sandboxed = options.sandbox !== false;
   return launchAgent(
     daemon,
@@ -64,7 +71,7 @@ export function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptions): P
         mode: options.mode,
         sandbox: sandboxed,
         tempDir,
-        protectedPaths: [fs.realpathSync(daemon.dataDir)],
+        protectedPaths: agentProtectedPaths(daemon),
         mcpConfig: mcpConfigFile,
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.model ? { model: options.model } : {}),

@@ -2,14 +2,18 @@
  * How the daemon launches `codex app-server`, verified against codex 0.165.0
  * (tools/compat-sweep/compat-matrix.json):
  *
- * - A fresh CODEX_HOME per session (never the owner's ~/.codex), holding only
- *   the config below, so the owner's config, profiles and MCP servers cannot
- *   load. `--strict-config` makes a key this version does not know an error.
- * - `cli_auth_credentials_store = "ephemeral"` and API-key login over the
- *   protocol: the key lives in codex's memory only, never in a file or in
- *   the environment (verified: nothing on disk; an OPENAI_API_KEY in the
- *   environment was not used for auth anyway). Subscription (ChatGPT) login
- *   is refused by `forced_login_method = "api"` until the feature flag.
+ * - CODEX_HOME is never the owner's ~/.codex, so the owner's config, profiles
+ *   and MCP servers cannot load. API-key sessions get a fresh one each; the
+ *   ChatGPT subscription uses one persistent, owner-only home
+ *   (~/.agent-rooms/codex-home) so codex keeps its own login there. Either
+ *   way the config.toml is ours, rewritten on every launch. `--strict-config`
+ *   makes a key this version does not know an error.
+ * - Credentials (./auth.ts): API key over the protocol into an ephemeral
+ *   (memory-only) store; or codex's own ChatGPT login, which codex stores
+ *   and refreshes in its home ("file" store: inside a folder every sandbox
+ *   denies, unlike the login keychain). `forced_login_method` refuses the
+ *   other kind. Memories and prompt history are off, so nothing carries over
+ *   between sessions that share the persistent home.
  * - The worktree is marked untrusted. Untrusted, codex skips the project's
  *   .codex/ config, hooks and rules. Without the explicit entry, codex marks
  *   the project trusted on the first thread (verified), after which the
@@ -17,17 +21,19 @@
  * - Commands run under the `agent-rooms` permission profile (verified with
  *   command/exec): a read-only base, writes only in the worktree and the
  *   session temp folder (not /tmp, not home), reads denied for credential
- *   files and the daemon's data folder, and no network. `:workspace` was not
- *   used as the base because it always adds /tmp. Turns pass no
- *   sandboxPolicy of their own, which could replace the profile.
+ *   files, CODEX_HOME and the daemon's data folder, and no network.
+ *   `:workspace` was not used as the base because it always adds /tmp.
+ *   Per-session paths come as `-c` inline tables, so sessions sharing a home
+ *   never overwrite each other's. Turns pass no sandboxPolicy of their own,
+ *   which could replace the profile.
  * - Commands get only the core environment and nothing named like a key,
  *   secret or token; TMPDIR is the session's own temp folder.
  */
 
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { TEAM_BOARD_SERVER } from '@agent-rooms/protocol';
-import * as os from 'node:os';
 import { agentEnv, SANDBOXED_CREDENTIAL_PATHS } from '../env.js';
 import type { ThreadStartParams } from './protocol/v2/ThreadStartParams.js';
 
@@ -36,6 +42,18 @@ export const CODEX_ARGS = ['app-server', '--listen', 'stdio://', '--strict-confi
 /** The permission profile every session runs under. */
 export const CODEX_PROFILE = 'agent-rooms';
 
+/**
+ * How codex authenticates (see auth.ts). Each mode has its own credential
+ * store and login restriction:
+ * - apiKey: a fresh CODEX_HOME per session; the key goes over the protocol
+ *   into an ephemeral (memory-only) store.
+ * - subscription: codex's own ChatGPT login, kept by codex in a file in the
+ *   app's persistent CODEX_HOME (never the owner's ~/.codex).
+ * - externalTokens: for later, if OpenAI approves: our app runs the OAuth and
+ *   hands codex the tokens over the protocol; ephemeral store.
+ */
+export type CodexAuthMode = 'apiKey' | 'subscription' | 'externalTokens';
+
 /** A TOML basic string. Refuses anything that is not a plain path. */
 function tomlString(value: string): string {
   // eslint-disable-next-line no-control-regex -- refusing control characters is the point
@@ -43,52 +61,81 @@ function tomlString(value: string): string {
   return `"${value}"`;
 }
 
-export interface CodexHomeOptions {
-  worktree: string;
-  tempDir: string;
-  /** More folders commands may not read, such as the daemon's data folder. */
-  protectedPaths?: string[];
-  home?: string;
-}
-
-export function codexConfigToml(options: CodexHomeOptions): string {
-  const projects = [...new Set([options.worktree, fs.realpathSync(options.worktree)])];
-  const home = options.home ?? os.homedir();
-  const denied = [...new Set([...SANDBOXED_CREDENTIAL_PATHS.map((p) => path.join(home, p)), ...(options.protectedPaths ?? [])])];
+/**
+ * The fixed part of the config, the same for every session of a mode. It is
+ * rewritten on every launch (so nothing else, codex included, can change it
+ * for long). Per-session paths come as `-c` flags (codexSessionOverrides), so
+ * sessions sharing the subscription CODEX_HOME never overwrite each other.
+ */
+export function codexConfigToml(mode: CodexAuthMode): string {
   return [
-    '# Written by Agent Rooms for one session. The owner\'s ~/.codex is never read.',
-    'cli_auth_credentials_store = "ephemeral"',
-    'forced_login_method = "api"',
+    "# Written by Agent Rooms on every launch. The owner's ~/.codex is never read.",
+    `cli_auth_credentials_store = ${mode === 'subscription' ? '"file"' : '"ephemeral"'}`,
+    `forced_login_method = ${mode === 'apiKey' ? '"api"' : '"chatgpt"'}`,
     `default_permissions = ${tomlString(CODEX_PROFILE)}`,
-    '',
-    `[permissions.${CODEX_PROFILE}]`,
-    'extends = ":read-only"',
-    '',
-    `[permissions.${CODEX_PROFILE}.filesystem]`,
-    `${tomlString(options.tempDir)} = "write"`,
-    ...denied.map((p) => `${tomlString(p)} = "deny"`),
-    '',
-    `[permissions.${CODEX_PROFILE}.filesystem.":workspace_roots"]`,
-    '"." = "write"',
-    '',
-    `[permissions.${CODEX_PROFILE}.network]`,
-    'enabled = false',
     '',
     '[shell_environment_policy]',
     'inherit = "core"',
     'ignore_default_excludes = false',
     'exclude = ["*KEY*", "*SECRET*", "*TOKEN*", "*PASSWORD*", "AR_*"]',
-    `set = { TMPDIR = ${tomlString(options.tempDir)} }`,
     '',
-    ...projects.flatMap((p) => [`[projects.${tomlString(p)}]`, 'trust_level = "untrusted"', '']),
+    '[history]',
+    'persistence = "none"',
+    '',
+    '[features]',
+    'memories = false',
+    '',
+    `[permissions.${CODEX_PROFILE}]`,
+    'extends = ":read-only"',
+    '',
+    `[permissions.${CODEX_PROFILE}.network]`,
+    'enabled = false',
+    '',
   ].join('\n');
 }
 
-/** Write the session's CODEX_HOME (an owner-only folder the daemon made) and its config. */
-export function prepareCodexHome(home: string, options: CodexHomeOptions): void {
+export interface CodexSessionPaths {
+  worktree: string;
+  tempDir: string;
+  /** The session's CODEX_HOME: never readable by the agent's commands. */
+  home: string;
+  /** More folders commands may not read, such as the daemon's data folder. */
+  protectedPaths?: string[];
+  /** The owner's home folder, for the credential paths. */
+  ownerHome?: string;
+}
+
+/**
+ * Per-session settings, as `-c key=<TOML inline table>` flags (a dotted -c
+ * key cannot quote a path, so whole tables are passed; verified on 0.165.0):
+ * the profile's filesystem entries and the untrusted-project entry.
+ */
+export function codexSessionOverrides(p: CodexSessionPaths): string[] {
+  const ownerHome = p.ownerHome ?? os.homedir();
+  const denied = [...new Set([...SANDBOXED_CREDENTIAL_PATHS.map((c) => path.join(ownerHome, c)), p.home, ...(p.protectedPaths ?? [])])];
+  const entries = [
+    `${tomlString(p.tempDir)} = "write"`,
+    ...denied.map((d) => `${tomlString(d)} = "deny"`),
+    '":workspace_roots" = { "." = "write" }',
+  ];
+  const projects = [...new Set([p.worktree, fs.realpathSync(p.worktree)])].map((w) => `${tomlString(w)} = { trust_level = "untrusted" }`);
+  return [
+    '-c',
+    `permissions.${CODEX_PROFILE}.filesystem={ ${entries.join(', ')} }`,
+    '-c',
+    `projects={ ${projects.join(', ')} }`,
+  ];
+}
+
+/** Write CODEX_HOME's config (atomically: another session may be starting). The folder is owner-only. */
+export function prepareCodexHome(home: string, mode: CodexAuthMode): void {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(home).isDirectory()) throw new Error(`${home} is not a folder`);
   fs.chmodSync(home, 0o700);
-  fs.writeFileSync(path.join(home, 'config.toml'), codexConfigToml(options), { mode: 0o600 });
+  const file = path.join(home, 'config.toml');
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(temp, codexConfigToml(mode), { mode: 0o600 });
+  fs.renameSync(temp, file);
 }
 
 export function codexEnv(options: { home: string; tempDir: string }, source: NodeJS.ProcessEnv = process.env): Record<string, string> {

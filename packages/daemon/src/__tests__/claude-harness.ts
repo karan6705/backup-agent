@@ -3,11 +3,12 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AdapterEvent } from '@agent-rooms/adapters';
-import { startDaemon, type Daemon } from '../daemon.js';
+import { startDaemon, type Daemon, type DaemonOptions } from '../daemon.js';
 import { startClaudeAgent, type ClaudeAgent } from '../agents/claude.js';
 import { ROOM, tempDir } from './fixtures.js';
 
 export const FAKE_CLAUDE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../adapters/fixtures/fake-claude.mjs');
+export const FAKE_CODEX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../adapters/fixtures/fake-codex.mjs');
 const silent = { info() {}, warn() {}, error() {} };
 
 /** Teardown steps registered by claudeRoom; run them in afterEach. */
@@ -22,7 +23,17 @@ export function memorySecrets(initial: Record<string, string> = {}) {
   return { get: (n: string) => map.get(n), set: (n: string, v: string) => void map.set(n, v), delete: (n: string) => map.delete(n) };
 }
 
-export async function claudeRoom(options: { claudeBin?: string; env?: NodeJS.ProcessEnv; answers?: boolean[]; secrets?: ReturnType<typeof memorySecrets> } = {}) {
+export async function claudeRoom(
+  options: {
+    claudeBin?: string;
+    env?: NodeJS.ProcessEnv;
+    answers?: boolean[];
+    secrets?: ReturnType<typeof memorySecrets>;
+    logger?: DaemonOptions['logger'];
+    features?: DaemonOptions['features'];
+    codexHome?: string;
+  } = {},
+) {
   const base = tempDir('ar-agent-');
   fs.mkdirSync(path.join(base, 'wt', 'src'), { recursive: true });
   const worktree = fs.realpathSync(path.join(base, 'wt'));
@@ -32,7 +43,9 @@ export async function claudeRoom(options: { claudeBin?: string; env?: NodeJS.Pro
   const answers = [...(options.answers ?? [])];
   const daemon: Daemon = await startDaemon({
     dataDir: path.join(base, 'data'),
-    logger: silent,
+    logger: options.logger ?? silent,
+    ...(options.features ? { features: options.features } : {}),
+    ...(options.codexHome ? { codexHome: options.codexHome } : {}),
     prompt: async () => ({ granted: answers.shift() ?? false, approver: { kind: 'cli', id: 'tty' } }),
     secrets: options.secrets ?? memorySecrets(),
   });
