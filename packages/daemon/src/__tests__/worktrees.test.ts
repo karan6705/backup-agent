@@ -17,8 +17,8 @@ import { ROOM, coordinator, tempDir } from './fixtures.js';
 
 const silent = { info() {}, warn() {}, error() {} };
 const running: Daemon[] = [];
-afterEach(() => {
-  for (const d of running.splice(0)) d.stop();
+afterEach(async () => {
+  for (const d of running.splice(0)) await d.stop();
 });
 
 /** Test setup only; the daemon itself runs git solely through git.ts. */
@@ -205,7 +205,7 @@ describe('the repository config is pinned when a room opens', () => {
   it('keeps refusing after a daemon restart, shows the diff, and re-pins only with the owner’s typed confirmation', async () => {
     const { repo, dataDir, daemon } = await setup();
     sh(repo, 'config', 'filter.evil.smudge', 'touch /tmp/pwned');
-    daemon.stop();
+    await daemon.stop();
     running.splice(0);
 
     const cards: string[] = [];
@@ -343,7 +343,7 @@ describe('startup removes orphaned worktrees', () => {
     fs.symlinkSync(outside, planted);
     const lookalike = `room/${ROOM}/claude/${uuidv7()}`;
     sh(repo, 'branch', lookalike);
-    daemon.stop();
+    await daemon.stop();
     running.splice(0);
 
     const restarted = await startDaemon({ dataDir, logger: silent });
@@ -377,7 +377,7 @@ describe('startup removes orphaned worktrees', () => {
     const now = () => new Date(t);
     const first = await startDaemon({ dataDir, logger: silent, now });
     first.leases.request({ roomId: ROOM, agent: 'codex', globs: ['a/**'], mode: 'write', ttlMs: 60_000 });
-    first.stop();
+    await first.stop();
     t += 120_000;
     const second = await startDaemon({ dataDir, logger: silent, now });
     running.push(second);

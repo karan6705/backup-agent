@@ -19,6 +19,7 @@ import type { SessionLaunch } from '../policy/engine.js';
 import type { Trust } from '../policy/rules.js';
 import { buildKind } from '../features.js';
 import { LeaseCheck } from './lease-check.js';
+import { StoreClosedError } from '../store/event-store.js';
 
 /**
  * Folders no agent may read: the data folder, every persistent login home by
@@ -177,16 +178,20 @@ export async function launchAgent<A extends AgentAdapter>(
       : { allow: false, reason: result.reason };
   });
 
-  // After the daemon stops, a late vendor event (a process exit, a turn ending) has nowhere to go and is dropped.
-  const record = (payload: Record<string, unknown>) =>
-    daemon.store.isOpen &&
-    daemon.store.append({
-      room_id: spec.roomId,
-      type: 'agent',
-      ...COORDINATOR,
-      causal_chain: [],
-      payload: { agent: spec.agent, engine: spec.engine, ...payload },
-    });
+  const record = (payload: Record<string, unknown>) => {
+    try {
+      daemon.store.append({
+        room_id: spec.roomId,
+        type: 'agent',
+        ...COORDINATOR,
+        causal_chain: [],
+        payload: { agent: spec.agent, engine: spec.engine, ...payload },
+      });
+    } catch (err) {
+      // A vendor event after the log closed: the store has already logged it as a warning.
+      if (!(err instanceof StoreClosedError)) throw err;
+    }
+  };
   const leaseCheck = new LeaseCheck(daemon, { roomId: spec.roomId, agent: spec.agent, ...(spec.taskId !== undefined ? { taskId: spec.taskId } : {}), engine: spec.engine, worktree });
   adapter.onEvent((e) => {
     if (e.type === 'turn_end') {
@@ -225,7 +230,8 @@ export async function launchAgent<A extends AgentAdapter>(
     throw err;
   }
   record({ action: 'started' });
-  return {
+  let stopping: Promise<void> | undefined;
+  const launched: LaunchedAgent<A> = {
     adapter,
     policySession,
     async send(text, causalChain = []) {
@@ -237,13 +243,23 @@ export async function launchAgent<A extends AgentAdapter>(
       chain = [...new Set([...chain, ...causalChain])].slice(-64);
       adapter.inject(text);
     },
-    async stop() {
-      await adapter.stop();
-      await leaseCheck.check(chain).catch(() => undefined);
-      cleanUp();
-      record({ action: 'stopped' });
+    stop() {
+      // Once, however many callers (the owner, the daemon's shutdown) ask.
+      stopping ??= (async () => {
+        try {
+          await adapter.stop();
+          await leaseCheck.check(chain).catch(() => undefined);
+          cleanUp();
+          record({ action: 'stopped' });
+        } finally {
+          daemon.agents.delete(launched);
+        }
+      })();
+      return stopping;
     },
   };
+  daemon.agents.add(launched);
+  return launched;
 }
 
 /**

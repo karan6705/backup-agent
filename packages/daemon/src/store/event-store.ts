@@ -58,6 +58,16 @@ export interface EventStoreOptions {
   /** Check every room's hash chain when opening. Default true. */
   verify?: boolean;
   now?: () => Date;
+  /** Told about every write that arrives after close() (the write then throws StoreClosedError); the daemon logs it. */
+  onLateWrite?: (late: { type: string; roomId: string }) => void;
+}
+
+/** A write after the store closed. It is never stored, and never silent: onLateWrite heard about it first. */
+export class StoreClosedError extends Error {
+  constructor(readonly type: string) {
+    super(`the event log is closed; a ${type} event was not recorded`);
+    this.name = 'StoreClosedError';
+  }
 }
 
 interface EventRow {
@@ -82,7 +92,7 @@ export class EventStore {
   private constructor(
     readonly file: string,
     private readonly db: Db,
-    options: EventStoreOptions,
+    private readonly options: EventStoreOptions,
   ) {
     this.orm = drizzle(db);
     this.read = createReadModel(this.orm);
@@ -121,17 +131,16 @@ export class EventStore {
     return store;
   }
 
-  /** False once close() ran: the daemon has stopped. */
-  get isOpen(): boolean {
-    return this.db.open;
-  }
-
   close(): void {
     if (this.db.open) this.db.close();
   }
 
   append(input: unknown): AppendResult {
     const parsed = EventInput.parse(input);
+    if (!this.db.open) {
+      this.options.onLateWrite?.({ type: parsed.type, roomId: parsed.room_id });
+      throw new StoreClosedError(parsed.type);
+    }
     const redactions: string[] = [];
     // Re-validated after scrubbing: a redaction marker must still fit the schema.
     const event = EventInput.parse({ ...parsed, payload: scrubDeep(parsed.payload, redactions) });

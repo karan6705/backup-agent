@@ -609,7 +609,7 @@ describe('daemon startup', () => {
       const r = await daemon.policy.authorize({ session, origin: 'own_agent', causalChain: [], action: { kind: 'command', command: 'ls' }, vendor });
       expect(r).toMatchObject({ outcome: 'deny' });
     } finally {
-      daemon.stop();
+      await daemon.stop();
     }
   });
 });

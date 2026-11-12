@@ -147,6 +147,13 @@ export class ApprovalService {
     });
   }
 
+  /** Shutdown: every card still waiting expires now (recorded), so nothing waits on an answer that cannot come. */
+  expireAllPending(): number {
+    const ids = [...this.pending.keys()];
+    for (const id of ids) this.expire(id);
+    return ids.length;
+  }
+
   /** Cards waiting for an answer. */
   waiting(): ApprovalCard[] {
     return [...this.pending.values()].map((p) => p.card);

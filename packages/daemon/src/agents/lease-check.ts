@@ -16,6 +16,7 @@
 
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { Daemon } from '../daemon.js';
+import { StoreClosedError } from '../store/event-store.js';
 
 export interface LeaseCheckTarget {
   roomId: string;
@@ -47,7 +48,6 @@ export class LeaseCheck {
 
   private async run(causalChain: string[]): Promise<string[]> {
     const { daemon, target: t } = this;
-    if (!daemon.store.isOpen) return [];
     let changed: string[] | undefined;
     try {
       changed = await daemon.worktrees.changedPaths(t.roomId, t.worktree);
@@ -65,13 +65,19 @@ export class LeaseCheck {
     if (outside.length === 0) return [];
     for (const p of outside) this.flagged.add(p);
     const shown = outside.slice(0, 256);
-    daemon.store.append({
-      room_id: t.roomId,
-      type: 'agent',
-      ...COORDINATOR,
-      causal_chain: causalChain.slice(-64),
-      payload: { action: 'out_of_lease_change', agent: t.agent, engine: t.engine, paths: shown.map((p) => p.slice(0, 4096)) },
-    });
+    try {
+      daemon.store.append({
+        room_id: t.roomId,
+        type: 'agent',
+        ...COORDINATOR,
+        causal_chain: causalChain.slice(-64),
+        payload: { action: 'out_of_lease_change', agent: t.agent, engine: t.engine, paths: shown.map((p) => p.slice(0, 4096)) },
+      });
+    } catch (err) {
+      // A closed log has already logged the lost write.
+      if (err instanceof StoreClosedError) return outside;
+      throw err;
+    }
     daemon.approvals.notify({
       roomId: t.roomId,
       agent: t.agent,

@@ -9,8 +9,8 @@ import { ROOM, coordinator, fake, tempDir } from './fixtures.js';
 
 const silent = { info() {}, warn() {}, error() {} };
 const running: Daemon[] = [];
-afterEach(() => {
-  for (const d of running.splice(0)) d.stop();
+afterEach(async () => {
+  for (const d of running.splice(0)) await d.stop();
 });
 
 async function room(options: { answers?: boolean[] } = {}) {
@@ -136,7 +136,7 @@ describe('inbox positions are events', () => {
     await first.board.handle(codex, 'post_message', { to: 'claude', body: 'one' });
     await first.board.handle(codex, 'post_message', { to: 'claude', body: 'two' });
     expect(await first.board.handle(claude, 'read_inbox', {})).toContain('two');
-    first.stop();
+    await first.stop();
 
     const second = await startDaemon({ dataDir, logger: silent });
     running.push(second);

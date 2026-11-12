@@ -57,7 +57,7 @@ describe('inspectClaudeManagedSettings', () => {
       logger,
       claudeManaged: { dir: managedDir({ 'managed-settings.json': JSON.stringify({ hooks: {} }) }), profileDirs: [] },
     });
-    daemon.stop();
+    await daemon.stop();
     expect(warnings[0]?.[0]).toMatch(/managed settings outrank the daemon/);
     expect(JSON.stringify(warnings[0]?.[1])).toContain('hooks');
   });

@@ -76,7 +76,16 @@ export interface Daemon {
   readonly logger: Logger;
   /** Package installs agents ask for (Team Board request_install), run by the daemon. */
   readonly installs: InstallService;
-  stop(): void;
+  /** Agents running now; stop() stops them first. */
+  readonly agents: Set<{ stop(): Promise<void> }>;
+  /**
+   * Ordered shutdown, so every audit event is written before the log closes:
+   * stop the agents and wait for them, expire approval cards still waiting
+   * (recorded), wait for running installs, close the hook and board servers,
+   * then close the event store. A write that still arrives later is logged as
+   * a warning with its event type (never silently dropped).
+   */
+  stop(): Promise<void>;
 }
 
 export function defaultDataDir(): string {
@@ -127,7 +136,10 @@ export function loginHomeDir(dataDir: string, vendor: LoginHomeVendor): string {
 export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
   const dataDir = options.dataDir ?? defaultDataDir();
   const logger = options.logger ?? createLogger();
-  const store = EventStore.open(path.join(dataDir, 'rooms.db'), options.now ? { now: options.now } : {});
+  const store = EventStore.open(path.join(dataDir, 'rooms.db'), {
+    ...(options.now ? { now: options.now } : {}),
+    onLateWrite: (late) => logger.warn('an event arrived after the event log closed and was not recorded', { type: late.type, room: late.roomId }),
+  });
   logger.info('event log verified', { file: store.file });
   try {
     const leases = new LeaseManager(store, options.now ? { now: options.now } : {});
@@ -196,11 +208,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       tmutil: options.tmutil === undefined ? TMUTIL : options.tmutil,
       logger,
       installs: undefined as unknown as InstallService,
-      stop: () => {
-        void hooks.close();
-        void boardServer.close();
-        store.close();
-      },
+      agents: new Set(),
+      stop: () => (stopping ??= shutdown()),
+    };
+    let stopping: Promise<void> | undefined;
+    const shutdown = async () => {
+      await Promise.allSettled([...daemon.agents].map((a) => a.stop()));
+      approvals.expireAllPending();
+      await daemon.installs.drain();
+      await Promise.allSettled([hooks.close(), boardServer.close()]);
+      store.close();
     };
     (daemon as { installs: InstallService }).installs = new InstallService({
       store,

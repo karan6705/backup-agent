@@ -70,6 +70,8 @@ export interface DemoOptions {
   keep?: boolean;
   /** How long each step may take. Default 10 minutes. */
   stepTimeoutMs?: number;
+  /** After a step passes, how long to wait for that agent's turn to end (so its turn event and usage are recorded). Default 2 minutes. */
+  turnEndTimeoutMs?: number;
   /** Write the room's events (already scrubbed by the store) to this file, for review. */
   dump?: string;
   /** Run only these steps (1-based), starting only the agents they need. Default: all. */
@@ -297,11 +299,21 @@ export async function runDemo(options: DemoOptions): Promise<number> {
     for (const { step, n } of selected) {
       const since = daemon.store.events(roomId).at(-1)?.seq ?? 0;
       say(`\nStep ${n}: ${step.title}`);
+      // The turn this prompt starts (or the one it queues behind): its end carries the turn event and the usage.
+      const agent = running[step.role];
+      let turnEnded = false;
+      const offTurn = agent.adapter.onEvent((e) => {
+        if (e.type === 'turn_end') turnEnded = true;
+      });
       // inject, not send: a board delivery may have started a turn already; this waits for its end.
-      running[step.role].inject(step.prompt({ tester }));
+      agent.inject(step.prompt({ tester }));
       const ok = await until(() => step.done({ daemon, roomId, worktrees, tester, since }), options.stepTimeoutMs ?? 600_000);
       say(ok ? '  done' : '  NOT DONE (timed out)');
       if (!ok) failed++;
+      // A step can pass mid-turn (the file is written, the agent is still talking): let the turn finish, briefly.
+      const cap = options.turnEndTimeoutMs ?? 120_000;
+      if (!(await until(() => turnEnded, cap))) say(`  (the agent's turn was still running after ${Math.round(cap / 1000)}s; moving on)`);
+      offTurn();
     }
 
     say('\nEvent log:');
@@ -340,6 +352,8 @@ export async function runDemo(options: DemoOptions): Promise<number> {
     return 1;
   } finally {
     for (const a of agents.reverse()) await a.stop().catch(() => undefined);
+    // Running installs finish and record their events before the log closes (the daemon's ordered stop, below).
+    await daemon.installs.drain();
     if (failed > 0) {
       // Keep everything for diagnosis: the folder (repo, worktrees, data) plus the transcript, log and events, scrubbed.
       try {
@@ -350,7 +364,7 @@ export async function runDemo(options: DemoOptions): Promise<number> {
       fs.writeFileSync(path.join(base, 'daemon-log.jsonl'), `${logLines.join('\n')}\n`, { mode: 0o600 });
       fs.writeFileSync(path.join(base, 'demo-output.txt'), scrubText(transcript.join('')).text, { mode: 0o600 });
     }
-    daemon.stop();
+    await daemon.stop();
     if (failed > 0) say(`Kept for diagnosis: ${base} (demo-output.txt, daemon-log.jsonl, events.json, repo, data, data-worktrees)`);
     else if (!options.keep && !options.baseDir) fs.rmSync(base, { recursive: true, force: true });
     else say(`Kept: ${base}`);

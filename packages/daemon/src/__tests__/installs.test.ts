@@ -6,11 +6,12 @@
  * A stand-in npm (fake-npm.ts); the real npm and sandbox are in
  * installs-sandbox.test.ts.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { uuidv7 } from '@agent-rooms/protocol';
 import { startDaemon, type Daemon } from '../daemon.js';
+import { EventStore, StoreClosedError } from '../store/event-store.js';
 import { scrubText } from '../security/scrub.js';
 import type { ApprovalAnswer, ApprovalCard } from '../policy/approvals.js';
 import { createGit, gitOk } from '../worktrees/git.js';
@@ -19,8 +20,8 @@ import { ROOM, tempDir } from './fixtures.js';
 
 const silent = { info() {}, warn() {}, error() {} };
 const stops: Daemon[] = [];
-afterEach(() => {
-  for (const d of stops.splice(0)) d.stop();
+afterEach(async () => {
+  for (const d of stops.splice(0)) await d.stop();
 });
 
 async function room(options: { answers?: Array<Partial<ApprovalAnswer> | ((c: ApprovalCard) => Partial<ApprovalAnswer>)>; registry?: Record<string, FakePackage>; scripts?: Record<string, string>; failCi?: boolean } = {}) {
@@ -197,24 +198,57 @@ describe('package installs the daemon runs', () => {
     expect(missing.cards).toHaveLength(0);
   });
 
-  it('ends quietly when the daemon stops during an install (no write to the closed log, no rejection)', async () => {
+  it('shuts down in order: a running install records its final event before the event log closes', async () => {
     const base = tempDir('ar-install-stop-');
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));
+    const { npm } = fakeNpm();
+    const warnings: Array<[string, unknown]> = [];
+    const dataDir = path.join(base, 'data');
     const daemon = await startDaemon({
-      dataDir: path.join(base, 'data'),
-      logger: silent,
+      dataDir,
+      logger: { info() {}, error() {}, warn: (m, f) => void warnings.push([m, f]) },
       tmutil: null,
-      npm: async () => (await gate, { code: 1, output: 'late' }),
+      // npm ci waits until the test lets it finish, after shutdown has begun.
+      npm: async (run) => (run.args[0] === 'ci' ? (await gate, npm(run)) : npm(run)),
+      prompt: async () => ({ granted: true, approver: { kind: 'cli', id: 'tty' } }),
       secrets: { get: () => undefined, set() {}, delete: () => false },
     });
     const worktree = fs.realpathSync(fs.mkdtempSync(path.join(base, 'wt-')));
     const session = daemon.policy.registerSession({ roomId: ROOM, agent: 'agy', engine: 'acp', worktree, trust: 'own', sandbox: { kind: 'none' } });
     const pending = daemon.installs.request({ name: 'left-pad', session, roomId: ROOM, agent: 'agy', engine: 'acp', worktree, causalChain: [] });
-    await new Promise((r) => setTimeout(r, 50));
-    daemon.stop();
+    await vi.waitFor(() => expect(daemon.store.events(ROOM).some((e) => e.type === 'approval' && e.payload.action === 'granted')).toBe(true));
+    const stopped = daemon.stop();
+    let closed = false;
+    void stopped.then(() => (closed = true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(closed).toBe(false); // waiting for the install
     release();
-    await expect(pending).resolves.toMatchObject({ ok: false });
+    await stopped;
+    await expect(pending).resolves.toMatchObject({ ok: true });
+    expect(warnings.filter(([m]) => m.includes('after the event log closed'))).toEqual([]);
+
+    // Reopened, the log has the install's final event and the message to the agent, with the chain intact.
+    const reopened = EventStore.open(path.join(dataDir, 'rooms.db'));
+    const events = reopened.events(ROOM);
+    expect(events.some((e) => e.type === 'agent' && e.payload.action === 'install_completed')).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: 'message', payload: { from: 'coordinator', to: 'agy' } });
+    reopened.close();
+  });
+
+  it('logs a write that arrives after the log closed, with its event type, instead of dropping it silently', async () => {
+    const warnings: Array<[string, unknown]> = [];
+    const daemon = await startDaemon({
+      dataDir: path.join(tempDir('ar-late-'), 'data'),
+      logger: { info() {}, error() {}, warn: (m, f) => void warnings.push([m, f]) },
+      tmutil: null,
+      secrets: { get: () => undefined, set() {}, delete: () => false },
+    });
+    await daemon.stop();
+    expect(() =>
+      daemon.store.append({ room_id: ROOM, type: 'agent', origin: 'owner', actor: { kind: 'coordinator', id: 'coordinator' }, causal_chain: [], payload: { action: 'stopped', agent: 'agy', engine: 'acp' } }),
+    ).toThrow(StoreClosedError);
+    expect(warnings).toContainEqual(['an event arrived after the event log closed and was not recorded', { type: 'agent', room: ROOM }]);
   });
 
   it('keeps npm output it reports scrubbed of secrets', () => {

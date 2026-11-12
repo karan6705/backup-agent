@@ -26,7 +26,7 @@ class StandIn implements AgentAdapter {
   send = async (text: string) => this.inject(text);
   inject(text: string): void {
     void this.act(text, (c) => this.handler?.(c) ?? Promise.resolve({ allow: false, reason: 'no handler' })).then(() => {
-      for (const l of this.listeners) l({ type: 'turn_end', isError: false, interrupted: false });
+      for (const l of this.listeners) l({ type: 'turn_end', isError: false, interrupted: false, usage: { input: 10, output: 2, cachedInput: 4 } });
     });
   }
   interrupt = async () => undefined;
@@ -122,6 +122,24 @@ describe('the end-to-end demo', () => {
     input.end();
     expect(code).toBe(1);
     expect(text).toContain('NOT DONE (timed out)');
+  }, 60_000);
+
+  it("waits for the agent's turn to end after its step passes, so the turn and its tokens are recorded", async () => {
+    // Claude writes the README at once, then keeps going for a while before its turn ends.
+    const slow: DemoLauncher = (daemon, spec) =>
+      launchAgent(daemon, { roomId: spec.roomId, agent: spec.agent, taskId: spec.taskId, engine: 'claude', worktree: spec.worktree, sandbox: () => ({ kind: 'none' }) }, ({ worktree }) =>
+        new StandIn(async () => {
+          write(path.join(worktree, 'README.md'), '# Todo demo\n\n## Todo API\n');
+          await new Promise((r) => setTimeout(r, 1_500));
+        }),
+      );
+    const output = new PassThrough();
+    let text = '';
+    output.on('data', (d: Buffer) => (text += d.toString('utf8')));
+    const code = await runDemo({ input: new PassThrough(), output, launch: slow, steps: [1], baseDir: tempDir('ar-demo-'), stepTimeoutMs: 20_000, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null } });
+    expect(code).toBe(0);
+    expect(text).toMatch(/claude\s+1 turns\s+10 in \(4 cached\) \/ 2 out/);
+    expect(text).not.toContain('still running');
   }, 60_000);
 
   it('runs only the steps asked for, starting only the agents they need', async () => {

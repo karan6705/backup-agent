@@ -29,7 +29,7 @@ import { uuidv7 } from '@agent-rooms/protocol';
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { Logger } from '../logger.js';
 import type { PolicyEngine } from '../policy/engine.js';
-import type { EventStore } from '../store/event-store.js';
+import { StoreClosedError, type EventStore } from '../store/event-store.js';
 import { scrubText } from '../security/scrub.js';
 import { createGit, gitOk } from '../worktrees/git.js';
 import { startEgressProxy } from './egress-proxy.js';
@@ -105,19 +105,34 @@ export class InstallService {
     return hash !== undefined && hash === sha(read(path.join(worktree, relative)));
   }
 
-  /** Start an install; the board has already answered the agent. Never rejects, even if the daemon stops meanwhile. */
-  async request(req: InstallRequest): Promise<InstallOutcome> {
+  /** Installs still running; the daemon waits for them before closing the event log. */
+  private readonly running = new Set<Promise<InstallOutcome>>();
+
+  /** Start an install; the board has already answered the agent. Never rejects. */
+  request(req: InstallRequest): Promise<InstallOutcome> {
+    const p = this.handle(req);
+    this.running.add(p);
+    void p.finally(() => this.running.delete(p));
+    return p;
+  }
+
+  /** Resolves when every running install has recorded its final event. */
+  async drain(): Promise<void> {
+    while (this.running.size > 0) await Promise.allSettled([...this.running]);
+  }
+
+  private async handle(req: InstallRequest): Promise<InstallOutcome> {
     let outcome: InstallOutcome;
     try {
       outcome = await this.run(req);
     } catch (err) {
       outcome = { ok: false, message: `The install failed: ${(err as Error).message}` };
     }
-    if (!this.deps.store.isOpen) return { ...outcome, ok: false };
     try {
       this.deps.tell(req.roomId, req.agent, outcome.message, req.causalChain);
     } catch (err) {
-      this.deps.logger.warn('could not tell the agent the install result', { agent: req.agent, error: (err as Error).message });
+      // A closed log has already logged the lost write (event store onLateWrite).
+      if (!(err instanceof StoreClosedError)) this.deps.logger.warn('could not tell the agent the install result', { agent: req.agent, error: (err as Error).message });
     }
     return outcome;
   }
@@ -240,7 +255,6 @@ export class InstallService {
   }
 
   private record(req: InstallRequest, action: 'install_completed' | 'install_failed', o: { scriptsRan: boolean; version?: string; packageScripts?: Record<string, string>; error?: string }): void {
-    if (!this.deps.store.isOpen) return;
     this.deps.store.append({
       room_id: req.roomId,
       type: 'agent',
