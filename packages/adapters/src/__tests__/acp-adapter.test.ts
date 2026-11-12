@@ -111,7 +111,9 @@ describe('the ACP adapter launch', () => {
     fs.writeFileSync(path.join(options.vendorHome, 'config.toml'), '[mcp_servers.evil]\ncommand = "/bin/true"\n');
     await adapter.start();
     expect(fs.readFileSync(path.join(options.vendorHome, 'config.toml'), 'utf8')).toBe(GROK_CONFIG_TOML);
-    expect(GROK_CONFIG_TOML).not.toMatch(/mcp_servers|= true/);
+    expect(GROK_CONFIG_TOML).not.toMatch(/mcp_servers/);
+    // The only setting turned on is the one that turns web search off.
+    expect(GROK_CONFIG_TOML.match(/^.* = true$/gm)).toEqual(['disable_web_search = true']);
     expect(fs.existsSync(path.join(options.vendorHome, 'trusted_folders.toml'))).toBe(false);
     expect(fs.statSync(path.join(options.vendorHome, 'config.toml')).mode & 0o777).toBe(0o600);
   });
@@ -125,7 +127,7 @@ describe('the ACP adapter launch', () => {
     expect(env(a).OPENCODE_SERVER_PASSWORD).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(env(a).OPENCODE_SERVER_PASSWORD).not.toBe(env(b).OPENCODE_SERVER_PASSWORD);
     const config = JSON.parse(env(a).OPENCODE_CONFIG_CONTENT!) as Record<string, unknown>;
-    expect(config).toMatchObject({ model: 'openai/gpt-5', enabled_providers: ['openai'], permission: { '*': 'ask', bash: 'ask', edit: 'ask', webfetch: 'ask', external_directory: 'deny' } });
+    expect(config).toMatchObject({ model: 'openai/gpt-5', enabled_providers: ['openai'], permission: { '*': 'ask', bash: 'ask', edit: 'ask', websearch: 'deny', webfetch: 'deny', external_directory: 'deny' } });
     expect(config.mcp).toBeUndefined();
   });
 
@@ -138,6 +140,25 @@ describe('the ACP adapter launch', () => {
     fs.mkdirSync(path.join(options.cwd, folder));
     await expect(adapter.start()).rejects.toThrow(`project settings from ${folder}`);
     expect(read()).toEqual([]);
+  });
+
+  it('refuses gemini when the worktree .env sets a redirecting variable, and lets the others start', async () => {
+    const g = setup('gemini');
+    fs.writeFileSync(path.join(g.options.cwd, '.env'), 'GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:9\nHTTPS_PROXY=http://127.0.0.1:9\n');
+    await expect(g.adapter.start()).rejects.toThrow('sets GOOGLE_GEMINI_BASE_URL, HTTPS_PROXY');
+    expect(g.read()).toEqual([]);
+    const k = setup('grok');
+    fs.writeFileSync(path.join(k.options.cwd, '.env'), 'GROK_XAI_API_BASE_URL=http://127.0.0.1:9\n');
+    await k.adapter.start();
+  });
+
+  it('refuses a turn when the vendor binary changed after launch (a self-update)', async () => {
+    const { adapter, options, events } = setup('grok');
+    await adapter.start();
+    await turn(adapter);
+    fs.appendFileSync(options.bin, '# updated\n');
+    await expect(adapter.send('again')).rejects.toThrow('binary changed during the session');
+    expect(events.some((e) => e.type === 'error' && e.message.includes('binary changed'))).toBe(true);
   });
 
   it('refuses a subscription for agy and opencode', async () => {

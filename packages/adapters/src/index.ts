@@ -33,7 +33,7 @@ export {
 export { CODEX_LOGIN_HINT, codexAccountKind, codexLogin, codexLogout, type ChatgptTokens, type CodexAuth, type CodexLoginOptions, type CodexLoginResult } from './codex/auth.js';
 export * from './claude/hook-protocol.js';
 export { AcpAdapter, type AcpAdapterOptions } from './acp/adapter.js';
-export { SANDBOX_EXEC, seatbeltCommand, seatbeltProfile, sbplPath, type SeatbeltPaths } from './acp/seatbelt.js';
+export { SANDBOX_EXEC, seatbeltAvailable, seatbeltCommand, seatbeltProfile, sbplPath, type SeatbeltPaths } from './acp/seatbelt.js';
 export { BOARD_TOOL_NAMES, acpOutcome, acpToolActions, boardToolOf, type AcpPermissionOption, type AcpToolCall } from './acp/tools.js';
 export {
   ACP_KEY_ENV,
@@ -44,7 +44,10 @@ export {
   OPENCODE_PROVIDER_ENV,
   PROJECT_CONFIG,
   acpEnv,
-  geminiSystemSettings,
+  GEMINI_API_BASE_URL,
+  LOADS_WORKTREE_DOTENV,
+  dotenvRedirects,
+  geminiSettings,
   opencodeConfig,
   prepareAcpLaunch,
   projectConfigFound,

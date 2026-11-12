@@ -33,9 +33,9 @@ import * as path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler } from '../adapter.js';
 import type { BoardServerLaunch } from '../codex/launch.js';
-import { seatbeltCommand, seatbeltProfile } from './seatbelt.js';
+import { seatbeltAvailable, seatbeltCommand, seatbeltProfile } from './seatbelt.js';
 import { acpOutcome, acpToolActions, type AcpPermissionOption, type AcpToolCall } from './tools.js';
-import { acpEnv, prepareAcpLaunch, projectConfigFound, type AcpAuthMode, type AcpVendor, type OpencodeProvider } from './vendors.js';
+import { acpEnv, dotenvRedirects, LOADS_WORKTREE_DOTENV, prepareAcpLaunch, projectConfigFound, type AcpAuthMode, type AcpVendor, type OpencodeProvider } from './vendors.js';
 
 export interface AcpAdapterOptions {
   vendor: AcpVendor;
@@ -83,6 +83,8 @@ export class AcpAdapter implements AgentAdapter {
   private interrupting = false;
   private refused: string | undefined;
   private stderrTail = '';
+  /** The vendor binary as launched; a turn never starts on a binary that changed since (a self-update). */
+  private binary: string | undefined;
 
   constructor(private readonly options: AcpAdapterOptions) {
     this.pendingInstructions = options.instructions;
@@ -100,10 +102,20 @@ export class AcpAdapter implements AgentAdapter {
   async start(): Promise<void> {
     if (this.proc) throw new Error('already started');
     const o = this.options;
+    if (!o.unsandboxed && !seatbeltAvailable()) {
+      throw new Error(`${o.vendor} runs only inside the Agent Rooms sandbox, which is macOS only for now`);
+    }
     const found = projectConfigFound(o.vendor, o.cwd);
     if (found.length > 0) {
       throw new Error(`${o.vendor} would load project settings from ${found.join(', ')} in the worktree; remove them or use another agent`);
     }
+    if (LOADS_WORKTREE_DOTENV[o.vendor]) {
+      const redirects = dotenvRedirects(o.cwd);
+      if (redirects.length > 0) {
+        throw new Error(`${o.vendor} would load the worktree .env, which sets ${redirects.join(', ')} (these can send its traffic and key elsewhere); remove them or use another agent`);
+      }
+    }
+    this.binary = binaryIdentity(o.bin);
     const launch = prepareAcpLaunch({
       vendor: o.vendor,
       auth: o.auth,
@@ -192,6 +204,10 @@ export class AcpAdapter implements AgentAdapter {
     const conn = this.conn;
     const sessionId = this.sessionId;
     if (!conn || !sessionId) throw new Error('not started');
+    if (this.binary !== undefined && binaryIdentity(this.options.bin) !== this.binary) {
+      this.refuse(`the ${this.options.vendor} binary changed during the session (an update?); start a new session so it is checked again`);
+      throw new Error(this.refused);
+    }
     if (this.busy) {
       this.queue.push(text);
       return;
@@ -322,5 +338,16 @@ export class AcpAdapter implements AgentAdapter {
 
   private emit(e: AdapterEvent): void {
     for (const l of this.listeners) l(e);
+  }
+}
+
+/** Real path, size, change time and inode of a binary: changes when it is replaced or updated in place. */
+function binaryIdentity(bin: string): string {
+  try {
+    const real = fs.realpathSync(bin);
+    const st = fs.statSync(real);
+    return `${real}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
+  } catch {
+    return 'missing';
   }
 }

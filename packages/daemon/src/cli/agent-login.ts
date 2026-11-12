@@ -20,7 +20,7 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { agentEnv, checkVendorBinary, GROK_CONFIG_TOML, geminiSystemSettings } from '@agent-rooms/adapters';
+import { agentEnv, checkVendorBinary, GROK_CONFIG_TOML, geminiSettings } from '@agent-rooms/adapters';
 import { defaultDataDir, loginHomeDir, type LoginHomeVendor } from '../daemon.js';
 import { secureLoginHome } from '../agents/codex-home.js';
 import { resolveFeatureFlags, SubscriptionDisabledError, type FeatureFlags } from '../features.js';
@@ -76,13 +76,16 @@ export async function agentLoginCommand(argv: string[], io: { output: NodeJS.Wri
   let env: Record<string, string>;
   if (vendor === 'grok') {
     fs.writeFileSync(path.join(home, 'config.toml'), GROK_CONFIG_TOML, { mode: 0o600 });
+    fs.rmSync(path.join(home, '.env'), { force: true });
     args = command === 'logout' ? ['logout'] : ['login', ...(argv.includes('--device') ? ['--device-auth'] : [])];
     env = agentEnv({ GROK_HOME: home, GROK_DISABLE_AUTOUPDATER: '1' }, deps.env);
   } else {
-    const settings = path.join(home, 'system-settings.json');
-    fs.writeFileSync(settings, `${JSON.stringify(geminiSystemSettings(), null, 2)}\n`, { mode: 0o600 });
+    // The user settings file in our home: Gemini does not apply a system settings file (verified).
+    fs.mkdirSync(path.join(home, '.gemini'), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(home, '.gemini', 'settings.json'), `${JSON.stringify(geminiSettings(), null, 2)}\n`, { mode: 0o600 });
+    for (const rel of ['.env', path.join('.gemini', '.env')]) fs.rmSync(path.join(home, rel), { force: true });
     args = [];
-    env = agentEnv({ GEMINI_CLI_HOME: home, GEMINI_CLI_SYSTEM_SETTINGS_PATH: settings, GEMINI_FORCE_FILE_STORAGE: 'true' }, deps.env);
+    env = agentEnv({ GEMINI_CLI_HOME: home, GEMINI_FORCE_FILE_STORAGE: 'true', NO_PROXY: '*', no_proxy: '*' }, deps.env);
     say('Gemini CLI is opening. Choose "Log in with Google", finish in your browser, then type /quit.');
   }
   const bin = deps.testBin ?? (await checkVendorBinary(vendor, deps.env ? { env: deps.env } : {})).bin;

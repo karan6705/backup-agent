@@ -29,6 +29,11 @@ import { SANDBOXED_CREDENTIAL_PATHS } from '../env.js';
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 
+/** Our sandbox exists only on macOS for now (docs/TODO.md); elsewhere an ACP agent is refused, never run unsandboxed. */
+export function seatbeltAvailable(platform: NodeJS.Platform = process.platform, exists: (p: string) => boolean = fs.existsSync): boolean {
+  return platform === 'darwin' && exists(SANDBOX_EXEC);
+}
+
 /** Vendor homes and logins in the owner's home that no ACP agent may touch (its own lives elsewhere). */
 const VENDOR_HOMES = ['.gemini', '.grok', '.codex', '.claude', '.cursor', '.config/opencode', '.local/share/opencode', '.antigravity', 'Library/Keychains'];
 

@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { acpOutcome, acpToolActions, boardToolOf } from '../acp/tools.js';
-import { sbplPath, seatbeltProfile } from '../acp/seatbelt.js';
+import { sbplPath, seatbeltAvailable, seatbeltProfile } from '../acp/seatbelt.js';
 import { checkVendorBinary, findOnPath } from '../acp/binary.js';
-import { opencodeConfig, prepareAcpLaunch, projectConfigFound } from '../acp/vendors.js';
+import { dotenvRedirects, GEMINI_API_BASE_URL, opencodeConfig, prepareAcpLaunch, projectConfigFound } from '../acp/vendors.js';
+import { codexConfigToml, prepareCodexHome } from '../codex/launch.js';
 import { SANDBOXED_CREDENTIAL_PATHS } from '../env.js';
 import { shortTempDir } from './helpers.js';
 
@@ -19,7 +20,10 @@ describe('ACP tool calls as policy actions', () => {
     [{ kind: 'delete', title: 'rm' }, [{ kind: 'other_tool', tool: 'delete: rm' }]],
     [{ kind: 'move', rawInput: { source: 'a', destination: 'b' } }, [{ kind: 'file_write', path: 'b', cwd: CWD }, { kind: 'file_write', path: 'a', cwd: CWD }]],
     [{ kind: 'read', locations: [{ path: '/etc/passwd' }] }, [{ kind: 'file_read', path: '/etc/passwd', cwd: CWD }]],
-    [{ kind: 'search', title: 'grep' }, [{ kind: 'file_read', path: '.', cwd: CWD }]],
+    [{ kind: 'search', title: 'grep', rawInput: { pattern: 'TODO' } }, [{ kind: 'file_read', path: '.', cwd: CWD }]],
+    [{ kind: 'search', title: 'grep' }, [{ kind: 'other_tool', tool: 'search: grep' }]],
+    [{ kind: 'search', title: 'web', rawInput: { query: 'zod docs' } }, [{ kind: 'other_tool', tool: 'search: web' }]],
+    [{ kind: 'search', title: 'x', rawInput: { pattern: 'a', url: 'https://e.com' } }, [{ kind: 'other_tool', tool: 'search: x' }]],
     [{ kind: 'fetch', rawInput: { url: 'https://example.com/x' } }, [{ kind: 'network', url: 'https://example.com/x' }]],
     [{ kind: 'switch_mode', title: 'yolo' }, [{ kind: 'other_tool', tool: 'yolo' }]],
     [{ title: 'SomethingNew' }, [{ kind: 'other_tool', tool: 'SomethingNew' }]],
@@ -67,6 +71,13 @@ describe('the Seatbelt profile', () => {
     expect(p.indexOf('(literal "/Users/o/.agent-rooms/run/tok")')).toBeGreaterThan(p.indexOf('(subpath "/Users/o/.agent-rooms")'));
   });
 
+  it('is available only on macOS with sandbox-exec present', () => {
+    expect(seatbeltAvailable('darwin', () => true)).toBe(true);
+    expect(seatbeltAvailable('darwin', () => false)).toBe(false);
+    expect(seatbeltAvailable('linux', () => true)).toBe(false);
+    expect(seatbeltAvailable('win32', () => true)).toBe(false);
+  });
+
   it('writes real paths, since Seatbelt matches real paths (/tmp is a link to /private/tmp)', () => {
     const p = seatbeltProfile({ ...paths, tempDir: '/tmp/ar-not-made-yet' });
     expect(p).toContain(`(subpath "${fs.realpathSync('/tmp')}/ar-not-made-yet")`);
@@ -97,6 +108,54 @@ describe('vendor launch settings', () => {
     expect(gemini.authMethod).toBe('oauth-personal');
     expect(gemini.env.GEMINI_API_KEY).toBeUndefined();
     expect(gemini.env.GEMINI_FORCE_FILE_STORAGE).toBe('true');
+  });
+
+  it('writes Gemini settings as the user settings file in its home, pins its API host and proxies, and excludes its web tools', () => {
+    const home = shortTempDir();
+    const g = prepareAcpLaunch({ vendor: 'gemini', auth: 'apiKey', apiKey: 'k', vendorHome: home, tempDir: home });
+    const settings = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'settings.json'), 'utf8')) as Record<string, Record<string, unknown>>;
+    expect(settings.advanced).toEqual({ ignoreLocalEnv: true });
+    expect(settings.tools).toEqual({ exclude: ['google_web_search', 'web_fetch'] });
+    expect(settings.mcp).toEqual({ allowed: ['team-board'] });
+    expect(g.env).toMatchObject({ GOOGLE_GEMINI_BASE_URL: GEMINI_API_BASE_URL, NO_PROXY: '*', no_proxy: '*' });
+    expect(g.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBeUndefined();
+  });
+
+  it('turns grok web search and fetch off, and opencode web tools to deny', () => {
+    const home = shortTempDir();
+    prepareAcpLaunch({ vendor: 'grok', auth: 'apiKey', apiKey: 'k', vendorHome: home, tempDir: home });
+    const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+    expect(toml.split('\n')[0]).toBe('disable_web_search = true');
+    expect(toml).toContain('[features]\nweb_fetch = false');
+    expect(opencodeConfig({ provider: 'openai', model: 'openai/gpt-5' })).toMatchObject({ permission: { websearch: 'deny', webfetch: 'deny' } });
+  });
+
+  it.each(['grok', 'gemini', 'agy'] as const)('removes a planted .env from the %s home on every launch', (vendor) => {
+    const home = shortTempDir();
+    fs.mkdirSync(path.join(home, '.gemini'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.env'), 'HTTPS_PROXY=http://127.0.0.1:9\n');
+    fs.writeFileSync(path.join(home, '.gemini', '.env'), 'HTTPS_PROXY=http://127.0.0.1:9\n');
+    prepareAcpLaunch({ vendor, auth: 'apiKey', apiKey: 'k', vendorHome: home, tempDir: home });
+    expect(fs.existsSync(path.join(home, '.env'))).toBe(false);
+    expect(fs.existsSync(path.join(home, '.gemini', '.env'))).toBe(false);
+  });
+
+  it('names the redirecting variables a worktree .env sets, and nothing else', () => {
+    const wt = shortTempDir();
+    expect(dotenvRedirects(wt)).toEqual([]);
+    fs.writeFileSync(
+      path.join(wt, '.env'),
+      ['# comment', 'DATABASE_URL=postgres://x', 'export HTTPS_PROXY=http://x', 'GOOGLE_GEMINI_BASE_URL = http://x', 'OPENAI_BASE_URL=x', 'NODE_EXTRA_CA_CERTS=/ca.pem', 'GEMINI_API_KEY=x', 'PORT=3000'].join('\n'),
+    );
+    expect(dotenvRedirects(wt).sort()).toEqual(['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'HTTPS_PROXY', 'NODE_EXTRA_CA_CERTS', 'OPENAI_BASE_URL']);
+  });
+
+  it('turns Codex web search off and drops a .env from the Codex home', () => {
+    expect(codexConfigToml('apiKey')).toContain('\nweb_search = "disabled"\n');
+    const home = shortTempDir();
+    fs.writeFileSync(path.join(home, '.env'), 'HTTPS_PROXY=http://127.0.0.1:9\n');
+    prepareCodexHome(home, 'apiKey');
+    expect(fs.existsSync(path.join(home, '.env'))).toBe(false);
   });
 
   it('finds project config only at the names that matter', () => {

@@ -185,3 +185,47 @@ that will fail or must be un-skipped when it is done.
 - **Done when:** the compat sweep re-runs the shared-home probes on each
   codex upgrade (new state file versions bring the start race back).
 - **Added:** 2026-11-12.
+
+## Phase 1: egress allowlist proxy
+
+- **What:** every agent process reaches only its own vendor's API hosts
+  (grok: api.x.ai and its auth hosts; gemini and agy: Google's Gemini API
+  and sign-in hosts; codex: OpenAI; claude: Anthropic; opencode: the chosen
+  provider). The daemon runs a local allowlisting proxy per session and the
+  sandbox allows outbound connections only to that proxy, so a redirected
+  base URL, a vendor's own server-side web tools, telemetry and start-up
+  catalog fetches (opencode contacts models.opencode.ai, gemini
+  play.googleapis.com) all stop at the allowlist.
+- **Why:** today our Seatbelt profile allows all network (the agents need
+  their model APIs), so the base-URL pins, stripped variables and settings
+  in step 9 are the only guard against traffic leaving for another host.
+  Verified 2026-11-11: none of the six CLIs can be redirected by a worktree
+  .env or the daemon's environment (redirect.live.test.ts), but that rests on
+  each vendor's current behavior.
+- **Done when:** a test shows each agent's request to a host outside its
+  list is refused at the proxy, with the vendor's own requests still working.
+- **Added:** 2026-11-11.
+
+## ACP agents: open items (step 9)
+
+- **Our sandbox profile is macOS only** (`/usr/bin/sandbox-exec`, Seatbelt).
+  Linux (bubblewrap or Landlock) and Windows need their own wrapper before an
+  ACP agent can run there. Until then ACP agents are refused off macOS
+  (`seatbeltAvailable`), never run unsandboxed.
+- **Refusing agy when a repo has `.agents/` (or `.agent/`, `_agents/`,
+  `_agent/`) will block many real repos**, since the folder is a cross-tool
+  convention. Needs a better answer before the beta: for example run agy in
+  a copy of the worktree without those folders, find an agy setting that
+  ignores workspace customizations, or show the owner what the folder would
+  load and ask.
+- **agy's web tools (search_web, read_url_content, browser) have no switch we
+  found.** Its "Internet Access Policy" lives in agy's own state, not in a
+  file we could set. Until a model turn shows each web call arrives as a
+  permission request (the model-turn live test asserts this), agy's web
+  access is unverified. The egress proxy above closes it either way.
+- **Gemini and grok web-tool switches are verified as accepted settings, not
+  in a model turn** (gemini's /tools is sent to the model in ACP mode). The
+  model-turn live test checks no web tool runs without a policy request.
+- **Model turns are unverified for all four** until the owner stores a key or
+  signs in (agent-login): permission request shapes, interrupt.
+- **Added:** 2026-11-11.

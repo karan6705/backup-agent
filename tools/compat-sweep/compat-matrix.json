@@ -54,7 +54,16 @@
       "sandbox credentials": "verified (2.1.301): sandbox.credentials.files mode deny makes a path unreadable (it does not even appear to exist) for sandboxed Bash; envVars mode deny unsets a variable in sandboxed commands only, hooks keep it. denyRead does not cover the Read tool.",
       "CLAUDE_CODE_TMPDIR": "verified (2.1.301): sandboxed TMPDIR becomes <dir>/claude-<uid> when <dir> is short (25 characters worked; 47 fell back to /tmp/claude-<uid>); Claude internal temp files always move there"
     },
-    "mcp": "verified: --mcp-config <0600 file> with one stdio server (team-board) loads under --strict-mcp-config; the tool appears as mcp__team-board__<tool> and the PreToolUse hook fires for it"
+    "mcp": "verified: --mcp-config <0600 file> with one stdio server (team-board) loads under --strict-mcp-config; the tool appears as mcp__team-board__<tool> and the PreToolUse hook fires for it",
+    "redirect": {
+      "env": "verified 2026-11-11 (control by hand, then redirect.live.test.ts with a forced placeholder-key request and a local listener): ANTHROPIC_BASE_URL in its env moved its requests. Our launch env never passes it.",
+      "worktree .env and project .claude/settings.json env": "verified: not used with --setting-sources '' (placeholder ANTHROPIC_API_KEY, throwaway HOME so no login is used)",
+      "result": "verified: 0 requests reached the listener"
+    },
+    "webTools": {
+      "WebSearch": "not in our --tools list",
+      "WebFetch": "in the list; goes through the PreToolUse hook as a network action with its URL"
+    }
   },
   "codex": {
     "version": "0.165.0",
@@ -100,6 +109,15 @@
       "[features] memories = false, [history] persistence = \"none\"": "verified: accepted by --strict-config and reported by config/read (memories was already off by default)",
       "two app-servers on one CODEX_HOME": "verified: with the sqlite files already there, 12 of 12 parallel starts worked (thread/start in both, no lock errors). On a FRESH home, parallel starts often fail one process with \"failed to initialize sqlite state runtime\" (5 of 6 runs), so the adapter serializes starts per home (startLock); a codex upgrade that adds new state files would hit the same race",
       "threads across sessions": "verified: thread/loaded/list shows only the process's own thread; thread/list is shared through state_5.sqlite but only we can call it. Multi-agent tools (spawn/resume/list agents) could reach other threads, so features collab, multi_agent, multi_agent_v2 are off, with apps, remote_plugin, tool_suggest (all accepted by --strict-config)"
+    },
+    "redirect": {
+      "env": "verified 2026-11-11 (control by hand, then redirect.live.test.ts with a forced placeholder-key request and a local listener): OPENAI_BASE_URL in its env is IGNORED by 0.165.0 (the request went to api.openai.com)",
+      "CODEX_HOME/.env": "verified: LOADED (dotenvy); a proxy set there took its traffic. Our launch deletes it every time.",
+      "worktree .env and an untrusted project's .codex/config.toml base URLs": "verified: not used",
+      "result": "verified: 0 requests reached the listener"
+    },
+    "webSearch": {
+      "web_search = \"disabled\"": "verified: accepted under --strict-config and reported by config/read (default unset = on). Codex's web search is server side (a webSearch item, never an approval request), so it is off."
     }
   },
   "grok": {
@@ -136,7 +154,21 @@
       "built-in profiles": "docs: off by default; on macOS the profiles do not block child network; custom profiles in sandbox.toml take kernel-enforced deny lists",
       "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
-    "unverified": "anything inside a model turn: session/request_permission shape and options, tool kinds, interrupt (session/cancel). Needs an xAI key or grok login; then the new live test."
+    "unverified": "anything inside a model turn: session/request_permission shape and options, tool kinds, interrupt (session/cancel). Needs an xAI key or grok login; then the new live test.",
+    "redirect": {
+      "env": "verified 2026-11-11 (control by hand, then redirect.live.test.ts with a forced placeholder-key request and a local listener): GROK_XAI_API_BASE_URL / GROK_CLI_CHAT_PROXY_BASE_URL in its env moved every request, key included (GET /models with authorization: Bearer). Our launch env never passes them.",
+      "worktree .env": "verified: not loaded",
+      "result": "verified: 0 requests reached the listener through our launch"
+    },
+    "webTools": {
+      "disable_web_search = true (top level) and [features] web_fetch = false": "docs (config reference), set in our GROK_HOME/config.toml; behavior in a model turn unverified"
+    },
+    "autoUpdate": {
+      "[cli] auto_update = false and GROK_DISABLE_AUTOUPDATER=1": "set (docs: the launch-time update check)",
+      "--no-leader": "set: the leader can relaunch onto an updated binary",
+      "sandbox": "our profile denies writes to ~/.grok, where the binary lives (~/.grok/downloads), so it cannot replace itself mid-session",
+      "daemon check": "the adapter records the binary's real path, size, mtime, ctime and inode at launch and refuses a turn if they change"
+    }
   },
   "opencode": {
     "version": "1.19.5",
@@ -168,7 +200,15 @@
       "own": "none",
       "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
-    "unverified": "anything inside a model turn: that 'ask' arrives as session/request_permission, its options, interrupt."
+    "unverified": "anything inside a model turn: that 'ask' arrives as session/request_permission, its options, interrupt.",
+    "redirect": {
+      "env": "verified 2026-11-11 (control by hand, then redirect.live.test.ts with a forced placeholder-key request and a local listener): OPENAI_BASE_URL / HTTPS_PROXY in its env moved its traffic (start-up CONNECT to models.opencode.ai through the proxy). Not passed by our launch.",
+      "worktree .env": "verified: not loaded (Bun build)",
+      "result": "verified: 0 requests reached the listener"
+    },
+    "webTools": {
+      "permission websearch: deny, webfetch: deny": "verified (debug agent build): both tools are removed from the agent; tools: {x: false} does NOT remove them"
+    }
   },
   "gemini": {
     "version": "0.68.0",
@@ -180,7 +220,7 @@
       "--allowed-mcp-server-names team-board": "verified: in a trusted hostile repo only our board started",
       "--yolo / --approval-mode yolo|auto_edit / session mode yolo|autoEdit": "forbidden (rule 8); system settings set security.disableYoloMode and admin.secureModeEnabled",
       "GEMINI_CLI_HOME": "verified (code): replaces homedir() for ~/.gemini, settings.json, trustedFolders.json, oauth files",
-      "GEMINI_CLI_SYSTEM_SETTINGS_PATH": "code: our system settings file; system settings override user and workspace settings",
+      "GEMINI_CLI_SYSTEM_SETTINGS_PATH": "verified NOT applied on 0.68.0 (a project MCP server started, a worktree .env loaded). Not used; settings go in GEMINI_CLI_HOME/.gemini/settings.json, which is applied (only workspace settings outrank it, and a project .gemini/ is refused).",
       "GEMINI_FORCE_FILE_STORAGE=true": "code: keeps sign-in tokens in files under GEMINI_CLI_HOME instead of the shared OS keychain"
     },
     "auth": {
@@ -202,7 +242,17 @@
       "own": "Seatbelt relaunch of the whole CLI (SEATBELT_PROFILE built-ins, custom profiles from the project .gemini/): not used",
       "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
-    "unverified": "anything inside a model turn: request_permission options (toolCall._meta['gemini-cli'].mcp names the server per docs), interrupt."
+    "unverified": "anything inside a model turn: request_permission options (toolCall._meta['gemini-cli'].mcp names the server per docs), interrupt.",
+    "redirect": {
+      "env": "verified 2026-11-11 (control by hand, then redirect.live.test.ts with a forced placeholder-key request and a local listener): GOOGLE_GEMINI_BASE_URL / HTTPS_PROXY in its env moved its traffic. Not passed by our launch.",
+      "worktree .env": "verified: LOADED, even with advanced.ignoreLocalEnv in a system settings file, and it moved the traffic (HTTPS_PROXY, GOOGLE_GEMINI_BASE_URL). With ignoreLocalEnv in the user settings file it is not loaded.",
+      "pins": "verified: GOOGLE_GEMINI_BASE_URL and NO_PROXY=* set in its env win over a loaded .env (0 hits with .env loading on)",
+      "fix": "settings in GEMINI_CLI_HOME/.gemini/settings.json, base URL and NO_PROXY pinned, launch refused when the worktree .env sets a redirecting variable, any .env in its home removed",
+      "result": "verified: worktree .env refused; a parent-folder .env ignored; 0 requests reached the listener"
+    },
+    "webTools": {
+      "tools.exclude [google_web_search, web_fetch]": "set in the user settings file (tool names from the bundle); /tools cannot show it in ACP mode (sent to the model), so unverified in a turn"
+    }
   },
   "agy": {
     "version": "1.5.6",
@@ -232,6 +282,14 @@
     "sandbox": {
       "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
-    "unverified": "anything inside a model turn, and which built-in plugins expose MCP servers or hooks."
+    "unverified": "anything inside a model turn, and which built-in plugins expose MCP servers or hooks.",
+    "redirect": {
+      "env": "verified 2026-11-11 (control by hand, then redirect.live.test.ts with a forced placeholder-key request and a local listener): GOOGLE_GEMINI_BASE_URL / HTTPS_PROXY in its env moved its requests (POST .../streamGenerateContent). Not passed by our launch.",
+      "worktree .env": "verified: not loaded",
+      "result": "verified: 0 requests reached the listener"
+    },
+    "webTools": {
+      "switch": "none found: search_web, read_url_content and the browser have no setting we could write; the Internet Access Policy lives in agy's own state (a field written into jetski_state.pbtxt was dropped). Unverified whether they ask; the model-turn live test asserts every web-looking call reached the policy engine. docs/TODO.md."
+    }
   }
 }

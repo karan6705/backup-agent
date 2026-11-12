@@ -11,7 +11,8 @@
  * Mapping, conservative by design (anything we cannot read asks the human):
  * - execute: the command from rawInput (command, cmd or argv), else other_tool.
  * - edit, delete, move: one file_write per path (locations, rawInput paths).
- * - read, search: one file_read per path; search with no path reads the worktree.
+ * - read, search: one file_read per path; a search with no path is a worktree
+ *   read only with a pattern and no query or url (a web search asks).
  * - fetch: a network action for rawInput.url.
  * - A Team Board tool: only when the vendor's own metadata names the server
  *   (gemini's _meta['gemini-cli'].mcp) or the title is exactly one of the
@@ -136,7 +137,11 @@ export function acpToolActions(call: AcpToolCall, cwd: string): ToolAction[] {
     case 'search': {
       const paths = pathsOf(call);
       if (paths.length > 0) return paths.map((path) => ({ kind: 'file_read', path, cwd }));
-      return call.kind === 'search' ? [{ kind: 'file_read', path: '.', cwd }] : [{ kind: 'other_tool', tool: `read: ${label}` }];
+      // A search with no path is a worktree grep only when it says so (a pattern and nothing web-like);
+      // a web search arrives the same way and must never pass as a file read.
+      const raw = record(call.rawInput);
+      const grep = call.kind === 'search' && (str(raw.pattern) ?? str(raw.glob)) !== undefined && raw.query === undefined && raw.url === undefined;
+      return grep ? [{ kind: 'file_read', path: '.', cwd }] : [{ kind: 'other_tool', tool: `${call.kind}: ${label}` }];
     }
     case 'fetch': {
       const url = str(record(call.rawInput).url);

@@ -99,8 +99,14 @@ function write(file: string, content: string): void {
 
 /** grok's config.toml: no MCP servers, no auto-update, and no Claude, Cursor or Codex imports. */
 export const GROK_CONFIG_TOML = [
+  // Its web search runs at xAI and never asks us; web_fetch is off by default, set off anyway.
+  'disable_web_search = true',
+  '',
   '[cli]',
   'auto_update = false',
+  '',
+  '[features]',
+  'web_fetch = false',
   '',
   ...(['claude', 'cursor'] as const).flatMap((tool) => [
     `[compat.${tool}]`,
@@ -112,8 +118,14 @@ export const GROK_CONFIG_TOML = [
   '',
 ].join('\n');
 
-/** Gemini system settings: they override user and workspace settings. */
-export function geminiSystemSettings(): object {
+/**
+ * Gemini's settings, written as the user settings file in our GEMINI_CLI_HOME
+ * (.gemini/settings.json). Verified on 0.68.0: a system settings file named by
+ * GEMINI_CLI_SYSTEM_SETTINGS_PATH is NOT applied (a project MCP server still
+ * started and a worktree .env still loaded), the user file is. Only workspace
+ * settings outrank it, and a project .gemini/ refuses the launch.
+ */
+export function geminiSettings(): object {
   return {
     general: { enableAutoUpdate: false },
     security: { disableYoloMode: true, disableAlwaysAllow: true, enablePermanentToolApproval: false, folderTrust: { enabled: true } },
@@ -121,10 +133,44 @@ export function geminiSystemSettings(): object {
     mcp: { allowed: [TEAM_BOARD_SERVER] },
     hooksConfig: { enabled: false },
     skills: { enabled: false },
+    // Verified: with this a worktree .env is not loaded (it otherwise redirects API traffic).
     advanced: { ignoreLocalEnv: true },
     experimental: { autoMemory: false },
+    // Google Search grounding runs at Google and never asks us; web_fetch is off too.
+    tools: { exclude: ['google_web_search', 'web_fetch'] },
   };
 }
+
+/** Gemini's API host, pinned so a .env it might still load cannot move it (verified: a set variable wins). */
+export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com';
+
+/**
+ * Variables in a worktree .env that would move a vendor's traffic or TLS:
+ * base URLs, endpoints, proxies, CA bundles, Node options, and anything of
+ * Google's or Gemini's own. Gemini loads a worktree .env (verified), so a
+ * Gemini launch is refused when its .env sets one of these.
+ */
+const REDIRECT_VAR = /(^|_)(BASE_URL|API_BASE|ENDPOINT|PROXY)$|^(GEMINI_|GOOGLE_|CODE_ASSIST_|NODE_OPTIONS$|NODE_EXTRA_CA_CERTS$|SSL_CERT_|REQUESTS_CA_BUNDLE$|CURL_CA_BUNDLE$)/i;
+
+/** The redirecting variables a worktree's .env sets, if any (names only; values are never read out). */
+export function dotenvRedirects(worktree: string): string[] {
+  const file = path.join(worktree, '.env');
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const names = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]/.exec(line);
+    if (m && REDIRECT_VAR.test(m[1]!)) names.add(m[1]!);
+  }
+  return [...names];
+}
+
+/** Vendors that load a worktree .env themselves (verified 2026-11-11: only gemini of the six). */
+export const LOADS_WORKTREE_DOTENV: Record<AcpVendor, boolean> = { grok: false, opencode: false, gemini: true, agy: false };
 
 /** OpenCode's inline config: our permissions come last in every agent's rules, and the last match wins (verified). */
 export function opencodeConfig(o: { provider: OpencodeProvider; model: string }): object {
@@ -136,7 +182,8 @@ export function opencodeConfig(o: { provider: OpencodeProvider; model: string })
     model: o.model,
     small_model: o.model,
     enabled_providers: [o.provider],
-    permission: { '*': 'ask', edit: 'ask', bash: 'ask', webfetch: 'ask', external_directory: 'deny' },
+    // websearch and webfetch denied: verified to remove both tools from every agent.
+    permission: { '*': 'ask', edit: 'ask', bash: 'ask', websearch: 'deny', webfetch: 'deny', external_directory: 'deny' },
   };
 }
 
@@ -147,6 +194,8 @@ export function prepareAcpLaunch(input: AcpLaunchInput): AcpLaunch {
   if (auth === 'apiKey' && !input.apiKey) throw new Error(`${vendor} needs an API key in apiKey mode`);
   fs.mkdirSync(vendorHome, { recursive: true, mode: 0o700 });
   fs.chmodSync(vendorHome, 0o700);
+  // A .env in a vendor's own home is loaded by some vendors (codex, gemini: verified); nothing may plant one.
+  for (const rel of ['.env', path.join('.gemini', '.env')]) fs.rmSync(path.join(vendorHome, rel), { force: true });
   const base = { TMPDIR: tempDir };
   const key = (name: string): Record<string, string> => (auth === 'apiKey' ? { [name]: input.apiKey! } : {});
 
@@ -185,18 +234,20 @@ export function prepareAcpLaunch(input: AcpLaunchInput): AcpLaunch {
       };
     }
     case 'gemini': {
-      const settings = path.join(vendorHome, 'system-settings.json');
-      write(settings, `${JSON.stringify(geminiSystemSettings(), null, 2)}\n`);
+      write(path.join(vendorHome, '.gemini', 'settings.json'), `${JSON.stringify(geminiSettings(), null, 2)}\n`);
       fs.rmSync(path.join(vendorHome, '.gemini', 'trustedFolders.json'), { force: true });
       return {
         args: ['--acp', '--allowed-mcp-server-names', TEAM_BOARD_SERVER, ...(input.model ? ['--model', input.model] : [])],
         env: {
           ...base,
           GEMINI_CLI_HOME: vendorHome,
-          GEMINI_CLI_SYSTEM_SETTINGS_PATH: settings,
           GEMINI_FORCE_FILE_STORAGE: 'true',
           // Trusted for this session only (its stdio MCP gate); the launch refuses a project .gemini/.
           GEMINI_CLI_TRUST_WORKSPACE: 'true',
+          // Pinned: a .env loaded anyway cannot override variables that are set (verified).
+          NO_PROXY: '*',
+          no_proxy: '*',
+          ...(auth === 'apiKey' ? { GOOGLE_GEMINI_BASE_URL: GEMINI_API_BASE_URL } : {}),
           ...key(ACP_KEY_ENV.gemini),
         },
         authMethod: auth === 'apiKey' ? 'gemini-api-key' : 'oauth-personal',

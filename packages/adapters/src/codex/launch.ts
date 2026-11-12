@@ -74,6 +74,8 @@ export function codexConfigToml(mode: CodexAuthMode): string {
     `cli_auth_credentials_store = ${mode === 'subscription' ? '"file"' : '"ephemeral"'}`,
     `forced_login_method = ${mode === 'apiKey' ? '"api"' : '"chatgpt"'}`,
     `default_permissions = ${tomlString(CODEX_PROFILE)}`,
+    // Codex's web search runs at OpenAI and never asks us (a webSearch item, no approval request).
+    'web_search = "disabled"',
     '',
     '[shell_environment_policy]',
     'inherit = "core"',
@@ -142,6 +144,8 @@ export function prepareCodexHome(home: string, mode: CodexAuthMode): void {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   if (!fs.lstatSync(home).isDirectory()) throw new Error(`${home} is not a folder`);
   fs.chmodSync(home, 0o700);
+  // Codex loads CODEX_HOME/.env into its own environment (verified on 0.165.0: a proxy set there took its traffic).
+  fs.rmSync(path.join(home, '.env'), { force: true });
   const file = path.join(home, 'config.toml');
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(temp, codexConfigToml(mode), { mode: 0o600 });
