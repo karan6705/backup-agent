@@ -3,7 +3,7 @@ import { assertSubscription, buildKind, defaultFeatureFlags, resolveFeatureFlags
 
 describe('feature flags', () => {
   it('turn every subscription mode on for development', () => {
-    expect(defaultFeatureFlags('development').subscription).toEqual({ claude: true, codex: true, grok: true, gemini: true });
+    expect(defaultFeatureFlags('development').subscription).toEqual({ claude: true, codex: true, grok: true, gemini: false });
   });
 
   it('turn Codex, Grok and Gemini subscription off by default in a release build', () => {
@@ -30,7 +30,7 @@ describe('feature flags', () => {
   });
 
   it('take overrides per vendor', () => {
-    expect(resolveFeatureFlags({ subscription: { claude: false } }, 'development').subscription).toEqual({ claude: false, codex: true, grok: true, gemini: true });
+    expect(resolveFeatureFlags({ subscription: { claude: false } }, 'development').subscription).toEqual({ claude: false, codex: true, grok: true, gemini: false });
   });
 
   it('explain why a mode is off', () => {

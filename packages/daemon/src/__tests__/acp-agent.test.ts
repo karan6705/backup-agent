@@ -172,7 +172,7 @@ describe('agent-login', () => {
     expect(o.lines[0]).toContain('macOS Keychain');
     expect(await agentLoginCommand(['codex'], o.io, { dataDir: tempDir('ar-al-'), features: on, tmutil: null })).toBe(1);
     expect(await agentLoginCommand(['gemini'], o.io, { dataDir: tempDir('ar-al-'), features: { subscription: { ...on.subscription, gemini: false } }, tmutil: null })).toBe(1);
-    expect(o.lines.at(-1)).toContain('Pending written confirmation from Google');
+    expect(o.lines.at(-1)).toContain('Google no longer serves Gemini CLI on personal Google logins');
   });
 
   it('runs the binary own sign-in in the app-owned home and reports it without reading the login', async () => {

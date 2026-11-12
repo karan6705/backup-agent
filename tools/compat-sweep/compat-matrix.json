@@ -238,7 +238,8 @@
     "auth": {
       "authMethods": "verified: oauth-personal, gemini-api-key, vertex-ai, gateway",
       "gemini-api-key with GEMINI_API_KEY": "verified: authenticate then session/new works",
-      "subscription": "oauth-personal (Log in with Google) run by gemini itself into an app-owned GEMINI_CLI_HOME with file storage. Commercial use unconfirmed by Google: development only."
+      "subscription": "OFF (2026-11-12): after the owner's sign-in through agent-login (which worked: .gemini/gemini-credentials.json, 0600), session start was refused: \"This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products\". The flag is off in every build; API key mode is unaffected.",
+      "login file": "verified: with GEMINI_FORCE_FILE_STORAGE, .gemini/gemini-credentials.json (0600) in GEMINI_CLI_HOME"
     },
     "projectOverrides": {
       "folder trust": "code: GEMINI_CLI_TRUST_WORKSPACE=true|false wins over settings. Untrusted: workspace .gemini/settings.json and .gemini/.env ignored, tools always prompt, BUT every stdio MCP server is refused (verified: our board did not start). Trusted: project .gemini/settings.json MCP servers start (verified).",

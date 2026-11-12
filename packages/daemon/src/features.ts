@@ -21,7 +21,7 @@ export interface FeatureFlags {
 export const SUBSCRIPTION_PENDING_NOTE: Partial<Record<SubscriptionVendor, string>> = {
   codex: 'Pending OpenAI approval.',
   grok: 'Pending written confirmation from xAI.',
-  gemini: 'Pending written confirmation from Google.',
+  gemini: 'Google no longer serves Gemini CLI on personal Google logins ("migrate to Antigravity", seen 2026-11-12). Use a Gemini API key.',
 };
 
 export type BuildKind = 'development' | 'release';
@@ -40,7 +40,9 @@ export function defaultFeatureFlags(build: BuildKind = buildKind()): FeatureFlag
       codex: dev,
       grok: dev,
       // Gemini CLI's own Google login. agy has no subscription mode (its login sits in the shared macOS Keychain).
-      gemini: dev,
+      // Off everywhere: Google refuses Gemini CLI on personal logins (2026-11-12). Kept as a flag
+      // so it can come back if that changes. agy has no subscription mode (shared macOS Keychain).
+      gemini: false,
     },
   };
 }
