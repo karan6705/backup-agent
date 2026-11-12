@@ -15,7 +15,9 @@
  * Shared plumbing: ./launch.ts.
  */
 
-import { CodexAdapter, type CodexAuth } from '@agent-rooms/adapters';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { CodexAdapter, leaseWriteEntries, type CodexAuth } from '@agent-rooms/adapters';
 import type { Daemon } from '../daemon.js';
 import { assertSubscription } from '../features.js';
 import { secureCodexHome } from './codex-home.js';
@@ -44,8 +46,34 @@ export interface CodexAgentOptions {
 
 export type CodexAgent = LaunchedAgent<CodexAdapter>;
 
+/**
+ * The agent's write leases as codex write entries: its commands and patches
+ * can write only there; the rest of the worktree is read-only. A lease granted
+ * later is not in the profile: codex then asks, and the policy engine checks
+ * the lease. Lease folders are created first (codex cannot create them).
+ */
+export function codexLeaseWrites(daemon: Daemon, o: { roomId: string; agent: string; taskId?: string; worktree: string }): { entries: string[]; broader: string[] } {
+  const globs = daemon.leases
+    .active(o.roomId)
+    .filter((l) => l.agent === o.agent && l.mode === 'write' && (l.taskId === undefined || l.taskId === o.taskId))
+    .flatMap((l) => l.globs);
+  const { entries, broader, folders } = leaseWriteEntries(globs);
+  const root = fs.realpathSync(o.worktree);
+  for (const f of folders) {
+    const dir = path.resolve(root, f);
+    if (!dir.startsWith(`${root}${path.sep}`)) throw new Error(`lease folder ${f} is outside the worktree`);
+    fs.mkdirSync(dir, { recursive: true });
+    if (fs.realpathSync(dir) !== dir) throw new Error(`lease folder ${f} leads outside the worktree`);
+  }
+  return { entries, broader };
+}
+
 export async function startCodexAgent(daemon: Daemon, options: CodexAgentOptions): Promise<CodexAgent> {
   const mode = options.auth ?? 'apiKey';
+  const leaseWrites = codexLeaseWrites(daemon, options);
+  if (leaseWrites.broader.length > 0) {
+    daemon.logger.warn('codex can write a whole folder for these lease globs (it takes no globs); the post-turn lease check covers the rest', { agent: options.agent, globs: leaseWrites.broader });
+  }
   if (options.codexBin === undefined) await gateLaunchVersion(daemon, 'codex');
   let auth: CodexAuth;
   if (mode === 'subscription') {
@@ -88,6 +116,7 @@ export async function startCodexAgent(daemon: Daemon, options: CodexAgentOptions
         auth,
         board,
         protectedPaths: agentProtectedPaths(daemon),
+        leaseWrites: leaseWrites.entries,
         ...(options.model ? { model: options.model } : {}),
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.codexBin ? { codexBin: options.codexBin } : {}),

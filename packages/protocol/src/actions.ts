@@ -26,6 +26,21 @@ export const ToolAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('mcp'), server: Text, tool: Text }),
   /** A Team Board tool. The board enforces its own rules (identity, limits, coordinator decisions). */
   z.strictObject({ kind: z.literal('board'), tool: Text }),
+  /**
+   * A package install the daemon itself runs (Team Board request_install),
+   * from these fields only: never an agent's command string. `scripts`: the
+   * install would run install scripts (needs its own typed confirmation).
+   */
+  z.strictObject({
+    kind: z.literal('package_install'),
+    manager: z.literal('npm'),
+    name: z.string().min(1).max(214).optional(),
+    version: z.string().min(1).max(256).optional(),
+    registry: z.string().url().max(256),
+    scripts: z.boolean(),
+    /** sha256 of package.json `scripts`: part of the key, so a room grant never covers a changed scripts section. */
+    scriptsState: z.string().regex(/^[0-9a-f]{64}$|^none$/).optional(),
+  }),
   /** A tool the adapter does not know. Never allowed automatically. */
   z.strictObject({ kind: z.literal('other_tool'), tool: Text }),
 ]);

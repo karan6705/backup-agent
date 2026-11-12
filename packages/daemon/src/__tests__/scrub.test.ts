@@ -102,6 +102,27 @@ describe('scrubDeep', () => {
     expect(scrubDeep({ vendor_ref: id, request_id: id })).toEqual({ vendor_ref: id, request_id: id });
     expect(scrubDeep({ vendor_ref: fake.githubClassic }).vendor_ref).toBe('[REDACTED:github-token]');
   });
+
+  it('keeps vendor id fields inside a raw vendor payload (JSON text), and only those', () => {
+    const id = 'toolu_01' + fake.random;
+    // Claude's PreToolUse payload, as the tool request keeps it (raw_truncated), and once more JSON-escaped.
+    const raw = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: id, tool_input: { command: 'ls' } });
+    expect(scrubDeep({ raw_truncated: raw }).raw_truncated).toBe(raw);
+    const nested = JSON.stringify({ raw });
+    expect(scrubText(nested).text).toBe(nested);
+    for (const key of ['itemId', 'callId', 'toolCallId', 'threadId', 'turnId', 'request_id', 'id']) {
+      expect(scrubText(JSON.stringify({ [key]: id })).text, key).toContain(id);
+      expect(scrubDeep({ [key]: id }), key).toEqual({ [key]: id });
+    }
+    // The same random token anywhere else is still removed: free text, a non-id key, a value that only follows an id.
+    expect(scrubText(JSON.stringify({ body: id })).text).not.toContain(id);
+    expect(scrubText(JSON.stringify({ tool_use_id: 'x', body: id })).text).not.toContain(id);
+    expect(scrubText(`tool_use_id ${id}`).text).not.toContain(id);
+    expect(scrubText(JSON.stringify({ identity: id, valid: id })).text).not.toContain(id);
+    // A named credential in an id field is still removed.
+    expect(scrubText(JSON.stringify({ tool_use_id: fake.openai })).text).not.toContain(fake.openai);
+    expect(scrubText(JSON.stringify({ itemId: fake.githubClassic })).text).toContain('[REDACTED:github-token]');
+  });
 });
 
 describe('logger', () => {

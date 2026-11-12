@@ -147,6 +147,8 @@ export interface AuthorizeRequest {
   action: ActionInput;
   /** The vendor's tool name, its id for this call, and its raw payload (kept for audit, never parsed back). */
   vendor: { tool: string; ref: string; raw?: unknown };
+  /** Facts the daemon itself established (never agent text), shown on the approval card. */
+  details?: string[];
 }
 
 export type AuthorizeResult = { requestId: string } & (
@@ -317,6 +319,7 @@ export class PolicyEngine {
         chain: this.chainOf(toolRequest),
         remote: toolRequest.taint === 'remote',
         typed: outcome === 'ask_typed',
+        ...(req.details ? { details: req.details.slice(0, 32) } : {}),
         causalChain: [decision.id],
       });
       this.waiting.set(waitKey, { requestId, outcome: pending });

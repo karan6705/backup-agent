@@ -27,6 +27,8 @@ export interface ApprovalCard {
   typedCode?: string;
   scope: GrantScope;
   expiresAt: string;
+  /** Facts the daemon established itself (exact package, registry, scripts), one per line. */
+  details?: string[];
   /** The events that led here, oldest first, ending with the tool request. */
   chain: StoredEvent[];
   remote: boolean;

@@ -63,7 +63,7 @@ describe('createGit', () => {
 });
 
 describe('process launches in the daemon', () => {
-  it('happen only in worktrees/git.ts, the login home backup exclusion and the vendor sign-in', () => {
+  it('happen only in worktrees/git.ts, the login home backup exclusion, the vendor sign-in and the package installer', () => {
     const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -79,7 +79,17 @@ describe('process launches in the daemon', () => {
     walk(src);
     // agents/codex-home.ts runs only /usr/bin/tmutil isexcluded and addexclusion <home>: a fixed binary, an argument array, no shell.
     // cli/agent-login.ts runs only the checked vendor binary's own sign-in (`grok login`, `gemini`), argument arrays, shell: false.
-    expect(offenders.sort()).toEqual([path.join('agents', 'codex-home.ts'), path.join('cli', 'agent-login.ts'), path.join('worktrees', 'git.ts')]);
+    // installs/npm.ts runs only sandbox-exec with the daemon's profile, then node and npm's own entry point, argument arrays, shell: false.
+    expect(offenders.sort()).toEqual([
+      path.join('agents', 'codex-home.ts'),
+      path.join('cli', 'agent-login.ts'),
+      path.join('installs', 'npm.ts'),
+      path.join('worktrees', 'git.ts'),
+    ]);
+    const npm = fs.readFileSync(path.join(src, 'installs', 'npm.ts'), 'utf8');
+    expect(npm.match(/execFile\(/g)).toHaveLength(1);
+    expect(npm).toContain("SANDBOX_EXEC,\n        ['-f', profile, cli.node, cli.cli, ...run.args, ...npmFlags(run)],");
+    expect(npm).toContain('shell: false');
     const login = fs.readFileSync(path.join(src, 'cli', 'agent-login.ts'), 'utf8');
     expect(login.match(/\bspawn\(/g)).toHaveLength(1);
     expect(login).toContain('spawn(bin, args, { cwd: home, env, stdio: deps.stdio ?? \'inherit\', shell: false })');

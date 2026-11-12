@@ -18,6 +18,9 @@ import { DEFAULT_POLICY_FILE, loadPolicy } from './policy/rules.js';
 import { EventStore } from './store/event-store.js';
 import type { GitRunner } from './worktrees/git.js';
 import { TMUTIL } from './agents/codex-home.js';
+import { agentProtectedPaths, makeSessionTempDir, removeSessionTempDir } from './agents/launch.js';
+import { InstallService } from './installs/service.js';
+import type { NpmRunner } from './installs/npm.js';
 import { resolveFeatureFlags, type FeatureFlags } from './features.js';
 import { LeaseManager } from './worktrees/leases.js';
 import { WorktreeManager } from './worktrees/manager.js';
@@ -46,6 +49,8 @@ export interface DaemonOptions {
   features?: { subscription?: Partial<FeatureFlags['subscription']> };
   /** Claude Code's managed settings folder and MDM profile folders. Tests only; defaults per OS. */
   claudeManaged?: { dir?: string; profileDirs?: string[] };
+  /** Tests: a stand-in npm for the package installer. */
+  npm?: NpmRunner;
 }
 
 export interface Daemon {
@@ -69,6 +74,8 @@ export interface Daemon {
   readonly loginHomes: Record<LoginHomeVendor, string>;
   readonly tmutil: string | null;
   readonly logger: Logger;
+  /** Package installs agents ask for (Team Board request_install), run by the daemon. */
+  readonly installs: InstallService;
   stop(): void;
 }
 
@@ -169,7 +176,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
         logger.warn('an agent lost its Team Board connection', { room: e.identity.roomId, agent: e.identity.agent });
       }
     });
-    return {
+    const daemon: Daemon = {
       dataDir,
       store,
       leases,
@@ -188,12 +195,27 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       },
       tmutil: options.tmutil === undefined ? TMUTIL : options.tmutil,
       logger,
+      installs: undefined as unknown as InstallService,
       stop: () => {
         void hooks.close();
         void boardServer.close();
         store.close();
       },
     };
+    (daemon as { installs: InstallService }).installs = new InstallService({
+      store,
+      policy,
+      home: path.join(dataDir, 'installer'),
+      protectedPaths: () => agentProtectedPaths(daemon),
+      tempDir: () => {
+        const dir = makeSessionTempDir();
+        return { dir, remove: () => removeSessionTempDir(dir) };
+      },
+      tell: (roomId, agent, body, chain) => board.notifyAgent(roomId, agent, body, chain),
+      logger,
+      ...(options.npm ? { npm: options.npm } : {}),
+    });
+    return daemon;
   } catch (err) {
     store.close();
     throw err;

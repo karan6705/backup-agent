@@ -155,6 +155,10 @@ rules:
     decide: { own: ask, collab: ask, delegate: ask }
 
   # Package install / network egress | Ask (room-scoped grant) | Ask per call | Ask per call
+  # An agent's own package-manager command is always refused (built in). Agents
+  # ask with the Team Board's request_install tool; the daemon runs npm itself,
+  # scripts off, in its installer sandbox. Running install scripts is
+  # `dangerous` (typed confirmation).
   - id: package-install
     when: { category: package_install }
     decide: { own: ask, collab: ask, delegate: ask }

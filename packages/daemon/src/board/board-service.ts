@@ -59,6 +59,8 @@ interface Member {
   engine: 'claude' | 'codex' | 'acp';
   /** The agent's current causal chain (the events that led to its current turn). */
   chain: () => string[];
+  /** Starts a daemon-run package install for this agent; absent where installs are not offered. */
+  install?: (spec: BoardArgs<'request_install'>, causalChain: string[]) => void;
 }
 
 /** Room and agent ids never contain `|`. */
@@ -80,9 +82,14 @@ export class BoardService {
   }
 
   /** An agent joins the room's board when the daemon launches it. */
-  join(identity: BoardIdentity, options: { engine: Member['engine']; chain?: () => string[] }): () => void {
+  join(identity: BoardIdentity, options: { engine: Member['engine']; chain?: () => string[]; install?: Member['install'] }): () => void {
     const k = key(identity.roomId, identity.agent);
-    this.members.set(k, { identity: { ...identity }, engine: options.engine, chain: options.chain ?? (() => []) });
+    this.members.set(k, {
+      identity: { ...identity },
+      engine: options.engine,
+      chain: options.chain ?? (() => []),
+      ...(options.install ? { install: options.install } : {}),
+    });
     return () => this.members.delete(k);
   }
 
@@ -130,10 +137,31 @@ export class BoardService {
         return this.askHuman(member, args);
       case 'report_done':
         return this.reportDone(member, args);
+      case 'request_install':
+        return this.requestInstall(member, args);
       case 'propose_plan':
         return this.proposePlan(member, args, raw);
     }
   };
+
+  /**
+   * A message from the coordinator to one agent, recorded and delivered at its
+   * next turn boundary (the daemon's own text, such as an install result).
+   */
+  notifyAgent(roomId: string, agent: string, body: string, causalChain: string[] = []): void {
+    const note = this.coordinatorEvent(roomId, 'message', { kind: 'system', from: 'coordinator', to: agent, body: body.slice(0, 8_000) }, causalChain.slice(-64));
+    this.deliver(roomId, agent, [note]);
+  }
+
+  private requestInstall(m: Member, args: BoardArgs<'request_install'>) {
+    if (!m.install) throw new BoardError('package installs are not available in this session');
+    if (args.version !== undefined && args.name === undefined) throw new BoardError('a version needs a package name');
+    m.install(args, m.chain().slice(-64));
+    return {
+      status: 'requested',
+      note: 'The owner decides on a card; then the daemon runs npm (install scripts off). The result arrives as a message at a turn boundary. Do not run npm yourself.',
+    };
+  }
 
   private agentEvent(m: Member, type: string, payload: Record<string, unknown>): StoredEvent {
     return this.deps.store.append({

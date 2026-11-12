@@ -205,6 +205,45 @@ that will fail or must be un-skipped when it is done.
 - **Done when:** a test shows each agent's request to a host outside its
   list is refused at the proxy, with the vendor's own requests still working.
 - **Added:** 2026-11-11.
+- **Update 2026-11-12:** the package installer already has its own small
+  proxy (`installs/egress-proxy.ts`: CONNECT to registry.npmjs.org:443 only,
+  and the installer's Seatbelt profile allows only that loopback port). The
+  general per-agent proxy is still this item.
+
+## Package installs: other package managers
+
+- **What:** `request_install` supports npm only. pnpm, yarn, bun, pip/uv,
+  cargo and go need the same treatment: typed fields, the daemon builds the
+  command, an isolated config and cache, lockfile-only resolution first so
+  the card shows the exact tree and install scripts, the installer sandbox,
+  and the registry host on the proxy's list. Until then an agent's own
+  package-manager command is refused (built in), so those projects cannot
+  install anything.
+- **Also:** a project `.npmrc` makes the installer refuse (it can set the
+  registry, scripts or a shell); private registries need an owner-approved
+  registry setting instead. Workspaces and git or URL dependencies fail at
+  the proxy today.
+- **Added:** 2026-11-12.
+
+## Codex: leases granted after launch
+
+- **What:** codex's write entries come from the agent's write leases at
+  launch. A lease granted later is not in its profile, so a write there
+  fails in the sandbox and codex asks; the policy engine allows a write in
+  the lease, but whether codex then applies a patch outside its writable
+  roots is unverified (needs a model turn). Restart the session with the new
+  lease, or verify the approval path, once the dispatcher grants leases
+  mid-session.
+- **Added:** 2026-11-12.
+
+## Token usage: unverified paths
+
+- **Codex** turn usage comes from `thread/tokenUsage/updated` totals; the
+  shape is from the generated protocol, not yet seen in a live turn, and a
+  notification that arrives after `turn/completed` would count toward the
+  next turn. **ACP agents** report no usage (ACP v1 has none in
+  `session/prompt`), so their turns record 0 tokens.
+- **Added:** 2026-11-12.
 
 ## ACP agents: open items (step 9)
 

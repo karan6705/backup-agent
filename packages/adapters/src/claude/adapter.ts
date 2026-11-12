@@ -6,7 +6,7 @@
 
 import * as fs from 'node:fs';
 import { PersistentClaudeSession, SESSION_EVENT, type SessionConfig } from '@agent-rooms/engine';
-import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionCall, PermissionHandler } from '../adapter.js';
+import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionCall, PermissionHandler, TurnUsage } from '../adapter.js';
 import type { HookServer } from './hook-server.js';
 import { claudeSessionConfig, type ClaudeLaunch } from './launch.js';
 
@@ -144,6 +144,7 @@ export class ClaudeAdapter implements AgentAdapter {
       isError: result.is_error === true,
       interrupted,
       ...(typeof result.total_cost_usd === 'number' ? { costUsd: result.total_cost_usd } : {}),
+      ...(claudeUsage(result.usage) ? { usage: claudeUsage(result.usage)! } : {}),
       ...(typeof result.session_id === 'string' ? { vendorSessionRef: result.session_id } : {}),
     });
     // Queued board messages go in as one user turn at the boundary.
@@ -170,4 +171,17 @@ export class ClaudeAdapter implements AgentAdapter {
   private emit(event: AdapterEvent): void {
     for (const l of this.listeners) l(event);
   }
+}
+
+/**
+ * Tokens from a stream-json `result` (this turn): input_tokens counts only
+ * uncached input, so input here adds the cache reads and writes.
+ */
+export function claudeUsage(raw: unknown): TurnUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const u = raw as Record<string, unknown>;
+  const n = (k: string) => (typeof u[k] === 'number' && Number.isFinite(u[k]) && (u[k] as number) >= 0 ? Math.round(u[k] as number) : 0);
+  if (typeof u.input_tokens !== 'number' && typeof u.output_tokens !== 'number') return undefined;
+  const cached = n('cache_read_input_tokens');
+  return { input: n('input_tokens') + n('cache_creation_input_tokens') + cached, output: n('output_tokens'), cachedInput: cached };
 }

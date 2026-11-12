@@ -316,35 +316,60 @@ describe('the sandbox signal comes only from the daemon’s launch record', () =
   });
 });
 
+/** A package install the daemon runs (Team Board request_install), as the installer asks the policy. */
+const install = (name = 'zod', scripts = false) =>
+  ({ kind: 'package_install', manager: 'npm', name, version: '3.23.8', registry: 'https://registry.npmjs.org/', scripts }) as const;
+
+describe('package installs', () => {
+  it("refuses an agent's own package-manager command without a card, and points it to request_install", async () => {
+    const { prompt, cards } = scripted();
+    const h = harness({ prompt });
+    for (const command of ['npm install zod', 'npm ci', 'pnpm add zod', 'bash -lc "npm i zod"', 'pip install requests']) {
+      const r = await run(h, { kind: 'command', command });
+      expect(r).toMatchObject({ outcome: 'deny' });
+      expect((r as { reason: string }).reason).toContain('request_install');
+    }
+    expect(cards).toHaveLength(0);
+  });
+
+  it('asks a typed confirmation before install scripts run, and never grants them for the room', async () => {
+    const { prompt, cards } = scripted({ granted: true, typed: 'wrong' });
+    const h = harness({ prompt });
+    expect(await run(h, install('zod', true))).toMatchObject({ outcome: 'deny' });
+    expect(cards[0]).toMatchObject({ scope: 'once', ruleId: 'dangerous' });
+    expect(cards[0]!.typedCode).toMatch(/^[A-Z0-9]{4}$/);
+  });
+});
+
 describe('room grants', () => {
   it('grants once per room for exactly the approved action and nothing broader', async () => {
     const { prompt, cards } = scripted({ granted: true }, { granted: false }, { granted: false });
     const h = harness({ prompt });
-    const first = await run(h, { kind: 'command', command: 'npm install zod' });
+    const first = await run(h, install());
     expect(first).toMatchObject({ outcome: 'allow', scope: 'room' });
     expect(cards[0]!.scope).toBe('room');
 
-    const again = await run(h, { kind: 'command', command: 'npm install zod' });
+    const again = await run(h, install());
     expect(again).toMatchObject({ outcome: 'allow', scope: 'room' });
     expect(cards).toHaveLength(1);
     const grant = h.store.events(ROOM).find((e) => e.type === 'approval' && e.payload.action === 'granted')!;
     expect(h.store.events(ROOM).at(-1)).toMatchObject({ type: 'decision', payload: { outcome: 'allow', scope: 'room', grant_id: grant.id } });
 
-    // A different package, an extra flag, or another room is a new question.
-    expect(await run(h, { kind: 'command', command: 'npm install zod lodash' })).toMatchObject({ outcome: 'deny' });
-    expect(await run(h, { kind: 'command', command: 'npm install zod --ignore-scripts=false' })).toMatchObject({ outcome: 'deny' });
+    // A different package, or the same one with install scripts on (a typed card), is a new question.
+    expect(await run(h, install('lodash'))).toMatchObject({ outcome: 'deny' });
+    expect(await run(h, install('zod', true))).toMatchObject({ outcome: 'deny' });
     expect(cards).toHaveLength(3);
   });
 
   it('keeps a grant to the agent it was given to: Codex’s grant does not cover Grok’s identical action', async () => {
     const { prompt, cards } = scripted({ granted: true }, { granted: false });
     const h = harness({ prompt });
-    expect(await run(h, { kind: 'command', command: 'npm install zod' })).toMatchObject({ outcome: 'allow', scope: 'room' });
-    expect(await run(h, { kind: 'command', command: 'npm install zod' }, { agent: 'grok', engine: 'acp' })).toMatchObject({
+    expect(await run(h, install())).toMatchObject({ outcome: 'allow', scope: 'room' });
+    expect(await run(h, install(), { agent: 'grok', engine: 'acp' })).toMatchObject({
       outcome: 'deny',
     });
     expect(cards.map((c) => c.agent)).toEqual(['codex', 'grok']);
-    expect(await run(h, { kind: 'command', command: 'npm install zod' })).toMatchObject({ outcome: 'allow', scope: 'room' });
+    expect(await run(h, install())).toMatchObject({ outcome: 'allow', scope: 'room' });
     expect(cards).toHaveLength(2);
   });
 
@@ -353,7 +378,7 @@ describe('room grants', () => {
     const h = harness({ prompt });
     await run(h, { kind: 'command', command: 'make build' });
     expect(cards[0]!.scope).toBe('once');
-    await run(h, { kind: 'command', command: 'npm install zod' }, { trust: 'collab' });
+    await run(h, install(), { trust: 'collab' });
     expect(cards[1]!.scope).toBe('once');
   });
 });
@@ -379,7 +404,7 @@ describe('remote origins', () => {
     expect(cards[0]!.chain.map((e) => e.type)).toEqual(['message', 'tool_request']);
 
     // An ask stays an ask, but never for the whole room.
-    const r = await run(h, { kind: 'command', command: 'npm install zod' }, { causalChain: [msg.id] });
+    const r = await run(h, install(), { causalChain: [msg.id] });
     expect(cards[1]).toMatchObject({ scope: 'once' });
     expect(cards[1]!.typedCode).toBeUndefined();
     expect(r).toMatchObject({ outcome: 'allow', scope: 'once' });
@@ -388,9 +413,9 @@ describe('remote origins', () => {
   it('does not let a remote action use a room grant earned locally', async () => {
     const { prompt, cards } = scripted({ granted: true }, { granted: false });
     const h = harness({ prompt });
-    expect(await run(h, { kind: 'command', command: 'npm install zod' })).toMatchObject({ scope: 'room' });
+    expect(await run(h, install())).toMatchObject({ scope: 'room' });
     const msg = remoteMessage(h);
-    expect(await run(h, { kind: 'command', command: 'npm install zod' }, { causalChain: [msg.id] })).toMatchObject({ outcome: 'deny' });
+    expect(await run(h, install(), { causalChain: [msg.id] })).toMatchObject({ outcome: 'deny' });
     expect(cards).toHaveLength(2);
   });
 

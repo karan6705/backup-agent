@@ -18,6 +18,7 @@ import type { Daemon } from '../daemon.js';
 import type { SessionLaunch } from '../policy/engine.js';
 import type { Trust } from '../policy/rules.js';
 import { buildKind } from '../features.js';
+import { LeaseCheck } from './lease-check.js';
 
 /**
  * Folders no agent may read: the data folder, every persistent login home by
@@ -120,7 +121,23 @@ export async function launchAgent<A extends AgentAdapter>(
   const identity = { roomId: spec.roomId, agent: spec.agent, role };
   const boardToken = daemon.boardServer.register(identity);
   cleanups.push(boardToken.release);
-  cleanups.push(daemon.board.join(identity, { engine: spec.engine, chain: () => chain }));
+  cleanups.push(
+    daemon.board.join(identity, {
+      engine: spec.engine,
+      chain: () => chain,
+      install: (args, causalChain) =>
+        void daemon.installs.request({
+          ...(args.name !== undefined ? { name: args.name } : {}),
+          ...(args.version !== undefined ? { version: args.version } : {}),
+          session: policySession,
+          roomId: spec.roomId,
+          agent: spec.agent,
+          engine: spec.engine,
+          worktree,
+          causalChain,
+        }),
+    }),
+  );
   const secretFile = (name: string, content: string) => {
     const file = path.join(runDir, `${name}-${randomBytes(6).toString('hex')}`);
     fs.writeFileSync(file, content, { mode: 0o600, flag: 'wx' });
@@ -168,13 +185,21 @@ export async function launchAgent<A extends AgentAdapter>(
       causal_chain: [],
       payload: { agent: spec.agent, engine: spec.engine, ...payload },
     });
+  const leaseCheck = new LeaseCheck(daemon, { roomId: spec.roomId, agent: spec.agent, ...(spec.taskId !== undefined ? { taskId: spec.taskId } : {}), engine: spec.engine, worktree });
   adapter.onEvent((e) => {
     if (e.type === 'turn_end') {
       record({
         action: 'turn_completed',
         ...(e.vendorSessionRef ? { vendor_session_ref: e.vendorSessionRef } : {}),
-        usage: { input: 0, output: 0, cost_usd: e.costUsd ?? 0 },
+        usage: {
+          input: e.usage?.input ?? 0,
+          output: e.usage?.output ?? 0,
+          cost_usd: e.costUsd ?? 0,
+          ...(e.usage?.cachedInput !== undefined ? { cached_input: e.usage.cachedInput } : {}),
+        },
       });
+      // The second layer behind the sandbox: anything changed outside the agent's write leases is flagged now.
+      void leaseCheck.check(chain);
     } else if (e.type === 'error') {
       record({ action: 'error', error: e.message.slice(0, 1024) });
     }
@@ -212,6 +237,7 @@ export async function launchAgent<A extends AgentAdapter>(
     },
     async stop() {
       await adapter.stop();
+      await leaseCheck.check(chain).catch(() => undefined);
       cleanUp();
       record({ action: 'stopped' });
     },

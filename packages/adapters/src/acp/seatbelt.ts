@@ -48,6 +48,11 @@ export interface SeatbeltPaths {
   protectedPaths: string[];
   /** Single files to allow inside a protected folder: the board token file. */
   allowFiles?: string[];
+  /**
+   * Outbound network only to this port on the loopback address (the daemon's
+   * egress allowlist proxy), nothing else. Absent: network stays on.
+   */
+  onlyLocalPort?: number;
 }
 
 export function sbplPath(p: string): string {
@@ -101,8 +106,15 @@ export function seatbeltProfile(input: SeatbeltPaths): string {
     // Node and Bun resolve real paths, which needs lstat on every parent folder (verified: gemini and
     // opencode die with EPERM otherwise). Metadata only, of those exact folders, never their contents.
     `(allow file-read-metadata ${ancestors([paths.worktree, paths.vendorHome, paths.tempDir, ...(paths.allowFiles ?? [])]).map(literal).join(' ')})`,
+    ...(input.onlyLocalPort !== undefined ? networkOnlyTo(input.onlyLocalPort) : []),
     '',
   ].join('\n');
+}
+
+/** Outbound connections only to one loopback port; everything else, unix sockets included, is denied. */
+function networkOnlyTo(port: number): string[] {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`not a port: ${port}`);
+  return ['(deny network-outbound)', `(allow network-outbound (remote ip "localhost:${port}"))`];
 }
 
 /** Every parent folder of these paths, up to the root. */

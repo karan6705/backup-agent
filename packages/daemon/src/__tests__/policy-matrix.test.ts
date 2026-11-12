@@ -67,7 +67,8 @@ const ROWS: Record<string, Array<{ action: ActionInput; sandboxed?: boolean }>> 
     { action: { kind: 'command', command: 'npm test' }, sandboxed: false },
   ],
   'Package install / network egress': [
-    { action: { kind: 'command', command: 'npm install zod' } },
+    // Installs run by the daemon (request_install); an agent's own npm command is refused (policy-engine.test.ts).
+    { action: { kind: 'package_install', manager: 'npm', name: 'zod', version: '3.23.8', registry: 'https://registry.npmjs.org/', scripts: false } },
     { action: { kind: 'command', command: 'curl https://example.com' } },
     { action: { kind: 'network', url: 'https://registry.npmjs.org/zod' } },
   ],

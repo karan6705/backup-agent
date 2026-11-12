@@ -276,7 +276,13 @@ export const AgentPayload = z
    * `inbox_read`: the agent has been given every board message up to
    * `read_through_seq`, by read_inbox or by delivery at a turn boundary.
    */
-  action: z.enum(['started', 'stopped', 'turn_completed', 'error', 'inbox_read']),
+  /**
+   * `install_completed` / `install_failed`: the daemon ran (or could not run)
+   * an approved package install in the agent's worktree.
+   * `out_of_lease_change`: after a turn, the worktree had changes no write
+   * lease of the agent covers (the second layer behind each sandbox).
+   */
+  action: z.enum(['started', 'stopped', 'turn_completed', 'error', 'inbox_read', 'install_completed', 'install_failed', 'out_of_lease_change']),
   agent: AgentId,
   engine: z.enum(['claude', 'codex', 'acp']),
   /** The vendor's session or thread id. The transcript stays in the vendor's own store. */
@@ -286,9 +292,26 @@ export const AgentPayload = z
       input: z.number().int().nonnegative(),
       output: z.number().int().nonnegative(),
       cost_usd: z.number().nonnegative(),
+      /** Of `input`, how many were read from the vendor's prompt cache. */
+      cached_input: z.number().int().nonnegative().optional(),
     })
     .optional(),
   error: z.string().max(1024).optional(),
+  /** install_*: what the daemon installed, built from the request's fields (never an agent's command). */
+  install: z
+    .strictObject({
+      manager: z.literal('npm'),
+      /** The requested package; absent for the project's own dependencies. */
+      name: z.string().max(214).optional(),
+      version: z.string().max(256).optional(),
+      registry: z.string().max(256),
+      scripts_ran: z.boolean(),
+      /** package.json `scripts` after the install: the next card's baseline. */
+      package_scripts: z.record(z.string().max(256), z.string().max(4096)).optional(),
+    })
+    .optional(),
+  /** out_of_lease_change: worktree-relative paths no write lease covers. */
+  paths: z.array(z.string().max(4096)).max(256).optional(),
   read_through_seq: z.number().int().positive().optional(),
 })
   .refine((a) => (a.action === 'inbox_read') === (a.read_through_seq !== undefined), {

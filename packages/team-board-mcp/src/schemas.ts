@@ -66,6 +66,18 @@ export const BOARD_TOOLS = {
     description: 'Report a task you hold as finished. This starts verification; it does not mark the task done.',
     args: z.strictObject({ task_id: Uuid, summary: Text(4_000) }),
   },
+  request_install: {
+    description:
+      'Ask for an npm package to be installed in your worktree. You cannot run npm install yourself. The owner approves it; the daemon runs npm with install scripts off. The result arrives later as a message. Leave out name to install the dependencies already in package.json.',
+    args: z.strictObject({
+        manager: z.literal('npm'),
+        name: z.string().max(214).regex(/^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/, 'an npm package name, like left-pad or @scope/name').optional(),
+        version: z
+          .string()
+          .regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$/, 'an exact version, like 1.3.0')
+          .optional(),
+      }),
+  },
   propose_plan: {
     description: 'Planner only: propose the plan for the room. Nothing runs until the owner approves it.',
     args: z.strictObject({

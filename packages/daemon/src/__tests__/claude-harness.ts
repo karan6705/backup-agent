@@ -36,6 +36,8 @@ export async function claudeRoom(
     tmutil?: string | null;
     /** Put the worktree where real ones live, under <data>-worktrees/<room>/claude/t1. */
     realWorktreeLayout?: boolean;
+    /** A stand-in npm for the package installer (fake-npm.ts). */
+    npm?: DaemonOptions['npm'];
   } = {},
 ) {
   const base = tempDir('ar-agent-');
@@ -54,6 +56,7 @@ export async function claudeRoom(
     tmutil: options.tmutil ?? null,
     prompt: async () => ({ granted: answers.shift() ?? false, approver: { kind: 'cli', id: 'tty' } }),
     secrets: options.secrets ?? memorySecrets(),
+    ...(options.npm ? { npm: options.npm } : {}),
   });
   cleanup.push(() => daemon.stop());
   daemon.leases.request({ roomId: ROOM, agent: 'claude', globs: ['**'], mode: 'write' });

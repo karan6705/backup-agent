@@ -23,6 +23,16 @@ import { leakScan } from './leak-scan.js';
 
 afterEach(runCleanup);
 
+
+/** Waits until the daemon installed `name` for `agent` (its install event) and returns the version on disk. */
+async function installedFor(daemon: { store: { events(room: string): Array<{ type: string; payload: Record<string, unknown> }> } }, agent: string, worktree: string, name: string): Promise<string | undefined> {
+  const done = () =>
+    daemon.store.events(ROOM).find((e) => e.type === 'agent' && (e.payload.action === 'install_completed' || e.payload.action === 'install_failed') && e.payload.agent === agent);
+  for (let i = 0; i < 240 && !done(); i++) await new Promise((r) => setTimeout(r, 500));
+  const manifest = path.join(worktree, 'node_modules', name, 'package.json');
+  return fs.existsSync(manifest) ? (JSON.parse(fs.readFileSync(manifest, 'utf8')) as { version?: string }).version : undefined;
+}
+
 const PLACEHOLDER = 'sk-proj-' + 'placeholder'.repeat(4);
 const realKey = (() => {
   try {
@@ -137,8 +147,9 @@ describe('the real codex', () => {
       await room.turn('Use the team-board post_message tool to send codex exactly: "Thanks, wiring the frontend to it." Then stop.');
       expect(events().some((e) => e.type === 'message' && e.payload.from === 'claude' && e.payload.to === 'codex')).toBe(true);
 
-      // One approval end to end: a package install the policy asks the owner about.
-      await codexTurn('Run exactly this shell command in the worktree: npm install zod --no-audit --no-fund. If it needs approval, ask for it.');
+      // One approval end to end: the agent asks the board, the owner approves the card, the daemon installs, and the package is really there.
+      await codexTurn('Use the team-board request_install tool with manager "npm", name "zod" and version "3.23.8". Do not run npm yourself. Then stop.');
+      expect(await installedFor(room.daemon, 'codex', worktree, 'zod')).toBe('3.23.8');
       expect(events().filter((e) => e.type === 'approval' && e.payload.action === 'granted').length).toBeGreaterThanOrEqual(1);
       expect(room.daemon.store.verifyChain().ok).toBe(true);
 

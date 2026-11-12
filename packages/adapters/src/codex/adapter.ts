@@ -23,7 +23,11 @@
 import { spawnEngine } from '@agent-rooms/engine';
 import { TEAM_BOARD_SERVER, type ToolAction } from '@agent-rooms/protocol';
 import type { ChildProcess } from 'node:child_process';
-import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler } from '../adapter.js';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler, TurnUsage } from '../adapter.js';
+import type { ThreadTokenUsageUpdatedNotification } from './protocol/v2/ThreadTokenUsageUpdatedNotification.js';
+import type { TokenUsageBreakdown } from './protocol/v2/TokenUsageBreakdown.js';
 import { authenticate, refreshTokens, type CodexAuth } from './auth.js';
 import { CODEX_ARGS, CODEX_PROFILE, codexEnv, codexSessionOverrides, codexThreadStart, prepareCodexHome, startLock, type BoardServerLaunch } from './launch.js';
 import type { ChatgptAuthTokensRefreshParams } from './protocol/v2/ChatgptAuthTokensRefreshParams.js';
@@ -61,6 +65,8 @@ export interface CodexAdapterOptions {
   board: BoardServerLaunch;
   /** More folders sandboxed commands may not read, such as the daemon's data folder. */
   protectedPaths?: string[];
+  /** Worktree-relative write entries from the agent's leases (leaseWriteEntries); the rest of the worktree is read-only. */
+  leaseWrites?: string[];
   model?: string;
   instructions?: string;
   codexBin?: string;
@@ -79,6 +85,9 @@ export class CodexAdapter implements AgentAdapter {
   private readonly queue: string[] = [];
   /** File changes seen in item/started, by item id: what a file-change approval would write. */
   private readonly fileChanges = new Map<string, string[]>();
+  /** codex's latest thread token totals, and the totals when the last turn ended. */
+  private usageTotal: TokenUsageBreakdown | undefined;
+  private usageAtLastTurn: TokenUsageBreakdown | undefined;
   private busy = false;
   private interrupting = false;
   private refused: string | undefined;
@@ -103,7 +112,16 @@ export class CodexAdapter implements AgentAdapter {
   private async startUnlocked(): Promise<void> {
     const { cwd, tempDir, home } = this.options;
     prepareCodexHome(home, this.options.auth.mode);
-    const args = [...CODEX_ARGS, ...codexSessionOverrides({ worktree: cwd, tempDir, home, ...(this.options.protectedPaths ? { protectedPaths: this.options.protectedPaths } : {}) })];
+    const args = [
+      ...CODEX_ARGS,
+      ...codexSessionOverrides({
+        worktree: cwd,
+        tempDir,
+        home,
+        ...(this.options.protectedPaths ? { protectedPaths: this.options.protectedPaths } : {}),
+        ...(this.options.leaseWrites ? { leaseWrites: this.options.leaseWrites } : {}),
+      }),
+    ];
     const proc = spawnEngine(this.options.codexBin ?? 'codex', args, {
       cwd,
       env: codexEnv({ home, tempDir }, this.options.env),
@@ -218,8 +236,19 @@ export class CodexAdapter implements AgentAdapter {
     else {
       if (sandbox.networkAccess) this.refuse('codex sandbox has network access');
       if (!sandbox.excludeSlashTmp) this.refuse('codex sandbox can write /tmp');
-      const allowed = new Set([cwd, tempDir]);
-      const extra = sandbox.writableRoots.filter((r) => !allowed.has(r));
+      // Writable: only the worktree (or lease folders and files inside it) and the session temp folder, compared by real path.
+      const real = (p: string) => {
+        try {
+          return fs.realpathSync(p);
+        } catch {
+          return path.resolve(p);
+        }
+      };
+      const [wt, tmp] = [real(cwd), real(tempDir)];
+      const extra = sandbox.writableRoots.filter((r) => {
+        const rr = real(r);
+        return rr !== tmp && rr !== wt && !rr.startsWith(`${wt}${path.sep}`);
+      });
       if (extra.length > 0) this.refuse(`codex sandbox can write outside the worktree and temp folder: ${extra.join(', ')}`);
     }
   }
@@ -260,13 +289,27 @@ export class CodexAdapter implements AgentAdapter {
         if (item && 'type' in item) this.emit({ type: 'tool_use', tool: item.type, id: item.id });
         return;
       }
+      case 'thread/tokenUsage/updated': {
+        // Thread totals; a turn's usage is the change since the last turn ended.
+        const total = (p as Partial<ThreadTokenUsageUpdatedNotification>).tokenUsage?.total;
+        if (total && typeof total.inputTokens === 'number') this.usageTotal = total;
+        return;
+      }
       case 'turn/completed': {
         const turn = (p.turn ?? {}) as { status?: string };
         const interrupted = this.interrupting || turn.status === 'interrupted';
         this.interrupting = false;
         this.busy = false;
         this.turnId = undefined;
-        this.emit({ type: 'turn_end', isError: turn.status === 'failed', interrupted, ...(this.threadId ? { vendorSessionRef: this.threadId } : {}) });
+        const usage = codexTurnUsage(this.usageTotal, this.usageAtLastTurn);
+        this.usageAtLastTurn = this.usageTotal;
+        this.emit({
+          type: 'turn_end',
+          isError: turn.status === 'failed',
+          interrupted,
+          ...(usage ? { usage } : {}),
+          ...(this.threadId ? { vendorSessionRef: this.threadId } : {}),
+        });
         if (this.queue.length > 0) {
           const next = this.queue.splice(0).join('\n\n');
           void this.send(next).catch((err: unknown) => this.emit({ type: 'error', message: String(err) }));
@@ -365,4 +408,11 @@ export class CodexAdapter implements AgentAdapter {
   private emit(e: AdapterEvent): void {
     for (const l of this.listeners) l(e);
   }
+}
+
+/** One turn's tokens: the thread totals now minus at the last turn's end (codex reports totals). */
+export function codexTurnUsage(now: TokenUsageBreakdown | undefined, before: TokenUsageBreakdown | undefined): TurnUsage | undefined {
+  if (!now) return undefined;
+  const d = (k: 'inputTokens' | 'outputTokens' | 'cachedInputTokens') => Math.max(0, (now[k] ?? 0) - (before?.[k] ?? 0));
+  return { input: d('inputTokens'), output: d('outputTokens'), cachedInput: d('cachedInputTokens') };
 }

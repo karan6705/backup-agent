@@ -12,6 +12,7 @@ import type { AdapterEvent, AgentAdapter, PermissionHandler } from '@agent-rooms
 import { DEMO_STEPS, runDemo, type DemoLauncher } from '../demo.js';
 import { launchAgent } from '../agents/launch.js';
 import { memorySecrets } from './claude-harness.js';
+import { fakeNpm } from './fake-npm.js';
 import { tempDir } from './fixtures.js';
 
 const silent = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -56,10 +57,7 @@ const standIns: DemoLauncher = (daemon, spec) =>
       else if (text.includes('Create test/todo.test.js')) await tool('test/todo.test.js', "import { addTodo } from '../src/todo.js';\n");
       else if (text.includes('post_message')) await daemon.board.handle(me, 'post_message', { to: 'claude', body: 'addTodo is in src/todo.js.' });
       else if (text.includes('read_inbox')) await daemon.board.handle(me, 'read_inbox', {});
-      else if (text.includes('npm install')) {
-        const answer = await ask({ tool: 'Bash', ref: 'npm-1', action: { kind: 'command', command: 'npm install left-pad --no-audit --no-fund', cwd: worktree }, raw: {} });
-        if (answer.allow) fs.mkdirSync(path.join(worktree, 'node_modules', 'left-pad'), { recursive: true });
-      }
+      else if (text.includes('request_install')) await daemon.board.handle(me, 'request_install', { manager: 'npm', name: 'left-pad', version: '1.3.0' });
       // Board deliveries (the envelope from codex) arrive here too and need nothing.
     }),
   );
@@ -74,11 +72,14 @@ describe('the end-to-end demo', () => {
       // The one approval card: answer it the way the owner would.
       if (d.toString('utf8').includes('Type y to allow') && !input.writableEnded) input.write('y\n');
     });
-    const code = await runDemo({ input, output, tester: 'grok', launch: standIns, baseDir: tempDir('ar-demo-'), stepTimeoutMs: 20_000, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null } });
+    const code = await runDemo({ input, output, tester: 'grok', launch: standIns, baseDir: tempDir('ar-demo-'), stepTimeoutMs: 20_000, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null, npm: fakeNpm().npm } });
     expect(text).not.toContain('NOT DONE');
     expect(code).toBe(0);
     for (const s of DEMO_STEPS) expect(text).toContain(s.title);
-    expect(text.match(/npm install left-pad/g)?.length).toBeGreaterThanOrEqual(1);
+    // The card shows what the daemon will run, exactly: package, version, registry, scripts.
+    expect(text).toContain('npm install left-pad@1.3.0 from https://registry.npmjs.org/');
+    expect(text).toContain('left-pad 1.3.0 (exact)');
+    expect(text).toContain('Install scripts: none in the package tree');
     expect(text).toContain('Hash chain: verified');
     expect(text).toContain('Projections rebuilt from the log: identical');
     expect(text).toContain('Demo passed.');
@@ -103,7 +104,7 @@ describe('the end-to-end demo', () => {
       text += d.toString('utf8');
       if (d.toString('utf8').includes('Type y to allow') && !input.writableEnded) input.write('y\n');
     });
-    const code = await runDemo({ input, output, tester: 'codex', launch, baseDir: tempDir('ar-demo-'), stepTimeoutMs: 20_000, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null } });
+    const code = await runDemo({ input, output, tester: 'codex', launch, baseDir: tempDir('ar-demo-'), stepTimeoutMs: 20_000, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null, npm: fakeNpm().npm } });
     expect(started).toEqual(['docs:claude', 'code:codex']);
     expect(text).toContain('lease src/**, test/**');
     expect(code).toBe(0);
@@ -117,9 +118,52 @@ describe('the end-to-end demo', () => {
     let text = '';
     output.on('data', (d: Buffer) => (text += d.toString('utf8')));
     const input = new PassThrough();
-    const code = await runDemo({ input, output, launch: lazy, baseDir: tempDir('ar-demo-'), stepTimeoutMs: 600, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null } });
+    const code = await runDemo({ input, output, launch: lazy, baseDir: tempDir('ar-demo-'), stepTimeoutMs: 600, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null, npm: fakeNpm().npm } });
     input.end();
     expect(code).toBe(1);
     expect(text).toContain('NOT DONE (timed out)');
+  }, 60_000);
+
+  it('runs only the steps asked for, starting only the agents they need', async () => {
+    const started: string[] = [];
+    const launch: DemoLauncher = (daemon, spec) => (started.push(spec.agent), standIns(daemon, spec));
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let text = '';
+    output.on('data', (d: Buffer) => {
+      text += d.toString('utf8');
+      if (d.toString('utf8').includes('Type y to allow') && !input.writableEnded) input.write('y\n');
+    });
+    const code = await runDemo({ input, output, tester: 'codex', launch, steps: [6], baseDir: tempDir('ar-demo-'), stepTimeoutMs: 20_000, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null, npm: fakeNpm().npm } });
+    expect(started).toEqual(['claude']);
+    expect(text).toContain('Step 6:');
+    expect(text).not.toContain('Step 1:');
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it('keeps a failed run for diagnosis: the folder, the transcript, the log and the events, scrubbed', async () => {
+    const lazy: DemoLauncher = (daemon, spec) =>
+      launchAgent(daemon, { roomId: spec.roomId, agent: spec.agent, taskId: spec.taskId, engine: 'acp', worktree: spec.worktree, sandbox: () => ({ kind: 'none' }) }, () => new StandIn(async () => undefined));
+    const output = new PassThrough();
+    let text = '';
+    output.on('data', (d: Buffer) => (text += d.toString('utf8')));
+    const secret = 'sk-proj-' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
+    const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+    const code = await runDemo({
+      input: new PassThrough(),
+      output,
+      launch: async (daemon, spec) => (daemon.logger.warn('a log line with a key', { key: secret }), lazy(daemon, spec)),
+      steps: [1],
+      stepTimeoutMs: 300,
+      daemon: { logger, secrets: memorySecrets(), tmutil: null },
+    });
+    expect(code).toBe(1);
+    const kept = /Kept for diagnosis: (\S+)/.exec(text)?.[1];
+    expect(kept).toBeDefined();
+    for (const f of ['demo-output.txt', 'daemon-log.jsonl', 'events.json', 'repo', 'data']) expect(fs.existsSync(path.join(kept!, f)), f).toBe(true);
+    expect(fs.readFileSync(path.join(kept!, 'daemon-log.jsonl'), 'utf8')).toContain('a log line with a key');
+    for (const f of ['demo-output.txt', 'daemon-log.jsonl', 'events.json']) expect(fs.readFileSync(path.join(kept!, f), 'utf8')).not.toContain(secret);
+    expect(fs.readFileSync(path.join(kept!, 'demo-output.txt'), 'utf8')).toContain('NOT DONE');
+    fs.rmSync(kept!, { recursive: true, force: true });
   }, 60_000);
 });

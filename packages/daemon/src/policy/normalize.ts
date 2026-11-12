@@ -15,6 +15,9 @@ import { analyzeCommand, DANGEROUS_FLAGS, type CommandAnalysis } from './command
 import { isAgentConfigPath, isAgentInstructionPath, isCredentialPath, isDependencyPath, isSecretFile, resolvePath } from './paths.js';
 import type { Category, Policy, Trust } from './rules.js';
 
+/** The Team Board tool agents use to ask for a package install. */
+export const INSTALL_TOOL = 'request_install';
+
 export interface PolicyContext {
   roomId: string;
   agent: string;
@@ -125,7 +128,18 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
         return rel !== undefined && rel !== '' && isSecretFile(rel, env.policy.secretFiles, env.policy.publicFiles);
       });
       if (a.kind === 'secret' || secretFile) return result('secret', 'reads environment variables, a keychain or a secret file', 'secret');
-      if (a.kind === 'package_install') return result('package_install', 'installs packages', 'package_install');
+      if (a.kind === 'package_install') {
+        // The daemon runs installs itself, from typed fields, in its own sandbox (installs/): never an agent's command.
+        return finish({
+          ...base,
+          actionClass: 'package_install',
+          category: 'forbidden',
+          guard: 'agent-package-install',
+          reason: `agents do not run package managers; ask with the Team Board's ${INSTALL_TOOL} tool (npm), and the daemon installs it after the owner approves`,
+          subject: a.simple ? { argv: a.argv!, cwd: subject.cwd } : subject,
+          commands: a.commands,
+        });
+      }
       if (a.kind === 'network') return result('network', 'reaches the network', 'network');
       if (!cwdVerdict.ok || !cwdVerdict.inside) return result('other_shell', 'runs outside the worktree');
       if (a.simple && touched.some((p) => !isInside(p, worktree))) {
@@ -243,6 +257,33 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
         display: `team board: ${action.tool.slice(0, 64)}`,
         cwd: worktree,
       });
+    case 'package_install': {
+      const spec = action.name ? `${action.name}${action.version ? `@${action.version}` : ''}` : "the project's dependencies";
+      const subject = {
+        manager: action.manager,
+        name: action.name ?? '',
+        version: action.version ?? '',
+        registry: action.registry,
+        scripts_state: action.scriptsState ?? 'none',
+      };
+      return action.scripts
+        ? finish({
+            category: 'dangerous',
+            reason: 'runs install scripts: code from the registry runs on this machine (in the installer sandbox)',
+            actionClass: 'package_install',
+            subject: { ...subject, scripts: 'run' },
+            display: `npm: run install scripts for ${spec}`,
+            cwd: worktree,
+          })
+        : finish({
+            category: 'package_install',
+            reason: 'installs packages (the daemon runs npm, scripts off)',
+            actionClass: 'package_install',
+            subject,
+            display: `npm install ${spec} from ${action.registry}`,
+            cwd: worktree,
+          });
+    }
     case 'mcp':
       return finish({ category: 'mcp', reason: 'MCP tool', actionClass: 'mcp', subject: { server: action.server, tool: action.tool }, display: `${action.server}.${action.tool}`, cwd: worktree });
   }

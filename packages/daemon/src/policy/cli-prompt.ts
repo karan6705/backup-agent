@@ -47,6 +47,7 @@ export function renderApprovalCard(card: ApprovalCard): string {
     `Scope:   ${card.scope === 'room' ? 'this exact action, for the rest of this room' : 'this one time'}`,
     `Expires: ${card.expiresAt} (no answer means deny)`,
   ];
+  for (const d of card.details ?? []) lines.push(`         ${terminalSafe(d, 300)}`);
   if (card.remote) lines.push('WARNING: a remote user or agent is in the chain that led here.');
   lines.push('What led here:');
   for (const [i, e] of card.chain.entries()) lines.push(`  ${i + 1}. #${e.seq} ${describe(e)}`);

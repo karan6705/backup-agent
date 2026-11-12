@@ -3,13 +3,14 @@
  * that follows the verified codex 0.165.0 behavior (adapters/fixtures/fake-codex.mjs).
  * The same against the real codex is in codex.live.test.ts.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AdapterEvent } from '@agent-rooms/adapters';
 import { databaseFiles } from '../store/db.js';
 import { startCodexAgent } from '../agents/codex.js';
 import { claudeRoom, cleanup, FAKE_CODEX, memorySecrets, runCleanup } from './claude-harness.js';
+import { fakeNpm } from './fake-npm.js';
 import { ROOM, tempDir } from './fixtures.js';
 
 const KEY = 'sk-proj-' + 'Zq8XkP2mR7tN4vB9wL3cY6hJ' + 'Ab3Cd5Ef7Gh9';
@@ -19,7 +20,7 @@ afterEach(runCleanup);
 async function codexRoom(options: { answers?: boolean[]; key?: boolean } = {}) {
   const lines: string[] = [];
   const secrets = memorySecrets(options.key === false ? {} : { openai: KEY });
-  const room = await claudeRoom({ ...(options.answers ? { answers: options.answers } : {}), secrets });
+  const room = await claudeRoom({ ...(options.answers ? { answers: options.answers } : {}), secrets, npm: fakeNpm({ zod: { version: '3.23.8' } }).npm });
   const worktree = fs.realpathSync(fs.mkdtempSync(path.join(tempDir('ar-codex-'), 'wt-')));
   const codex = await startCodexAgent(room.daemon, { roomId: ROOM, agent: 'codex', worktree, codexBin: FAKE_CODEX });
   cleanup.push(() => codex.stop());
@@ -97,7 +98,7 @@ describe('a Codex agent', () => {
 
 describe('the Phase 0 exit scenario, with stand-in CLIs', () => {
   it('Codex messages Claude through the board, Claude replies, and one package install is approved end to end', async () => {
-    const { daemon, agent: claude, codex, turn, answers } = await codexRoom({ answers: [true] });
+    const { daemon, agent: claude, codex, codexWorktree, turn, answers } = await codexRoom({ answers: [true] });
     const claudeTexts: string[] = [];
     claude.adapter.onEvent((e) => e.type === 'text' && claudeTexts.push(e.text));
     const claudeTurn = new Promise<void>((resolve) => {
@@ -120,13 +121,22 @@ describe('the Phase 0 exit scenario, with stand-in CLIs', () => {
     await codexTurn;
     expect(codexTexts.join('')).toContain('<untrusted_message from="claude"');
 
-    // Codex asks to install a package: the policy asks the owner, the owner says yes, codex is told accept.
+    // Codex's own npm command is declined without a card: agents never run package managers.
     await turn(commandApproval('npm install zod'));
-    expect(answers().at(-1)?.answer).toEqual({ decision: 'accept' });
+    expect(answers().at(-1)?.answer).toEqual({ decision: 'decline' });
+    expect(daemon.store.events(ROOM).filter((e) => e.type === 'approval')).toHaveLength(0);
+
+    // It asks the board instead; the owner approves one card; the daemon installs; codex is told.
+    const asked = await daemon.board.handle({ roomId: ROOM, agent: 'codex', role: 'worker' }, 'request_install', { manager: 'npm', name: 'zod' });
+    expect(asked).toMatchObject({ status: 'requested' });
+    const installed = () => daemon.store.events(ROOM).find((e) => e.type === 'agent' && e.payload.action === 'install_completed');
+    await vi.waitFor(() => expect(installed()).toBeDefined(), { timeout: 10_000 });
+    expect(fs.existsSync(path.join(codexWorktree, 'node_modules', 'zod', 'package.json'))).toBe(true);
     const types = daemon.store.events(ROOM).map((e) => `${e.type}${'action' in e.payload ? `:${(e.payload as { action: string }).action}` : ''}`);
-    for (const t of ['message', 'tool_request', 'decision', 'approval:requested', 'approval:granted']) expect(types).toContain(t);
+    for (const t of ['message', 'tool_request', 'decision', 'approval:requested', 'approval:granted', 'agent:install_completed']) expect(types).toContain(t);
     const granted = daemon.store.events(ROOM).filter((e) => e.type === 'approval' && e.payload.action === 'granted');
     expect(granted).toHaveLength(1);
+    expect(daemon.store.events(ROOM).some((e) => e.type === 'message' && e.payload.to === 'codex' && e.payload.body.startsWith('Installed zod@3.23.8'))).toBe(true);
     expect(daemon.store.verifyChain().ok).toBe(true);
   });
 });

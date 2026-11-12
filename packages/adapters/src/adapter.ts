@@ -14,7 +14,15 @@ export type AdapterEvent =
   | { type: 'text'; text: string }
   | { type: 'tool_use'; tool: string; id: string }
   /** A turn ended. `interrupted` when it was stopped by interrupt(). */
-  | { type: 'turn_end'; isError: boolean; interrupted: boolean; costUsd?: number; vendorSessionRef?: string }
+  | {
+      type: 'turn_end';
+      isError: boolean;
+      interrupted: boolean;
+      costUsd?: number;
+      /** Tokens this turn used, as the vendor reported them. `input` includes `cachedInput`. */
+      usage?: TurnUsage;
+      vendorSessionRef?: string;
+    }
   | { type: 'error'; message: string }
   | { type: 'exit'; code: number | null };
 
@@ -48,4 +56,11 @@ export interface AgentAdapter {
   /** Must be set before start(). Without it every tool call is denied. */
   onPermissionRequest(handler: PermissionHandler): void;
   stop(): Promise<void>;
+}
+
+export interface TurnUsage {
+  input: number;
+  output: number;
+  /** Of `input`, read from the vendor's prompt cache. */
+  cachedInput?: number;
 }

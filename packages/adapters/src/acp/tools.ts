@@ -37,6 +37,7 @@ export const BOARD_TOOL_NAMES = [
   'handoff',
   'ask_human',
   'report_done',
+  'request_install',
   'propose_plan',
 ] as const;
 

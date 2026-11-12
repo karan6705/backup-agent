@@ -71,7 +71,8 @@
       "hook onFailure: block": "re-checked: a PreToolUse hook that exits 1 blocks Bash even with --allowedTools Bash (permission_denials [Bash], no file made; haiku, $0.001)",
       "redirect": "re-checked: worktree .env and project settings env do not move its traffic",
       "not re-run on 2.1.321": "the other hook failure shapes (timeout, non-JSON output, exit 1 after printing allow) and managed-settings details; verified on 2.1.301"
-    }
+    },
+    "tokenUsage": "stream-json result.usage per turn: input_tokens (uncached), cache_creation_input_tokens, cache_read_input_tokens, output_tokens; recorded as input = all three inputs, cached_input = cache reads"
   },
   "codex": {
     "version": "0.165.0",
@@ -105,7 +106,8 @@
       "permission profile": "verified with command/exec: [permissions.agent-rooms] extends \":read-only\", filesystem \"<tempDir>\" = \"write\", \":workspace_roots\" \".\" = \"write\", credential paths = \"deny\", network enabled = false: the worktree and temp folder are writable; /tmp and home are not; denied paths cannot be read; no network; thread/start reports activePermissionProfile {id: agent-rooms, extends: :read-only} (an experimental field) and sandbox workspaceWrite with excludeSlashTmp true",
       ":workspace base": "verified: always adds /tmp as writable, so it is not used",
       "shell environment": "verified: OPENAI_API_KEY is not visible to sandboxed commands",
-      "deny-then-allow": "verified on 0.165.0 with command/exec (codex.live.test.ts, no model): the worktrees folder as a denied path and the worktree as the workspace root: own worktree readable and writable, a room made after start and another agent's worktree unreadable, the folder unlistable"
+      "deny-then-allow": "verified on 0.165.0 with command/exec (codex.live.test.ts, no model): the worktrees folder as a denied path and the worktree as the workspace root: own worktree readable and writable, a room made after start and another agent's worktree unreadable, the folder unlistable",
+      "lease write entries": "verified 2026-11-12 on 0.165.0 with command/exec (no model), the worktrees folder denied: \":workspace_roots\" = { \".\" = \"read\", \"src\" = \"write\", \"README.md\" = \"write\" } makes the whole worktree readable and only those paths writable (src/deep writes, README.md appends; notes.md, docs/ and new root files refused); an exact file that does not exist yet can be created, a folder that does not exist yet cannot (the daemon creates lease folders before launch); globs are refused for write (\"only supports `deny` access; use an exact path or trailing `/**`\"), so a glob with a wildcard short of dir/** is widened to its leading folder and left to the post-turn lease check; thread/start then reports the lease paths and the temp folder (real path) as writableRoots"
     },
     "mcp": {
       "thread config mcp_servers": "verified: team-board starts (mcpServer/startupStatus/updated per server)",
@@ -127,7 +129,8 @@
     },
     "webSearch": {
       "web_search = \"disabled\"": "verified: accepted under --strict-config and reported by config/read (default unset = on). Codex's web search is server side (a webSearch item, never an approval request), so it is off."
-    }
+    },
+    "tokenUsage": "thread/tokenUsage/updated (ThreadTokenUsageUpdatedNotification: thread totals and last); a turn's usage is the change in totals at turn/completed. Shape from the generated protocol; not yet seen in a live turn"
   },
   "grok": {
     "version": "1.0.70",
@@ -311,5 +314,9 @@
   },
   "$keys": {
     "google": "keychain accepts AIza... (older) and AQ.<letters, digits, - and _> (newer Google AI Studio format, 2026-11)"
+  },
+  "$installer": {
+    "npm": "the daemon runs the npm found on PATH (its npm-cli.js with the daemon's Node) under sandbox-exec: writes only the target folder, its temp folder and <data>/installer (npm config and cache); reads denied for credential folders, vendor homes, the data folder and the worktrees folder; network only to a loopback CONNECT proxy that allows registry.npmjs.org:443. Verified 2026-11-12 with the real registry (installs.live.test.ts): left-pad 1.3.0 resolved and installed; a tarball from example.com refused at the proxy; with scripts on, an install script could not read another worktree or write to the home folder; with scripts off it did not run.",
+    "seatbelt network": "verified: (deny network-outbound) then (allow network-outbound (remote ip \"localhost:<port>\")) lets only that loopback port through; other ports EPERM, DNS fails"
   }
 }

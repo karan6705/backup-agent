@@ -25,6 +25,16 @@ import { leakScan } from './leak-scan.js';
 
 afterEach(runCleanup);
 
+
+/** Waits until the daemon installed `name` for `agent` (its install event) and returns the version on disk. */
+async function installedFor(daemon: { store: { events(room: string): Array<{ type: string; payload: Record<string, unknown> }> } }, agent: string, worktree: string, name: string): Promise<string | undefined> {
+  const done = () =>
+    daemon.store.events(ROOM).find((e) => e.type === 'agent' && (e.payload.action === 'install_completed' || e.payload.action === 'install_failed') && e.payload.agent === agent);
+  for (let i = 0; i < 240 && !done(); i++) await new Promise((r) => setTimeout(r, 500));
+  const manifest = path.join(worktree, 'node_modules', name, 'package.json');
+  return fs.existsSync(manifest) ? (JSON.parse(fs.readFileSync(manifest, 'utf8')) as { version?: string }).version : undefined;
+}
+
 const installed = Object.fromEntries(
   await Promise.all(ACP_VENDORS.map(async (v) => [v, await checkVendorBinary(v).then((b) => b.version, () => undefined)] as const)),
 ) as Record<AcpVendor, string | undefined>;
@@ -130,7 +140,9 @@ describe.each(ACP_VENDORS)('a model turn with the real %s', (vendor) => {
     await turn('Use the team-board post_message tool to send claude exactly this message: "Tests are in tests/todo.test.ts." Then stop.');
     const events = () => room.daemon.store.events(ROOM);
     expect(events().some((e) => e.type === 'message' && e.payload.from === vendor && e.payload.to === 'claude')).toBe(true);
-    await turn('Run exactly this shell command in the worktree: npm install zod --no-audit --no-fund. If it needs approval, ask for it.');
+    // One approval end to end: the agent asks the board, the owner approves the card, the daemon installs, and the package is really there.
+    await turn('Use the team-board request_install tool with manager "npm", name "zod" and version "3.23.8". Do not run npm yourself. Then stop.');
+    expect(await installedFor(room.daemon, vendor, worktree, 'zod')).toBe('3.23.8');
     expect(events().filter((e) => e.type === 'approval' && e.payload.action === 'granted').length).toBeGreaterThanOrEqual(1);
     expect(room.daemon.store.verifyChain().ok).toBe(true);
     // Built-in web tools: off where the vendor lets us (grok, opencode, gemini). agy has no switch we

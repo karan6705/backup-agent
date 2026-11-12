@@ -234,6 +234,8 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
           .run();
         return;
       }
+      // Install results and out-of-lease alerts live in the log only; they do not change the agent's status.
+      if (p.action !== 'started' && p.action !== 'stopped' && p.action !== 'error') return;
       const status = { started: 'running', stopped: 'stopped', error: 'error' }[p.action];
       const set = {
         engine: p.engine,

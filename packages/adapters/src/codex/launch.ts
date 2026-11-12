@@ -115,6 +115,49 @@ export interface CodexSessionPaths {
   protectedPaths?: string[];
   /** The owner's home folder, for the credential paths. */
   ownerHome?: string;
+  /**
+   * Worktree-relative write entries from the agent's write leases
+   * (leaseWriteEntries). The rest of the worktree is read-only to codex's
+   * commands and patches. Absent: the whole worktree is writable (stand-in tests only).
+   */
+  leaseWrites?: string[];
+}
+
+/**
+ * Codex write entries for lease globs. Codex 0.165.0 takes exact paths and
+ * whole folders for write, not globs ("only supports `deny` access; use an
+ * exact path or trailing `/**`", verified), so: an exact path stays exact,
+ * `dir/**` is the folder, and any other wildcard becomes its fixed leading
+ * folder, which is broader than the lease (`broader` names those globs; the
+ * daemon's post-turn lease check is the second layer for them). `folders`:
+ * the folders the daemon creates first.
+ */
+export function leaseWriteEntries(globs: string[]): { entries: string[]; broader: string[]; folders: string[] } {
+  const entries = new Set<string>();
+  const folders = new Set<string>();
+  const broader: string[] = [];
+  for (const glob of globs.flatMap(expandBraces)) {
+    const segs = glob.split('/');
+    const wild = segs.findIndex((s) => /[*?]/.test(s));
+    if (wild === -1) {
+      entries.add(glob);
+      if (segs.length > 1) folders.add(segs.slice(0, -1).join('/'));
+      continue;
+    }
+    const prefix = segs.slice(0, wild).join('/') || '.';
+    entries.add(prefix);
+    if (prefix !== '.') folders.add(prefix);
+    if (!(wild === segs.length - 1 && segs[wild] === '**')) broader.push(glob);
+  }
+  // Codex cannot create a write-entry folder that does not exist yet (its parent is read-only; verified), so the daemon makes them.
+  return { entries: entries.has('.') ? ['.'] : [...entries].sort(), broader, folders: entries.has('.') ? [] : [...folders].sort() };
+}
+
+/** `{a,b}` alternatives (the lease grammar: not nested, at most 64 in all). */
+function expandBraces(glob: string): string[] {
+  const m = /\{([^{}]*)\}/.exec(glob);
+  if (!m) return [glob];
+  return m[1]!.split(',').flatMap((alt) => expandBraces(glob.slice(0, m.index) + alt + glob.slice(m.index + m[0].length)));
 }
 
 /**
@@ -128,7 +171,11 @@ export function codexSessionOverrides(p: CodexSessionPaths): string[] {
   const entries = [
     `${tomlString(p.tempDir)} = "write"`,
     ...denied.map((d) => `${tomlString(d)} = "deny"`),
-    '":workspace_roots" = { "." = "write" }',
+    p.leaseWrites === undefined
+      ? '":workspace_roots" = { "." = "write" }'
+      : p.leaseWrites.includes('.')
+        ? '":workspace_roots" = { "." = "write" }'
+        : `":workspace_roots" = { ${['"." = "read"', ...p.leaseWrites.map((w) => `${tomlString(w)} = "write"`)].join(', ')} }`,
   ];
   const projects = [...new Set([p.worktree, fs.realpathSync(p.worktree)])].map((w) => `${tomlString(w)} = { trust_level = "untrusted" }`);
   return [

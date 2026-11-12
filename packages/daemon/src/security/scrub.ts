@@ -137,8 +137,10 @@ export function scrubText(input: string, options: ScrubOptions = {}): ScrubResul
     });
   }
   if (options.entropy !== false) {
-    text = TOKEN.replace(text, (token: string) => {
+    text = TOKEN.replace(text, (token: string, offset: number, whole: string) => {
       if (ALREADY_REDACTED.test(token) || !looksRandom(token)) return token;
+      // The value of an id field inside JSON text (a vendor payload kept for audit): `"tool_use_id":"toolu_..."`.
+      if (isIdValueAt(whole, offset)) return token;
       findings.push('high-entropy');
       return redaction('high-entropy');
     });
@@ -148,7 +150,21 @@ export function scrubText(input: string, options: ScrubOptions = {}): ScrubResul
 
 /** Keys whose string values are ids chosen by a vendor or by us, not free text. */
 const STRUCTURAL_KEYS = new Set(['vendor_ref', 'vendor_session_ref', 'id', 'hash', 'prev_hash']);
-const isStructural = (key: string | undefined) => key !== undefined && (STRUCTURAL_KEYS.has(key) || key.endsWith('_id'));
+/** tool_use_id, request_id, itemId, callId, toolCallId, threadId, turnId and the like. */
+const ID_KEY = /^(?:id|[A-Za-z0-9_]*_id|[a-z][A-Za-z0-9]*Id)$/;
+const isStructural = (key: string | undefined) => key !== undefined && (STRUCTURAL_KEYS.has(key) || ID_KEY.test(key));
+/** A JSON key and the opening quote of its string value, right before a token (escaped quotes too, for JSON inside JSON). */
+const JSON_KEY_BEFORE = /\\?"([A-Za-z0-9_]{1,64})\\?"\s*:\s*\\?"$/;
+
+/**
+ * Whether the token at `offset` is the whole string value of an id key in
+ * JSON text. Only the entropy pass skips it; the named credential patterns
+ * have already run over it.
+ */
+function isIdValueAt(text: string, offset: number): boolean {
+  const key = JSON_KEY_BEFORE.exec(text.slice(Math.max(0, offset - 80), offset))?.[1];
+  return key !== undefined && isStructural(key);
+}
 
 /**
  * Scrub every string inside a JSON value. Named patterns run everywhere; the

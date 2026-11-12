@@ -24,6 +24,7 @@ export {
   codexConfigToml,
   codexEnv,
   codexSessionOverrides,
+  leaseWriteEntries,
   codexThreadStart,
   prepareCodexHome,
   type BoardServerLaunch,

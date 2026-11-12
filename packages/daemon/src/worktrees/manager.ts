@@ -406,6 +406,30 @@ export class WorktreeManager {
     return leaves;
   }
 
+  /**
+   * Worktree-relative paths changed since the worktree's base commit:
+   * committed, staged, unstaged, untracked and git-ignored (whole ignored
+   * folders listed once). Undefined for a folder that is not one of this
+   * room's worktrees. Checks the room's pinned git config first, like every
+   * other git call here, and lists names only (no external diff, no textconv).
+   */
+  async changedPaths(roomId: string, worktree: string): Promise<string[] | undefined> {
+    const created = this.store
+      .events(roomId)
+      .find((e) => e.type === 'worktree' && e.payload.action === 'created' && fs.existsSync(e.payload.path) && fs.realpathSync(e.payload.path) === worktree);
+    if (created?.type !== 'worktree') return undefined;
+    await this.checkConfig(roomId, created.payload.repo);
+    const run = (args: string[]) => gitOk(this.git, worktree, args);
+    const split = (out: string) => out.split('\0').filter((p) => p !== '');
+    const [diff, untracked, ignored] = await Promise.all([
+      run(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', created.payload.base_commit, '--']),
+      run(['ls-files', '-z', '--others', '--exclude-standard']),
+      // A .gitignore must not hide a change.
+      run(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']),
+    ]);
+    return [...new Set([...split(diff), ...split(untracked), ...split(ignored).map((p) => p.replace(/\/$/, ''))])];
+  }
+
   private async repoRoot(repo: string): Promise<string> {
     if (!path.isAbsolute(repo)) throw new Error('repo must be an absolute path');
     const real = fs.realpathSync(repo);
