@@ -1,0 +1,236 @@
+# Phase 1 plan: the desktop app for a friends-and-family beta (macOS)
+
+## Context
+
+Phase 0 (v0.0.1 plus fixes on `main`) proved the core works on the CLI: the daemon, three adapters (all six CLIs), the policy engine with approval cards, the Team Board, worktrees and leases, daemon-run npm installs, the event log, and the demo. Phase 1 turns it into a Mac app that friends and family can install and use on their own machines: a room per repo, with a planner, a plan you approve, agents in worktrees, an integrator that merges only with your approval, and every risky step on a card. It also closes the Phase 0 items that make it unsafe to hand to someone else, first of all open network inside the agent sandboxes. Out of scope: mobile, relay, friends, Windows and Linux.
+
+Reused as is: `startDaemon`, `PolicyEngine`, `ApprovalService` (its `ApprovalPrompt` and `Notifier` hooks are the seam for the UI), `BoardService`, `WorktreeManager`, `LeaseManager`, `InstallService`, `LeaseCheck`, the adapters, `checkVendorBinary` and `gateVendorVersion` (adapters), `ApiKeys` (keychain), `codex-login` and `agent-login` logic, `seatbeltProfile` (with `onlyLocalPort`), `startEgressProxy` (installs/egress-proxy.ts), `mergeFlags()` (policy/paths.ts), the plan, task and lease event schemas, and the `propose_plan` board tool.
+
+## Stages (approved 2026-11-12)
+
+- **Stage A, self-alpha on the owner's Mac only, unsigned:** M0, M2, M3, M5, M6, M7, M8. Network behavior stays as in Phase 0. Until M1 lands, the app shows a clear, persistent warning: "Agents have open network access."
+- **Stage B, friends beta:** M1, M4, M9, M10, M11. **No one but the owner gets the app before M1 is done.**
+- Each M0 spike's result is reported before M2 starts.
+
+**Scope for the first beta (all four levers adopted):**
+- **Agents:** Claude, Codex and agy are the main agents. Grok, OpenCode and Gemini CLI are hidden as experimental.
+- **Plan board:** approve and reject only; editing comes later.
+- **Installs:** pnpm before yarn (yarn after the beta).
+- **Diff view:** a simple unified diff, not Monaco.
+
+## Milestones (numbered as designed; run in the stage order above)
+
+Effort is in working days for one engineer, with a range. After the scope levers, the total is about 50 to 68 days (10 to 14 weeks).
+
+### M0. Spikes that decide the design (3 to 5 days)
+Answer the risky questions before building on them. Each spike is a test or probe in the scratchpad, with the result written into the compat matrix.
+- **Nested Seatbelt.** Can Claude and Codex, which use `sandbox-exec` for their own command sandboxes, run inside our Seatbelt profile? (macOS normally refuses a second `sandbox_init`.) This decides how the egress proxy is enforced for them (M1).
+- **Proxy support per vendor.** Does each CLI send its API traffic through `HTTPS_PROXY` (CONNECT), and which hosts does each one need (API, sign-in, token refresh, telemetry that must still work)? Check against the installed binaries and their docs, not guesses.
+- **Electron and native modules.** `better-sqlite3`, `re2` and `@napi-rs/keyring` loaded in an Electron `utilityProcess` (rebuilt for Electron's ABI), signed and run from a packaged app.
+- **agy without `.agents/`.** A git sparse checkout that leaves `.agents/` (and `.agent/`, `_agents/`, `_agent/`) out of agy's worktree: does agy start clean, and does a merge from that worktree leave the folder untouched in the integration branch?
+- **Codex lease changes.** Can a Codex session be restarted with new write entries and resume its thread (`thread/resume`, same CODEX_HOME)? This is free to check (no model turn needed for start-up and resume).
+- **Claude's own sign-in command** in 2.1.321 (`claude --help`, docs): what the login flow is when run in a terminal we host.
+
+### M1. Egress allowlist proxy for agents (6 to 9 days). Beta blocker.
+Each agent reaches only its vendor's hosts.
+- `packages/daemon/src/egress/`: generalize `installs/egress-proxy.ts` into `proxy.ts` (CONNECT only, exact host:443 list, per session, refusals recorded as events), `allowlists.ts` (per vendor, from the M0 findings, pinned in the compat matrix), `session-proxy.ts` (one proxy per agent session, started and stopped with it).
+- Enforcement:
+  - ACP agents: they already run under our Seatbelt profile, so `onlyLocalPort` plus `HTTPS_PROXY`.
+  - Claude and Codex: depends on M0. If nesting works, wrap them in our profile the same way. If it does not, set the proxy in their own settings (Claude's sandbox `network` settings, Codex's network config) for their command sandboxes, and run the CLI process itself with `HTTPS_PROXY`. Its direct traffic is then guarded by the setting only, not the kernel. Write down which agents get kernel enforcement, and show the weaker ones in the app.
+- Tests: proxy unit tests (allowed host, other hosts, IP literals, plain HTTP), allowlist snapshot test against the compat matrix.
+- Live checks, per vendor: start-up through the proxy with no model turn; one model turn each for Claude, Codex and agy; a planted request to another host is refused at the proxy (extend `redirect.live.test.ts`).
+- Closes: the "Phase 1: egress allowlist proxy" item, and agy's web tools (their traffic stops at the proxy whatever agy's own switch says).
+
+### M2. The daemon as a service with a typed API (4 to 6 days)
+- `packages/protocol/src/api.ts`: zod schemas for every command (create room, approve plan, answer approval, store key, start login), every query (rooms, timeline page, plan, tasks, approvals waiting, budgets, agents ready) and every stream message (event appended, approval card, notice). It is versioned and transport-neutral, so Phase 2 can serve it over the relay.
+- `packages/daemon/src/service/`:
+  - `api.ts`: the handlers, thin wrappers over the existing services;
+  - `host.ts`: runs the daemon in an Electron `utilityProcess`, talks over a `MessagePort`, and uses the ordered `Daemon.stop()`;
+  - `ui-prompt.ts`: an `ApprovalPrompt` and `Notifier` that send cards and notices to the UI and take answers back. The typed confirmation is still checked by `ApprovalService`.
+- Projection additions as needed (room list, timeline paging), rebuildable from events (existing test pattern).
+- Tests: every API message round-trips through its schema; a malformed or unknown message is refused; an answer for an expired or unknown card is refused; a stand-in UI answers a card end to end.
+
+### M3. Electron shell (4 to 6 days)
+- `apps/desktop` (closed source): electron-vite, React 19, Tailwind, shadcn/ui, TanStack Query, Zustand.
+  - `src/main/`: window, menu bar presence (rooms keep running with the window closed), starts the daemon `utilityProcess`, quits through the ordered stop.
+  - `src/preload/index.ts`: `contextBridge` exposes only the typed API: `invoke(command)`, `query`, `subscribe`. No `ipcRenderer`, no Node.
+  - `src/renderer/`: app routes.
+- Security settings and tests:
+  - `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`;
+  - a strict CSP; navigation and `window.open` refused; no remote content;
+  - main checks the sender frame on every IPC message.
+- Tests: unit tests for the preload surface (only the typed API is exposed). A Playwright for Electron smoke test: app starts, the daemon starts, the window has no `require` or `process`, quitting writes the `stopped` events.
+
+### M4. Onboarding (5 to 7 days)
+- Detect CLIs: reuse `checkVendorBinary` and `gateVendorVersion`. One readiness model per agent:
+  - **ready**: installed, a verified version, and a working login or key;
+  - **needs login** / **needs key**;
+  - **unverified version**: a beta warning;
+  - **not installed**: with the vendor's own install link, never a bundled binary.
+- Sign-ins, each run by the vendor itself:
+  - **Claude:** its own login (command from M0), in a terminal panel (xterm.js plus node-pty in main) the app hosts.
+  - **Codex:** the existing `codex-login` flow (ChatGPT, browser or device code) through the API, or an OpenAI key.
+  - **Grok:** `agent-login grok` logic (vendor login checked by the vendor itself), or an xAI key.
+  - **agy, Gemini CLI, OpenCode:** API key only.
+  - Keys go through a masked input into the keychain (`ApiKeys`), never shown again, never in IPC logs (the scrubber covers the log path).
+- Status checks: the vendor's own status check (`checkAcpLogin`, codex `account/read`), never "a file exists".
+- `apps/desktop/src/renderer/onboarding/*`, plus `packages/daemon/src/service/onboarding.ts`.
+- Tests: the readiness model for each state (stand-in binaries); a key typed into the UI never appears in events, logs or IPC traces (leak scan); login status uses the vendor check.
+
+### M5. Room, timeline, approval cards, costs (7 to 10 days)
+- Create a room from a local git repo: `WorktreeManager.openRoom` (config pin), pick agents (only ready ones) and the planner.
+- **Timeline:** one list of every message (agent, board, coordinator, owner), tool request, decision and approval, paged from the store. All agent text is shown as plain text inside labeled "untrusted" blocks, never as HTML or markdown that can link or embed.
+- **Approval cards:**
+  - action, folder, agent, rule, scope, expiry countdown, and the full causal chain;
+  - a typed-confirmation input for `ask_typed`;
+  - the install card with package, version, registry, scripts in the tree, project scripts and the package.json script changes (from `details`);
+  - "changes outside the lease" notices.
+- **Cost panel:** turns, tokens (input, cached, output) and reported cost per agent, from the `budgets` projection; "no cost reported" for subscriptions.
+- The owner's messages and their answers to `ask_human` go through the API as owner events (closes the ask_human item).
+- Tests:
+  - component tests (Vitest and Testing Library) render hostile agent text safely: script tags, bidi characters, very long lines, fake card text;
+  - card answer flows, including an expired card and a wrong typed code;
+  - the timeline rebuilds identically after a daemon restart.
+
+### M6. Planner and plan board (5 to 7 days)
+- The planner runs read-only:
+  - Claude: `--permission-mode plan`;
+  - Codex: a read-only profile with no write entries;
+  - ACP agents: the `plan` mode where allowed (gemini).
+- It must call `propose_plan` (existing board tool and schema).
+- **Plan board:** tasks with owner agent, allowed globs (validated with the protocol glob grammar, with overlap shown), dependencies (shown as a graph, cycles refused) and acceptance checks. You edit and approve. Edits and approval are `plan` events (`edited`, `approved`), and `plan_execute` goes through the policy (ask once per plan).
+- `packages/daemon/src/coordinator/planner.ts`, `plan.ts` (validation, versioning); `apps/desktop/src/renderer/plan/*`.
+- Tests: plan validation (globs, cycles, unknown owners, overlapping write globs between tasks); nothing starts before approval; an edited plan needs approval again.
+- Live check: one real planner run each for Claude and Codex on a small repo.
+
+### M7. Dispatcher (7 to 10 days)
+- `packages/daemon/src/coordinator/dispatcher.ts`. From an approved plan it creates tasks, worktrees, leases (from `allowed_globs`) and agent sessions, with scoped prompts. It starts a task only when its dependencies are merged.
+- **Dependent tasks:** the worktree is built (or rebased) from the room's integration branch after the dependency merges, so agents see each other's work in their own worktree (closes the TODO; the demo's signature stopgap goes away).
+- **Lease renewal:** `LeaseManager.renew`, coordinator only, 4-hour cap (closes the TODO).
+- **Codex leases:** leases are fixed per task at dispatch. A later lease change restarts the Codex session with new write entries and resumes its thread (from the M0 spike; closes the TODO).
+- **Missed board messages:** delivered when an agent starts (closes the TODO).
+- **agy and `.agents/`:** a sparse checkout without those folders, instead of refusing the repo (from M0; closes the TODO).
+- **Budgets:** stop or ask when a room or agent passes a cost or turn cap.
+- Tests: dispatch order with dependencies, renewal limits, restart on lease change (stand-in Codex), missed-message delivery, sparse checkout content, budget stop.
+- Live check: a two-task plan with a dependency (Codex writes the function, agy writes the test from the merged code, no hint in the prompt).
+
+### M8. Integrator and merge queue (7 to 10 days)
+- `packages/daemon/src/coordinator/integrator.ts`: one room integration branch, merging one task at a time:
+  - `report_done` puts the task in `verifying`;
+  - its branch is rebased onto the integration branch in a separate integrator worktree (`execFile` git only, the room's pinned config checked);
+  - the out-of-lease check runs on the full diff and fails the task (closes Codex's "writes inside the worktree are not asked about");
+  - `mergeFlags()` runs on every file (closes the merge-check TODO; un-skip `merge-flags.todo.test.ts`);
+  - the acceptance checks run in a sandbox with no network, using the check files from the approved plan's base so agents cannot edit them;
+  - the diff and the flags are shown in the app (Monaco diff editor);
+  - the merge happens only after your approval (the `merge` policy category).
+- Push, PR or deploy is a separate card (`push` category), never automatic.
+- Tests: rebase conflict (task goes back to its agent), a failing check, a check file the agent changed (ignored, flagged), every merge flag on the card, a merge refused without approval, crash mid-merge recovers from the log.
+- Live check: the full demo story from the app with real agents.
+
+### M9. Remaining beta blockers (5 to 8 days)
+- **pnpm installs** through `request_install`, with the same treatment as npm (lockfile-only resolve, isolated config and cache, sandbox, registry on the proxy list). yarn comes after the first beta; pip, cargo and go stay in TODO.
+- **Claude managed settings:** parse the macOS MDM profile (`plutil -convert json`), and refuse to start Claude when a managed policy drops our hook (closes the TODO for macOS).
+- **Remote kill switch for subscription modes:** a small signed JSON flags file (Ed25519) at a static URL.
+  - The daemon checks the signature and keeps the last valid file cached, valid for 7 days from its signing time.
+  - It fails closed (Codex and Grok subscription off) only when there is no valid cached copy, so offline use works for up to 7 days.
+  - A newer valid file always replaces the cache; an invalid or older one never does.
+  - Tests: fetch fails with a valid cache, fetch fails with no cache, a cache older than 7 days, a bad signature, an older file served again, and a flag turned off while an agent runs.
+  - This is a minimal version of the remote flags item; the full flag service waits for the cloud API.
+- **Codex shared-login refresh watchdog:** when one session's account signs out, stop the others before they write (TODO option b).
+- **Experimental agents:** Grok, OpenCode and Gemini CLI are hidden behind an "experimental agents" setting, labeled as such, and excluded from the beta's verification bar. Their model-turn checks run when keys exist; they are not blockers.
+- **Remove the stale `PersistentCodexAppSession`** from `packages/engine`.
+
+### M10. Packaging and updates (4 to 6 days)
+- `apps/desktop/electron-builder.yml`:
+  - Developer ID signing, hardened runtime, an entitlements file (only what we need, plus the JIT entitlement Electron needs), notarization with `notarytool`, stapled;
+  - universal or arm64-only build (decide in M0 from the native module rebuilds).
+- Auto-update: `electron-updater` with a `beta` channel and a `stable` channel. The app never embeds a GitHub token.
+  - Releases are hosted on a separate public releases repo or a Cloudflare R2 bucket (decide in M10).
+  - Artifacts are code-signed and notarized, and the update metadata carries checksums.
+  - The updater refuses an update not signed by our Developer ID.
+- **Build kinds** in `features.ts`: add `beta`. Subscription flags are on in beta (Claude, Codex, Grok; Gemini stays off), and the remote kill switch still applies. `release` keeps Codex and Grok off by default. The release version gate refuses unverified CLI versions; beta warns.
+- CI: a signed, notarized build in GitHub Actions on a macOS runner, with secrets for the certificate and the notary key.
+- Tests: the build kind table; update channel selection. A packaged-app smoke test: install the DMG, launch, onboarding shows, quit cleanly. Verify the signature and notarization with `spctl` and `stapler validate`.
+
+### M11. Beta hardening (4 to 6 days)
+- An end-to-end Playwright for Electron test with stand-in agents: onboarding, then create room, plan, approve, dispatch, cards, integrate, merge.
+- Crash recovery:
+  - kill the daemon mid-room, restart, and confirm the projections rebuild and the rooms resume;
+  - expired cards are recorded as expired.
+- Upgrade test: an older app's database opens in the new build (schema version path).
+- A full gitleaks history scan; a review of every new IPC handler against rule 6 (untrusted text) and rule 7 (no shell strings).
+- **First-run notice for testers**, accepted once and recorded: agents edit code in your repos and use your own plans and API keys, at your own risk; nothing leaves your Mac except the agents' own vendor traffic and, if you opt in, crash reports.
+- **Opt-in crash reporting:** off by default, asked at first run, changeable in settings. Every report goes through the secret scrubber (`scrubText` / `scrubDeep`) before it leaves, and has no room content (no messages, code or file paths beyond the app's own). Test: a crash carrying a fake key and a room message sends neither.
+- Beta docs: install, what is verified per agent, how to report a problem (logs export, scrubbed).
+
+## Packages and main files (new or changed)
+
+- `apps/desktop/`: `electron.vite.config.ts`, `electron-builder.yml`, `src/main/{index,window,daemon-host,ipc,terminal}.ts`, `src/preload/index.ts`, `src/renderer/{app,onboarding,room,timeline,cards,plan,diff,costs}/...`
+- `packages/protocol/src/api.ts` (the typed API).
+- `packages/daemon/src/service/{api,host,ui-prompt,onboarding}.ts`
+- `packages/daemon/src/egress/{proxy,allowlists,session-proxy}.ts` (`installs/egress-proxy.ts` folds into it).
+- `packages/daemon/src/coordinator/{planner,plan,dispatcher,integrator,budgets}.ts`
+- `packages/daemon/src/installs/{pnpm,yarn}.ts`
+- `packages/daemon/src/features.ts` (beta kind, remote kill switch), `flags/remote.ts`
+- `packages/adapters/src/{claude,codex}/launch.ts` (proxy settings); `acp/vendors.ts` (proxy env); `worktrees/manager.ts` (sparse checkout, worktree from the integration branch).
+
+## Riskiest parts
+
+1. **Proxy enforcement for Claude and Codex** if nested Seatbelt fails (M0). The fallback relies on each vendor honoring the proxy setting, which is weaker. The app should say so per agent.
+2. **Vendor hosts change.** Allowlists break agents when vendors add hosts. The nightly compat sweep must check them, and a refused host shows up clearly in the app rather than as a silent hang.
+3. **Native modules in a signed Electron app** (better-sqlite3, re2, keyring): ABI rebuilds and notarization of the `.node` files.
+4. **The integrator:** rebases, conflicts and acceptance checks agents cannot edit are where data loss or a bypass could happen. It needs the most tests.
+5. **Rendering agent text in a web UI:** the CLI's terminal-safe rendering does not carry over. Every agent string must go through text nodes only.
+6. **Vendor terms for subscription modes in a beta others install:** Codex (OpenAI's Sign in with ChatGPT approval) and Grok (xAI has not confirmed). A free friends-and-family beta with flags on is your call. The remote kill switch must work before you invite anyone.
+7. **Schedule:** 11 to 15 weeks against the 6 in CLAUDE.md.
+
+## Needs your accounts or money
+
+- **Apple Developer Program** ($99 a year): a Developer ID Application certificate for signing, and an App Store Connect API key (or an app-specific password) for notarization. Needed by M10; I can build unsigned until then.
+- **Update hosting:** a separate public releases repo (free) or a Cloudflare R2 bucket (small cost). No token in the app. Your choice by M10.
+- **Crash reporting service** (M11, opt-in): Sentry or similar (a free tier is likely enough), or a simple upload endpoint on the same bucket.
+- **A static URL for the signed flags file** (M9): the same bucket or GitHub Pages; free or nearly.
+- **GitHub Actions macOS minutes** for signed builds and the nightly sweep (paid beyond the free tier on private repos).
+- **API keys for live checks:** OpenAI (or your ChatGPT plan), xAI for Grok, Google (stored); OpenCode on a provider key. Each live run costs a little.
+- **Optional:** a domain for the beta download page.
+
+## Phase 2 needs from Phase 1 (so nothing is redone)
+
+- The typed API (`protocol/src/api.ts`) stays transport-neutral and versioned, so the relay can carry the same commands and stream to mobile.
+- Approvals already record `approver: {kind: 'cli' | 'device', id}`. Add an optional `signature` field to the approval event now, so signed mobile approvals fit later without a schema break.
+- `origin`, `causal_chain`, taint and trust levels stay the only gate inputs. Rooms record their trust level and owner id from the start.
+- Notices go through the `Notifier` seam, so push notifications plug in.
+- Events serialize canonically (they already do for hashing); the relay can ship them end-to-end encrypted.
+- No Mac-only assumptions in the daemon API or protocol. Mac-only code stays in sandbox and packaging modules behind interfaces (`seatbeltAvailable`, the proxy enforcement choice).
+- Remote flags read through one module (`flags/remote.ts`) that the cloud API can later serve.
+
+## Verification, per milestone
+
+Every milestone ends with: build, type-check, lint, all unit tests, and only the live checks listed for it (never the full live suite). Results go into the compat matrix and docs/TODO.md, and every milestone is committed. The beta is ready when M11's end-to-end test passes, a real three-agent room (Claude, Codex, agy) completes in the packaged, notarized app on a second Mac, and the gitleaks scan is clean.
+
+## Stage A open-network warning
+
+- Until M1's proxy is on, the room view and onboarding show a persistent banner: "Agents have open network access. Use this build only on your own Mac."
+- It is driven by one daemon flag (`egressEnforced: false`) exposed through the API, so the banner goes away only when M1 actually enforces the proxy.
+- Test: the banner shows while the flag is false.
+
+## M0 results (2026-11-12)
+
+Details are in `tools/compat-sweep/compat-matrix.json`.
+
+1. **Nested Seatbelt: refused.** `sandbox-exec` inside our profile fails with "sandbox_apply: Operation not permitted". Claude (Bash sandbox) and Codex (command sandbox) cannot run inside our profile with their own sandboxes on. Claude also cannot read its subscription login from inside it, because the login lives in the login keychain, which the profile denies; allowing it would expose the whole keychain.
+2. **Proxy support: all three main agents honor `HTTPS_PROXY`.**
+   - Claude: `api.anthropic.com`, plus Datadog telemetry (`http-intake.logs.us5.datadoghq.com`).
+   - Codex on ChatGPT: `chatgpt.com`, `ab.chatgpt.com`, `github.com`.
+   - agy: `generativelanguage.googleapis.com` only, and it works with the kernel limiting its network to the proxy.
+   - M1 design: agy (and the other ACP agents) get kernel enforcement. Claude and Codex get the proxy by setting, with their command sandboxes keeping network off. The app shows that difference per agent.
+3. **Electron 45.1.0 and native modules: work.**
+   - better-sqlite3, re2 and the keychain module run in a `utilityProcess`, packaged and signed with the hardened runtime.
+   - Decision for M3/M10: ship a pinned, signed Node binary for the board shim and npm, and turn Electron's RunAsNode fuse off. The app clears `ELECTRON_RUN_AS_NODE` at start.
+   - The build is arm64 only for the beta. Universal needs x64 native builds; revisit if a tester has an Intel Mac.
+4. **agy without `.agents/`: works with a sparse checkout.**
+   - Commits, merges and rebases keep those folders out of agy's worktree and untouched in the branch.
+   - Cost: git sets `extensions.worktreeConfig = true` in the repo config. The daemon adds it, with the owner told, before pinning a room that includes agy.
+   - agy's Seatbelt profile must also deny writes to those folders in its worktree, so agy cannot create one mid-session.
+5. **Codex lease change: restart and resume works.** A new app-server with different write entries resumes the thread, writes to the new lease path, and keeps the conversation.
+6. **Claude sign-in:** `claude auth login` (`--claudeai` default, `--console` for API billing); status from `claude auth status --json` (read `loggedIn`, `authMethod`, `subscriptionType` only; it also prints email and org, never logged).

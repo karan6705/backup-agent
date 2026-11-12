@@ -72,7 +72,9 @@
       "redirect": "re-checked: worktree .env and project settings env do not move its traffic",
       "not re-run on 2.1.321": "the other hook failure shapes (timeout, non-JSON output, exit 1 after printing allow) and managed-settings details; verified on 2.1.301"
     },
-    "tokenUsage": "stream-json result.usage per turn: input_tokens (uncached), cache_creation_input_tokens, cache_read_input_tokens, output_tokens; recorded as input = all three inputs, cached_input = cache reads"
+    "tokenUsage": "stream-json result.usage per turn: input_tokens (uncached), cache_creation_input_tokens, cache_read_input_tokens, output_tokens; recorded as input = all three inputs, cached_input = cache reads",
+    "network": "verified 2026-11-12 (M0): claude -p sends all its traffic through HTTPS_PROXY (CONNECT): api.anthropic.com and http-intake.logs.us5.datadoghq.com (telemetry). Inside our Seatbelt profile with network only to the proxy, the subscription login is unreadable ('Not logged in'): it is in the login keychain, which the profile denies, and allowing it would expose the whole keychain to Claude's commands. Claude's Bash sandbox cannot start inside our profile either (nested sandbox_apply is refused). So Claude is proxied by setting, not kernel-enforced.",
+    "login": "claude auth login [--claudeai | --console] signs in (vendor's own flow); claude auth status --json reports loggedIn, authMethod and subscriptionType (it also prints email and org: never logged)"
   },
   "codex": {
     "version": "0.165.0",
@@ -130,7 +132,9 @@
     "webSearch": {
       "web_search = \"disabled\"": "verified: accepted under --strict-config and reported by config/read (default unset = on). Codex's web search is server side (a webSearch item, never an approval request), so it is off."
     },
-    "tokenUsage": "thread/tokenUsage/updated (ThreadTokenUsageUpdatedNotification: thread totals and last); a turn's usage is the change in totals at turn/completed. Shape from the generated protocol; not yet seen in a live turn"
+    "tokenUsage": "thread/tokenUsage/updated (ThreadTokenUsageUpdatedNotification: thread totals and last); a turn's usage is the change in totals at turn/completed. Shape from the generated protocol; not yet seen in a live turn",
+    "network": "verified 2026-11-12 (M0): codex sends all its traffic through HTTPS_PROXY (CONNECT). ChatGPT subscription: chatgpt.com, ab.chatgpt.com, github.com. API-key mode (api.openai.com) not yet seen. Its command sandbox uses sandbox-exec, which cannot nest inside ours, and running it without its own sandbox would be a bypass mode (rule 8), so codex is proxied by setting, not kernel-enforced.",
+    "restart": "verified 2026-11-12 (M0): a new app-server process with different lease write entries resumes the same thread (thread/resume by id on the shared CODEX_HOME): thread/resume reports the new writableRoots, a write to the new lease path works, and the conversation is intact (a code word from before the restart was recalled)"
   },
   "grok": {
     "version": "1.0.70",
@@ -315,7 +319,9 @@
       "switch": "none found: search_web, read_url_content and the browser have no setting we could write; the Internet Access Policy lives in agy's own state (a field written into jetski_state.pbtxt was dropped). Unverified whether they ask; the model-turn live test asserts every web-looking call reached the policy engine. docs/TODO.md."
     },
     "tokenUsage": "verified 2026-11-12 (raw ACP, two turns, API key): session/prompt returns usage per turn {inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens}; inputTokens leaves out cache reads (turn 2: 2091 + 6706 cached); outputTokens includes thought tokens. No usage_update session update was sent. Recorded as input = inputTokens + cachedReadTokens + cachedWriteTokens",
-    "shellRequest": "seen in the 2026-11-12 demo run: session/request_permission toolCall {kind: execute, name: run_command, title: <command>, rawInput: {CommandLine, IsDaemon, WaitMsBeforeAsync, toolSummary}}, options allow_once and reject_once. CommandLine is read as the command (field names match in any case); an execute call whose command cannot be read needs a typed confirmation"
+    "shellRequest": "seen in the 2026-11-12 demo run: session/request_permission toolCall {kind: execute, name: run_command, title: <command>, rawInput: {CommandLine, IsDaemon, WaitMsBeforeAsync, toolSummary}}, options allow_once and reject_once. CommandLine is read as the command (field names match in any case); an execute call whose command cannot be read needs a typed confirmation",
+    "network": "verified 2026-11-12 (M0): under our Seatbelt profile with network only to a loopback proxy port and HTTPS_PROXY set, agy works and reaches only generativelanguage.googleapis.com (API key mode, one turn). Kernel-enforced.",
+    "sparseCheckout": "verified 2026-11-12 (M0, git 2.54.0): a worktree with sparse-checkout patterns '/*' '!/.agents/' '!/.agent/' '!/_agents/' '!/_agent/' (no-cone) leaves those folders out; commits, merges into main and rebases keep them out of the worktree and untouched in the branch. git sparse-checkout sets extensions.worktreeConfig = true in the repo's shared config (which our config pin would flag); the per-worktree settings go in .git/worktrees/<id>/config.worktree."
   },
   "$keys": {
     "google": "keychain accepts AIza... (older) and AQ.<letters, digits, - and _> (newer Google AI Studio format, 2026-11)"
@@ -323,5 +329,13 @@
   "$installer": {
     "npm": "the daemon runs the npm found on PATH (its npm-cli.js with the daemon's Node) under sandbox-exec: writes only the target folder, its temp folder and <data>/installer (npm config and cache); reads denied for credential folders, vendor homes, the data folder and the worktrees folder; network only to a loopback CONNECT proxy that allows registry.npmjs.org:443. Verified 2026-11-12 with the real registry (installs.live.test.ts): left-pad 1.3.0 resolved and installed; a tarball from example.com refused at the proxy; with scripts on, an install script could not read another worktree or write to the home folder; with scripts off it did not run.",
     "seatbelt network": "verified: (deny network-outbound) then (allow network-outbound (remote ip \"localhost:<port>\")) lets only that loopback port through; other ports EPERM, DNS fails"
+  },
+  "$seatbelt": {
+    "nested": "verified 2026-11-12 (M0): sandbox-exec inside our Seatbelt profile fails with 'sandbox_apply: Operation not permitted' (exit 71). No vendor CLI that sandboxes its own commands with sandbox-exec (claude Bash, codex) can run inside our profile with its sandbox on."
+  },
+  "$electron": {
+    "version": "45.1.0 (Node 24.22.1, module ABI 150)",
+    "nativeModules": "verified 2026-11-12 (M0): better-sqlite3 13.0.3, re2 1.27.0 (rebuilt with @electron/rebuild 4.2.1) and @napi-rs/keyring 2.1.2 load and work in a utilityProcess, unpackaged and packaged (electron-builder 26.18.0, arm64), ad hoc signed with the hardened runtime. Ad hoc signing needs disable-library-validation; a Developer ID signature (one team) does not.",
+    "runAsNode": "the packaged app's binary runs as Node with ELECTRON_RUN_AS_NODE=1 (needed today by the board shim and npm, which launch process.execPath). The app must also clear ELECTRON_RUN_AS_NODE at start (VS Code's shell sets it)."
   }
 }
