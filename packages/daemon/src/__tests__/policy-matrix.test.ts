@@ -1,6 +1,6 @@
 /**
- * Walks every row of the approval matrix in CLAUDE.md and checks the engine
- * against each cell. The table is read from CLAUDE.md itself, so changing the
+ * Walks every row of the approval matrix (docs/approval-matrix.md) and checks the engine
+ * against each cell. The table is read from that file itself, so changing the
  * matrix without changing the rules (or the reverse) fails here, and so does
  * a row this test does not know how to exercise.
  */
@@ -15,11 +15,11 @@ import { loadPolicy, OUTCOMES, type Outcome, type Trust } from '../policy/rules.
 import { ROOM } from './fixtures.js';
 import { harness, policyOf } from './policy-harness.js';
 
-const CLAUDE_MD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../CLAUDE.md');
+const MATRIX_DOC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../docs/approval-matrix.md');
 const TRUSTS: Trust[] = ['own', 'collab', 'delegate'];
 
 function readMatrix(): Array<{ row: string; cells: string[] }> {
-  const text = fs.readFileSync(CLAUDE_MD, 'utf8');
+  const text = fs.readFileSync(MATRIX_DOC, 'utf8');
   const section = text.slice(text.indexOf('## Approval matrix'));
   const lines = section.split('\n').filter((l) => l.startsWith('|'));
   const header = lines[0]!.split('|').map((c) => c.trim());
@@ -124,7 +124,7 @@ const ROWS: Record<string, Array<{ action: ActionInput; sandboxed?: boolean }>> 
 const matrix = readMatrix();
 
 
-describe('the approval matrix in CLAUDE.md', () => {
+describe('the approval matrix', () => {
   it('has rows this test knows', () => {
     const known = [...Object.keys(ROWS), "Anything caused by a remote user's message"];
     expect(matrix.map((m) => m.row).filter((r) => !known.includes(r))).toEqual([]);

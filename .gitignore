@@ -12,3 +12,6 @@ coverage/
 
 # Upstream repos kept for study only (see CLAUDE.md "Code we reuse").
 /reference/
+
+# Project instructions for the coding assistant: kept locally, not published.
+/CLAUDE.md
