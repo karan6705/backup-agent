@@ -39,7 +39,7 @@ export async function codexLoginCommand(argv: string[], io: { output: NodeJS.Wri
   const dataDir = deps.dataDir ?? defaultDataDir();
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const home = deps.codexHome ?? codexHomeDir(dataDir);
-  const secure = () => secureCodexHome(home, { ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}), logger: { warn: (m) => say(`Warning: ${m}`) } });
+  const secure = () => secureCodexHome(home, { ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}), logger: { warn: (m, f) => say(`Warning: ${m}${typeof f?.error === 'string' ? ` (${f.error})` : ''}`) } });
   await secure();
   const common = { home, ...(deps.codexBin ? { codexBin: deps.codexBin } : {}), ...(deps.env ? { env: deps.env } : {}) };
   const [command] = argv.filter((a) => !a.startsWith('--'));

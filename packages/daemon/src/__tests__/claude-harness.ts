@@ -75,10 +75,33 @@ export async function claudeRoom(
 }
 
 
-/** A stand-in tmutil that records its arguments, one call per line, in `<dir>/tmutil-calls`. */
-export function fakeTmutil(): { bin: string; calls: () => string[] } {
+/**
+ * A stand-in tmutil that records its arguments, one call per line, in
+ * `<dir>/tmutil-calls`, and remembers exclusions like the real one:
+ * `isexcluded` answers `[Excluded]` or `[Included]`. `addExits` makes
+ * addexclusion exit with that code after storing the exclusion, as a killed
+ * slow addexclusion does; `ignoreAdds` makes it store nothing.
+ */
+export function fakeTmutil(options: { addExits?: number; ignoreAdds?: boolean } = {}): { bin: string; calls: () => string[] } {
   const dir = tempDir('ar-tmutil-');
   const bin = path.join(dir, 'tmutil');
-  fs.writeFileSync(bin, `#!/bin/sh\necho "$@" >> '${path.join(dir, 'tmutil-calls')}'\n`, { mode: 0o755 });
-  return { bin, calls: () => (fs.existsSync(path.join(dir, 'tmutil-calls')) ? fs.readFileSync(path.join(dir, 'tmutil-calls'), 'utf8').trim().split('\n') : []) };
+  const calls = path.join(dir, 'tmutil-calls');
+  const excluded = path.join(dir, 'tmutil-excluded');
+  fs.writeFileSync(
+    bin,
+    [
+      '#!/bin/sh',
+      `echo "$@" >> '${calls}'`,
+      `touch '${excluded}'`,
+      `if [ "$1" = isexcluded ]; then`,
+      `  if grep -qxF -- "$2" '${excluded}'; then echo "[Excluded]  $2"; else echo "[Included]  $2"; fi`,
+      `elif [ "$1" = addexclusion ]; then`,
+      options.ignoreAdds ? '  :' : `  echo "$2" >> '${excluded}'`,
+      `  exit ${options.addExits ?? 0}`,
+      'fi',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  return { bin, calls: () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []) };
 }

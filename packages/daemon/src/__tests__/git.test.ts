@@ -77,11 +77,14 @@ describe('process launches in the daemon', () => {
       }
     };
     walk(src);
-    // agents/codex-home.ts runs only /usr/bin/tmutil addexclusion <home>: a fixed binary, an argument array, no shell.
+    // agents/codex-home.ts runs only /usr/bin/tmutil isexcluded and addexclusion <home>: a fixed binary, an argument array, no shell.
     expect(offenders.sort()).toEqual([path.join('agents', 'codex-home.ts'), path.join('worktrees', 'git.ts')]);
     const home = fs.readFileSync(path.join(src, 'agents', 'codex-home.ts'), 'utf8');
     expect(home.match(/execFile\(/g)).toHaveLength(1);
-    expect(home).toContain("run(tmutil, ['addexclusion', home])");
+    expect(home.match(/\brun\([^)]*\)/g)?.filter((c) => !c.startsWith('run(bin')).sort()).toEqual([
+      "run(tmutil, ['addexclusion', home], ADD_EXCLUSION_TIMEOUT_MS)",
+      "run(tmutil, ['isexcluded', folder], 10_000)",
+    ]);
     expect(home).toContain('shell: false');
   });
 });

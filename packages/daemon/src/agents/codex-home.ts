@@ -5,7 +5,10 @@
  *
  * - the folder is a real folder (not a link) and owner-only (0700);
  * - Time Machine leaves it out of backups (`tmutil addexclusion`, a sticky
- *   exclusion stored on the folder itself; no admin rights needed);
+ *   exclusion stored on the folder itself; no admin rights needed). On macOS
+ *   27 addexclusion writes the exclusion at once but then takes about 11 s to
+ *   exit, so we ask `tmutil isexcluded` first (well under a second) and judge
+ *   the result by asking again, not by addexclusion's exit;
  * - auth.json, if codex has written one, is a plain file readable only by the
  *   owner. We look at its metadata (lstat) and fix its mode; we never open it.
  */
@@ -43,10 +46,18 @@ export async function secureCodexHome(home: string, options: SecureCodexHomeOpti
 
   const tmutil = options.tmutil === undefined ? TMUTIL : options.tmutil;
   if ((options.platform ?? process.platform) === 'darwin' && tmutil) {
+    if (await isExcluded(tmutil, home)) return;
+    let error: unknown;
     try {
-      await run(tmutil, ['addexclusion', home]);
+      await run(tmutil, ['addexclusion', home], ADD_EXCLUSION_TIMEOUT_MS);
     } catch (err) {
-      options.logger?.warn('could not exclude the codex login folder from Time Machine backups', { folder: home, error: String(err) });
+      error = err;
+    }
+    if (!(await isExcluded(tmutil, home))) {
+      options.logger?.warn('could not exclude the codex login folder from Time Machine backups', {
+        folder: home,
+        error: error === undefined ? 'tmutil still reports the folder as included' : String(error),
+      });
     }
   }
 }
@@ -59,8 +70,20 @@ function lstatOrNull(file: string): fs.Stats | null {
   }
 }
 
-function run(bin: string, args: string[]): Promise<void> {
+/** addexclusion's slow exit (about 11 s on macOS 27) must fit well inside this. */
+const ADD_EXCLUSION_TIMEOUT_MS = 60_000;
+
+/** `tmutil isexcluded` prints `[Excluded]  <path>` or `[Included]  <path>`. Anything else counts as not excluded. */
+async function isExcluded(tmutil: string, folder: string): Promise<boolean> {
+  try {
+    return (await run(tmutil, ['isexcluded', folder], 10_000)).trimStart().startsWith('[Excluded]');
+  } catch {
+    return false;
+  }
+}
+
+function run(bin: string, args: string[], timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { shell: false, timeout: 10_000 }, (err) => (err ? reject(err) : resolve()));
+    execFile(bin, args, { shell: false, timeout }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
   });
 }

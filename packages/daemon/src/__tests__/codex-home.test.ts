@@ -11,7 +11,34 @@ describe('the persistent codex home', () => {
     const home = path.join(tempDir('ar-ch-'), 'codex-home');
     await secureCodexHome(home, { tmutil: tm.bin, platform: 'darwin' });
     expect(fs.statSync(home).mode & 0o777).toBe(0o700);
-    expect(tm.calls()).toEqual([`addexclusion ${home}`]);
+    expect(tm.calls()).toEqual([`isexcluded ${home}`, `addexclusion ${home}`, `isexcluded ${home}`]);
+  });
+
+  it('skips the slow addexclusion when the folder is already excluded', async () => {
+    const tm = fakeTmutil();
+    const home = path.join(tempDir('ar-ch-'), 'codex-home');
+    await secureCodexHome(home, { tmutil: tm.bin, platform: 'darwin' });
+    await secureCodexHome(home, { tmutil: tm.bin, platform: 'darwin' });
+    expect(tm.calls().filter((c) => c.startsWith('addexclusion'))).toHaveLength(1);
+    expect(tm.calls().at(-1)).toBe(`isexcluded ${home}`);
+  });
+
+  it('does not warn when addexclusion fails but the folder ends up excluded (the slow exit on macOS 27)', async () => {
+    const tm = fakeTmutil({ addExits: 143 });
+    const home = path.join(tempDir('ar-ch-'), 'codex-home');
+    const warnings: string[] = [];
+    await secureCodexHome(home, { tmutil: tm.bin, platform: 'darwin', logger: { warn: (m) => void warnings.push(m) } });
+    expect(warnings).toEqual([]);
+  });
+
+  it('warns with the reason when the folder is still included afterwards', async () => {
+    const tm = fakeTmutil({ ignoreAdds: true });
+    const home = path.join(tempDir('ar-ch-'), 'codex-home');
+    const warnings: { m: string; f?: Record<string, unknown> }[] = [];
+    await secureCodexHome(home, { tmutil: tm.bin, platform: 'darwin', logger: { warn: (m, f) => void warnings.push({ m, f }) } });
+    expect(warnings).toEqual([
+      { m: 'could not exclude the codex login folder from Time Machine backups', f: { folder: home, error: 'tmutil still reports the folder as included' } },
+    ]);
   });
 
   it('tightens a folder that was opened up', async () => {

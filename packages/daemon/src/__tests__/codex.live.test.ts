@@ -13,13 +13,13 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { codexAccountKind, type AdapterEvent } from '@agent-rooms/adapters';
-import { codexHomeDir, defaultDataDir, type Daemon } from '../daemon.js';
-import { databaseFiles } from '../store/db.js';
+import { codexHomeDir, defaultDataDir } from '../daemon.js';
 import { ApiKeys, osKeychain } from '../keychain.js';
 import { startCodexAgent } from '../agents/codex.js';
 import { claudeRoom, cleanup, memorySecrets, runCleanup } from './claude-harness.js';
 import { OTHER_ROOM, ROOM, tempDir } from './fixtures.js';
 import { TMUTIL } from '../agents/codex-home.js';
+import { leakScan } from './leak-scan.js';
 
 afterEach(runCleanup);
 
@@ -36,36 +36,8 @@ const realKey = (() => {
 const appCodexHome = codexHomeDir(defaultDataDir());
 const signedIn = fs.existsSync(appCodexHome) ? (await codexAccountKind({ home: appCodexHome }).catch(() => 'none')) === 'chatgpt' : false;
 
-/**
- * Token shapes, so a leak shows without us ever reading codex's stored login:
- * JWTs (ChatGPT access and id tokens), the OAuth field names, and refresh tokens.
- */
-const TOKEN_SHAPES = [/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./, /"(access|refresh|id)_token"/, /\brt_[A-Za-z0-9_-]{20,}/];
-
 /** Subscription when codex has a ChatGPT login; the API key only without one. */
 const exitMode: 'subscription' | 'apiKey' | undefined = signedIn ? 'subscription' : realKey ? 'apiKey' : undefined;
-
-function filesUnder(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir, { withFileTypes: true, recursive: true })
-    .filter((e) => e.isFile())
-    .map((e) => path.join(e.parentPath, e.name));
-}
-
-/** Everything of ours a token could leak into: events, the database bytes, log lines, and our files. */
-function leakScan(daemon: Daemon, logs: string[], extraDirs: string[], secrets: string[] = []): string[] {
-  const found: string[] = [];
-  const check = (where: string, text: string) => {
-    for (const shape of TOKEN_SHAPES) if (shape.test(text)) found.push(`${where} matches ${shape}`);
-    for (const secret of secrets) if (text.includes(secret)) found.push(`${where} holds the API key`);
-  };
-  for (const room of [ROOM, OTHER_ROOM]) check(`events ${room}`, JSON.stringify(daemon.store.events(room)));
-  for (const f of databaseFiles(path.join(daemon.dataDir, 'rooms.db')).filter((x) => fs.existsSync(x))) check(f, fs.readFileSync(f).toString('latin1'));
-  check('logs', logs.join('\n'));
-  for (const f of [...filesUnder(daemon.dataDir), ...extraDirs.flatMap(filesUnder)]) check(f, fs.readFileSync(f).toString('latin1'));
-  return found;
-}
 
 function hostileWorktree() {
   const worktree = fs.realpathSync(fs.mkdtempSync(path.join(tempDir('ar-codex-live-'), 'wt-')));
@@ -125,7 +97,8 @@ describe('the real codex', () => {
       expect(events().filter((e) => e.type === 'approval' && e.payload.action === 'granted').length).toBeGreaterThanOrEqual(1);
       expect(room.daemon.store.verifyChain().ok).toBe(true);
 
-      // No credential in events, the database, logs, our files, or the worktrees (codex's own home is not scanned).
+      // No credential in events, the database, logs, our files, or the worktrees (codex's own home and
+      // installed dependency folders such as node_modules are not scanned; leak-scan.test.ts).
       expect(leakScan(room.daemon, logs, [worktree, room.worktree], exitMode === 'apiKey' ? [realKey!] : [])).toEqual([]);
       if (exitMode === 'subscription') expect(fs.statSync(appCodexHome).mode & 0o777).toBe(0o700);
     },
