@@ -18,7 +18,7 @@ import * as path from 'node:path';
 import { ACP_VENDORS, checkVendorBinary, type AcpVendor, type AdapterEvent } from '@agent-rooms/adapters';
 import { startAcpAgent } from '../agents/acp.js';
 import { ApiKeys, osKeychain, type ApiKeyName } from '../keychain.js';
-import { defaultDataDir, loginHomeDir } from '../daemon.js';
+import { defaultDataDir, hasLogin } from '../daemon.js';
 import { claudeRoom, cleanup, memorySecrets, runCleanup } from './claude-harness.js';
 import { ROOM, tempDir } from './fixtures.js';
 import { leakScan } from './leak-scan.js';
@@ -99,12 +99,11 @@ const hasKey = (name: ApiKeyName) => {
   }
 };
 const KEY: Record<AcpVendor, ApiKeyName> = { grok: 'xai', gemini: 'google', agy: 'google', opencode: 'openai' };
-const LOGIN_FILE = { grok: 'auth.json', gemini: '.gemini/oauth_creds.json' } as const;
 const modeFor = (v: AcpVendor): 'apiKey' | 'subscription' | undefined => {
   // The compat sweep runs the no-cost checks only.
   if (!installed[v] || process.env.AR_NO_MODEL_TURNS === '1') return undefined;
   if (hasKey(KEY[v])) return 'apiKey';
-  if ((v === 'grok' || v === 'gemini') && fs.existsSync(path.join(loginHomeDir(defaultDataDir(), v), LOGIN_FILE[v]))) return 'subscription';
+  if ((v === 'grok' || v === 'gemini') && hasLogin(defaultDataDir(), v)) return 'subscription';
   return undefined;
 };
 

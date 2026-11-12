@@ -1,0 +1,12 @@
+# Known test fixtures and placeholders, reviewed 2026-11-12 (gitleaks 8.28.0, full history, 25 commits).
+# None is a real credential. One line per finding: commit:file:rule:line.
+# the fake codex fixture login token (payload {"sub":"fake-codex-stored-token"})
+f2b4c4fb5c32bf1b4171583559b08d4b8f96eda0:packages/adapters/fixtures/fake-codex.mjs:jwt:34
+# the same fake codex token in its test
+f2b4c4fb5c32bf1b4171583559b08d4b8f96eda0:packages/daemon/src/__tests__/codex-subscription.test.ts:jwt:48
+# placeholder sk-live-0123456789abcdef in a scrubbing test (forked Claw engine)
+d6c75b72e0a3c1cb885d3336fae40dab7d57b9f3:packages/engine/src/__tests__/codex-app-session.test.ts:generic-api-key:95
+# example session name sys-a3f81c9d0b27 in a forked Claw doc (file removed later)
+d6c75b72e0a3c1cb885d3336fae40dab7d57b9f3:packages/engine/skills/references/openai-compat.md:generic-api-key:422
+# placeholders AIza12345 / sk-proj-abcdef1234567890 in a scrubbing test (forked Claw engine, file removed later)
+d6c75b72e0a3c1cb885d3336fae40dab7d57b9f3:packages/engine/src/__tests__/agy-session.test.ts:generic-api-key:1047

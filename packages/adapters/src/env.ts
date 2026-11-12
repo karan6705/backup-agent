@@ -64,6 +64,6 @@ export const SANDBOXED_CREDENTIAL_PATHS = [
   '.grok',
   '.config/opencode',
   '.local/share/opencode',
-  // Gemini CLI's Google sign-in (oauth_creds.json) and agy's data.
+  // Gemini CLI's Google sign-in (gemini-credentials.json, oauth_creds.json) and agy's data.
   '.gemini',
 ];

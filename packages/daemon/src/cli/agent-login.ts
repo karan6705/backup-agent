@@ -21,7 +21,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { agentEnv, checkVendorBinary, GROK_CONFIG_TOML, geminiSettings } from '@agent-rooms/adapters';
-import { defaultDataDir, loginHomeDir, type LoginHomeVendor } from '../daemon.js';
+import { defaultDataDir, hasLogin, loginHomeDir, LOGIN_FILES } from '../daemon.js';
 import { secureLoginHome } from '../agents/codex-home.js';
 import { resolveFeatureFlags, SubscriptionDisabledError, type FeatureFlags } from '../features.js';
 
@@ -36,7 +36,6 @@ export interface AgentLoginDeps {
   stdio?: 'inherit' | 'ignore';
 }
 
-const LOGIN_FILE: Record<LoginHomeVendor, string> = { grok: 'auth.json', gemini: path.join('.gemini', 'oauth_creds.json') };
 
 export async function agentLoginCommand(argv: string[], io: { output: NodeJS.WritableStream }, deps: AgentLoginDeps = {}): Promise<number> {
   const say = (line: string) => io.output.write(`${line}\n`);
@@ -54,16 +53,17 @@ export async function agentLoginCommand(argv: string[], io: { output: NodeJS.Wri
     say(new SubscriptionDisabledError(vendor).message);
     return 1;
   }
-  const home = loginHomeDir(deps.dataDir ?? defaultDataDir(), vendor);
+  const dataDir = deps.dataDir ?? defaultDataDir();
+  const home = loginHomeDir(dataDir, vendor);
   fs.mkdirSync(path.dirname(home), { recursive: true, mode: 0o700 });
   await secureLoginHome(home, {
     ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}),
-    credentialFiles: [LOGIN_FILE[vendor]],
+    credentialFiles: LOGIN_FILES[vendor],
     logger: { warn: (m, f) => say(`Warning: ${m}${typeof f?.error === 'string' ? ` (${f.error})` : ''}`) },
   });
 
   if (command === 'status') {
-    say(fs.existsSync(path.join(home, LOGIN_FILE[vendor])) ? `${vendor}: signed in (login kept by ${vendor} in ${home})` : `${vendor}: not signed in`);
+    say(hasLogin(dataDir, vendor) ? `${vendor}: signed in (login kept by ${vendor} in ${home})` : `${vendor}: not signed in`);
     return 0;
   }
   if (command !== undefined && !(vendor === 'grok' && command === 'logout')) {
@@ -95,8 +95,8 @@ export async function agentLoginCommand(argv: string[], io: { output: NodeJS.Wri
     child.on('error', () => resolve(1));
     child.on('exit', (c) => resolve(c ?? 1));
   });
-  await secureLoginHome(home, { ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}), credentialFiles: [LOGIN_FILE[vendor]] });
-  const signedIn = fs.existsSync(path.join(home, LOGIN_FILE[vendor]));
+  await secureLoginHome(home, { ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}), credentialFiles: LOGIN_FILES[vendor] });
+  const signedIn = hasLogin(dataDir, vendor);
   if (command === 'logout') say(signedIn ? `${vendor} is still signed in` : `${vendor}: signed out`);
   else say(signedIn ? `${vendor}: signed in. Subscription mode is ready.` : `${vendor}: not signed in (exit ${code})`);
   return signedIn === (command !== 'logout') ? 0 : 1;

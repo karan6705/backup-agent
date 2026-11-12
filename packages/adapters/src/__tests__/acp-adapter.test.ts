@@ -282,7 +282,7 @@ describe.runIf(process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-
     const cred = path.join(options.ownerHome, '.ssh', 'id_ed25519');
     fs.mkdirSync(path.dirname(cred), { recursive: true });
     fs.writeFileSync(cred, 'not a real key');
-    const userGemini = path.join(options.ownerHome, '.gemini', 'oauth_creds.json');
+    const userGemini = path.join(options.ownerHome, '.gemini', 'gemini-credentials.json');
     fs.mkdirSync(path.dirname(userGemini), { recursive: true });
     fs.writeFileSync(userGemini, '{}');
     const data = path.join(options.protectedPaths[0]!, 'rooms.db');

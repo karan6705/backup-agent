@@ -20,7 +20,7 @@
 
 import { AcpAdapter, ACP_SUBSCRIPTION, checkVendorBinary, type AcpVendor, type OpencodeProvider } from '@agent-rooms/adapters';
 import * as os from 'node:os';
-import type { Daemon, LoginHomeVendor } from '../daemon.js';
+import { LOGIN_FILES, type Daemon, type LoginHomeVendor } from '../daemon.js';
 import { assertSubscription } from '../features.js';
 import type { ApiKeyName, ApiKeys } from '../keychain.js';
 import type { Trust } from '../policy/rules.js';
@@ -31,8 +31,6 @@ import { agentProtectedPaths, gateLaunchVersion, launchAgent, type LaunchedAgent
 const VENDOR_KEY: Record<Exclude<AcpVendor, 'opencode'>, ApiKeyName> = { grok: 'xai', gemini: 'google', agy: 'google' };
 /** And for opencode, which keychain key belongs to the chosen provider. */
 const OPENCODE_KEY: Record<OpencodeProvider, ApiKeyName> = { openai: 'openai', anthropic: 'anthropic', xai: 'xai', google: 'google' };
-/** The login file each subscription home holds, checked by metadata only. */
-const LOGIN_FILES: Record<LoginHomeVendor, string[]> = { grok: ['auth.json'], gemini: ['.gemini/oauth_creds.json'] };
 
 export interface AcpAgentOptions {
   vendor: AcpVendor;

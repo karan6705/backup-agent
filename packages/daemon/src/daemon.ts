@@ -88,6 +88,22 @@ export function codexHomeDir(dataDir: string): string {
 /** ACP vendors with a subscription login of their own. */
 export type LoginHomeVendor = 'grok' | 'gemini';
 
+/**
+ * The login files a vendor writes in its home, checked by metadata only
+ * (never opened). Gemini 0.68.0 with GEMINI_FORCE_FILE_STORAGE writes
+ * .gemini/gemini-credentials.json (0600; seen after the owner's sign-in on
+ * 2026-11-12); oauth_creds.json is its other storage's name.
+ */
+export const LOGIN_FILES: Record<LoginHomeVendor, string[]> = {
+  grok: ['auth.json'],
+  gemini: ['.gemini/gemini-credentials.json', '.gemini/oauth_creds.json'],
+};
+
+/** Whether a vendor's own login is in its app-owned home (a file exists; nothing is read). */
+export function hasLogin(dataDir: string, vendor: LoginHomeVendor): boolean {
+  return LOGIN_FILES[vendor].some((f) => fs.existsSync(path.join(loginHomeDir(dataDir, vendor), f)));
+}
+
 /** The persistent home where a vendor keeps its own login: grok-home, gemini-home. In the data folder, like codex-home. */
 export function loginHomeDir(dataDir: string, vendor: LoginHomeVendor): string {
   return path.join(dataDir, `${vendor}-home`);

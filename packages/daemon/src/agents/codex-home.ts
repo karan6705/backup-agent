@@ -93,6 +93,6 @@ function run(bin: string, args: string[], timeout: number): Promise<string> {
 
 /**
  * The same protections for any app-owned login home: grok's GROK_HOME
- * (auth.json) and gemini's GEMINI_CLI_HOME (.gemini/oauth_creds.json).
+ * (auth.json) and gemini's GEMINI_CLI_HOME (.gemini/gemini-credentials.json).
  */
 export const secureLoginHome = secureCodexHome;

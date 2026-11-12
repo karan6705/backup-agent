@@ -31,7 +31,7 @@ import { startClaudeAgent } from './agents/claude.js';
 import { startCodexAgent } from './agents/codex.js';
 import type { LaunchedAgent } from './agents/launch.js';
 import { COORDINATOR } from './coordinator/actor.js';
-import { codexHomeDir, defaultDataDir, loginHomeDir, startDaemon, type Daemon, type DaemonOptions } from './daemon.js';
+import { codexHomeDir, defaultDataDir, hasLogin, loginHomeDir, startDaemon, type Daemon, type DaemonOptions } from './daemon.js';
 import { ApiKeys, osKeychain } from './keychain.js';
 import { createCliNotifier, createCliPrompt, terminalSafe } from './policy/cli-prompt.js';
 import { createGit, gitOk } from './worktrees/git.js';
@@ -59,6 +59,8 @@ export interface DemoOptions {
   keep?: boolean;
   /** How long each step may take. Default 10 minutes. */
   stepTimeoutMs?: number;
+  /** Write the room's events (already scrubbed by the store) to this file, for review. */
+  dump?: string;
   /** Tests: daemon options (secrets, logger). */
   daemon?: Partial<DaemonOptions>;
 }
@@ -155,7 +157,7 @@ export function realLauncher(tester: AcpVendor): DemoLauncher {
       return startCodexAgent(daemon, { ...base, auth: signedIn ? 'subscription' : 'apiKey', ...(keys ? { keys } : {}) });
     }
     const key = tester === 'grok' ? 'xai' : tester === 'opencode' ? 'openai' : 'google';
-    const login = (tester === 'grok' || tester === 'gemini') && fs.existsSync(path.join(loginHomeDir(dataDir, tester), tester === 'grok' ? 'auth.json' : '.gemini/oauth_creds.json'));
+    const login = (tester === 'grok' || tester === 'gemini') && hasLogin(dataDir, tester);
     if (!hasKey(key) && !login) {
       throw new Error(`${tester} needs a key (keys set ${key})${tester === 'grok' || tester === 'gemini' ? ` or a login (agent-login ${tester})` : ''}`);
     }
@@ -254,6 +256,18 @@ export async function runDemo(options: DemoOptions): Promise<number> {
       const what = [p.action, p.agent ?? p.from, p.to, p.tool, p.outcome, p.rule_id].filter((x) => typeof x === 'string').join(' ');
       say(`  ${String(e.seq).padStart(4)} ${e.type.padEnd(12)} ${e.origin.padEnd(10)} ${terminalSafe(what, 120)}`);
     }
+    // Turns and cost per agent, from the agents' own turn events. Subscription turns report no cost.
+    say('\nTurns and reported cost:');
+    for (const role of ['docs', 'code', 'tests'] as const) {
+      const agent = plan[role].agent;
+      const turns = daemon.store.events(roomId).filter((e) => e.type === 'agent' && e.payload.action === 'turn_completed' && e.payload.agent === agent);
+      const cost = turns.reduce((sum, e) => sum + Number((e.payload as { usage?: { cost_usd?: number } }).usage?.cost_usd ?? 0), 0);
+      say(`  ${agent.padEnd(9)} ${String(turns.length).padStart(2)} turns  ${cost > 0 ? `$${cost.toFixed(4)}` : 'no cost reported'}`);
+    }
+    if (options.dump) {
+      fs.writeFileSync(options.dump, JSON.stringify(daemon.store.events(roomId), null, 2), { mode: 0o600 });
+      say(`Events written to ${options.dump}`);
+    }
     const chain = daemon.store.verifyChain();
     say(`\nHash chain: ${chain.ok ? 'verified' : 'BROKEN'}`);
     const before = daemon.store.snapshotProjections();
@@ -284,5 +298,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.stderr.write('--tester must be grok, gemini, agy or opencode\n');
     process.exit(2);
   }
-  process.exitCode = await runDemo({ input: process.stdin, output: process.stdout, tester, keep: process.argv.includes('--keep') });
+  const dump = arg('--dump');
+  process.exitCode = await runDemo({ input: process.stdin, output: process.stdout, tester, keep: process.argv.includes('--keep'), ...(dump ? { dump } : {}) });
 }
