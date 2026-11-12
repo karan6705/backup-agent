@@ -6,29 +6,19 @@
  * database bytes, log lines, the daemon's data folder, and the worktrees.
  *
  * In a worktree it skips folders a package manager installs (an approved
- * `npm install zod` brings zod's own JWT-shaped test fixtures). Every other
- * file in the worktree, so every file an agent wrote, is still scanned.
+ * `npm install zod` brings zod's own JWT-shaped test fixtures). The policy
+ * denies agents' file-tool writes into those folders (DEPENDENCY_DIRS, the
+ * same list), so every file an agent wrote is still scanned.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Daemon } from '../daemon.js';
 import { databaseFiles } from '../store/db.js';
+import { DEPENDENCY_DIRS } from '../policy/paths.js';
 import { OTHER_ROOM, ROOM } from './fixtures.js';
 
 /** JWTs (ChatGPT access and id tokens), the OAuth field names, and refresh tokens. */
 export const TOKEN_SHAPES = [/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./, /"(access|refresh|id)_token"/, /\brt_[A-Za-z0-9_-]{20,}/];
-
-/** Folders package managers fill with third-party code. Skipped in worktrees only, at any depth. */
-export const DEPENDENCY_DIRS: ReadonlySet<string> = new Set([
-  'node_modules',
-  'bower_components',
-  'jspm_packages',
-  '.pnpm-store',
-  '.yarn',
-  '.venv',
-  'venv',
-  '__pypackages__',
-]);
 
 /** Every regular file under `dir`, not following links, leaving out folders named in `skip`. */
 export function filesUnder(dir: string, skip: ReadonlySet<string> = new Set()): string[] {

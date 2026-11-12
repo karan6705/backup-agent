@@ -150,6 +150,28 @@ export function isCredentialPath(real: string, home: string): boolean {
 }
 
 /**
+ * Folders package managers fill with third-party code. Agents' file tools
+ * never write here (only package-manager commands do), so anything an agent
+ * wrote is outside them; the live tests' leak scan relies on that and skips
+ * these folders in worktrees.
+ */
+export const DEPENDENCY_DIRS: ReadonlySet<string> = new Set([
+  'node_modules',
+  'bower_components',
+  'jspm_packages',
+  '.pnpm-store',
+  '.yarn',
+  '.venv',
+  'venv',
+  '__pypackages__',
+]);
+
+/** A path (relative to the worktree, `/`-separated) inside a dependency folder, at any depth. Letter case is ignored. */
+export function isDependencyPath(relative: string): boolean {
+  return relative.split('/').some((s) => DEPENDENCY_DIRS.has(s.toLowerCase()));
+}
+
+/**
  * Settings and config of the agent CLIs themselves. An agent that could write
  * these could switch off its own hooks, add MCP servers, or loosen its own
  * permissions, so writes are always denied: inside the worktree (where a

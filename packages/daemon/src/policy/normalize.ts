@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import { canonicalJson, type ActionClass, type ToolAction } from '@agent-rooms/protocol';
 import type { LeaseManager } from '../worktrees/leases.js';
 import { analyzeCommand, DANGEROUS_FLAGS, type CommandAnalysis } from './commands.js';
-import { isAgentConfigPath, isAgentInstructionPath, isCredentialPath, isSecretFile, resolvePath } from './paths.js';
+import { isAgentConfigPath, isAgentInstructionPath, isCredentialPath, isDependencyPath, isSecretFile, resolvePath } from './paths.js';
 import type { Category, Policy, Trust } from './rules.js';
 
 export interface PolicyContext {
@@ -169,6 +169,11 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
       if (write && isAgentInstructionPath(v.real, worktree)) {
         return result('forbidden', 'agents never write instruction files (CLAUDE.md, AGENTS.md and the like)', {
           guard: 'agent-instructions',
+        });
+      }
+      if (write && v.inside && v.relative !== undefined && isDependencyPath(v.relative)) {
+        return result('forbidden', 'agents never write into installed dependencies (node_modules, .venv and the like); package managers do', {
+          guard: 'dependency-folder',
         });
       }
       if (isCredentialPath(v.real, env.home)) return result('dangerous', 'a credential file', { actionClass: 'secret' });

@@ -153,6 +153,47 @@ describe('writes and leases', () => {
     expect(await run(h, { kind: 'file_write', path: 'docs/claude-notes.md' })).toMatchObject({ outcome: 'allow' });
   });
 
+  it.each([
+    'node_modules/zod/index.js',
+    'packages/api/node_modules/dep/index.js',
+    'Node_Modules/x.js',
+    'bower_components/a/b.js',
+    'jspm_packages/x.js',
+    '.pnpm-store/v3/x',
+    '.yarn/cache/x.zip',
+    '.venv/lib/python3.12/site-packages/x.py',
+    'venv/bin/activate',
+    '__pypackages__/3.12/lib/x.py',
+  ])('denies a file-tool write into the dependency folder %s, even inside a write lease', async (p) => {
+    const { prompt, cards } = scripted({ granted: true });
+    const h = harness({ prompt });
+    h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['**'], mode: 'write' });
+    expect(await run(h, { kind: 'file_write', path: p })).toMatchObject({ outcome: 'deny' });
+    expect(cards).toEqual([]);
+    expect(h.store.events(ROOM).at(-1)).toMatchObject({ type: 'decision', payload: { rule_id: 'dependency-folder' } });
+  });
+
+  it('denies a symlink into a dependency folder and a write that reaches one through a symlink', async () => {
+    const h = harness();
+    h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['**'], mode: 'write' });
+    fs.mkdirSync(path.join(h.worktree, 'node_modules', 'zod'), { recursive: true });
+    fs.symlinkSync(path.join(h.worktree, 'node_modules', 'zod'), path.join(h.worktree, 'z'));
+    const lastRule = () => h.store.events(ROOM).at(-1);
+    expect(await run(h, { kind: 'file_write', path: 'z/index.js' })).toMatchObject({ outcome: 'deny' });
+    expect(lastRule()).toMatchObject({ type: 'decision', payload: { rule_id: 'dependency-folder' } });
+    expect(await run(h, { kind: 'symlink', path: 'node_modules/evil', target: '../src' })).toMatchObject({ outcome: 'deny' });
+    expect(lastRule()).toMatchObject({ type: 'decision', payload: { rule_id: 'dependency-folder' } });
+  });
+
+  it('still lets an agent read installed dependencies and write files whose names only resemble them', async () => {
+    const h = harness();
+    h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['**'], mode: 'write' });
+    expect(await run(h, { kind: 'file_read', path: 'node_modules/zod/package.json' })).toMatchObject({ outcome: 'allow' });
+    for (const p of ['src/node_modules.ts', 'docs/node_modules_notes/a.md', 'venvs.md', 'package.json']) {
+      expect(await run(h, { kind: 'file_write', path: p })).toMatchObject({ outcome: 'allow' });
+    }
+  });
+
   it('needs a typed confirmation for a shell command that writes an instruction file', async () => {
     const h = harness();
     void run(h, { kind: 'command', command: 'cp notes.md AGENTS.md' });
