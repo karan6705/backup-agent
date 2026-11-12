@@ -210,6 +210,20 @@ that will fail or must be un-skipped when it is done.
   and the installer's Seatbelt profile allows only that loopback port). The
   general per-agent proxy is still this item.
 
+## Phase 1: dependent tasks see their dependency's work
+
+- **What:** when a task depends on another, the dispatcher creates (or
+  rebases) the dependent agent's worktree from the integration branch after
+  the dependency is merged, so agents see each other's work in their own
+  worktree and never read another agent's worktree (which every sandbox
+  denies). Until then the demo's tester prompt carries the function's
+  signature instead (a stopgap).
+- **Why:** in the 2026-11-12 demo run agy, writing the test, tried to read
+  src/todo.js, which existed only in Codex's worktree, and stopped.
+- **Done when:** the demo's tester step works with the dependency's code in
+  its worktree and no signature in its prompt.
+- **Added:** 2026-11-12.
+
 ## Package installs: other package managers
 
 - **What:** `request_install` supports npm only. pnpm, yarn, bun, pip/uv,
@@ -241,8 +255,9 @@ that will fail or must be un-skipped when it is done.
 - **Codex** turn usage comes from `thread/tokenUsage/updated` totals; the
   shape is from the generated protocol, not yet seen in a live turn, and a
   notification that arrives after `turn/completed` would count toward the
-  next turn. **ACP agents** report no usage (ACP v1 has none in
-  `session/prompt`), so their turns record 0 tokens.
+  next turn. **ACP agents:** agy sends per-turn usage on `session/prompt`
+  (verified, recorded); grok, OpenCode and Gemini are unverified until a
+  model turn, and record 0 tokens if they send none.
 - **Added:** 2026-11-12.
 
 ## ACP agents: open items (step 9)

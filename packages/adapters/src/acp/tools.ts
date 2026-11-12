@@ -9,7 +9,10 @@
  * action to the policy engine, never to decide anything by itself.
  *
  * Mapping, conservative by design (anything we cannot read asks the human):
- * - execute: the command from rawInput (command, cmd or argv), else other_tool.
+ * - execute: the command from rawInput (command, cmd, commandLine, script or
+ *   argv; field names match in any letter case: agy 1.5.6 sends CommandLine).
+ *   A command we cannot read is an unreadable_command, which always needs a
+ *   typed confirmation, never a plain yes.
  * - edit, delete, move: one file_write per path (locations, rawInput paths).
  * - read, search: one file_read per path; a search with no path is a worktree
  *   read only with a pattern and no query or url (a web search asks).
@@ -75,27 +78,48 @@ function pathsOf(call: AcpToolCall): string[] {
     if (p) out.push(p);
   }
   const raw = record(call.rawInput);
-  for (const key of ['path', 'file_path', 'filePath', 'filepath', 'absolute_path', 'target', 'destination', 'source', 'old_path', 'new_path', 'dir_path']) {
-    const p = str(raw[key]);
+  for (const v of fields(raw, ['path', 'file_path', 'filePath', 'absolute_path', 'absolutePath', 'target', 'targetFile', 'target_file', 'destination', 'source', 'old_path', 'new_path', 'dir_path', 'directoryPath'])) {
+    const p = str(v);
     if (p) out.push(p);
   }
-  for (const key of ['paths', 'files', 'file_paths']) {
-    const list = raw[key];
+  for (const list of fields(raw, ['paths', 'files', 'file_paths', 'filePaths'])) {
     if (Array.isArray(list)) for (const p of list) if (str(p)) out.push(p as string);
   }
   return [...new Set(out)].slice(0, MAX_PATHS);
 }
 
+/**
+ * The values of the fields with these names, in any letter case. Vendors
+ * differ (agy: CommandLine); an agent cannot hide a field by its case.
+ */
+function fields(raw: Record<string, unknown>, names: string[]): unknown[] {
+  const wanted = new Set(names.map((n) => n.toLowerCase()));
+  return Object.entries(raw)
+    .filter(([k]) => wanted.has(k.toLowerCase()))
+    .map(([, v]) => v);
+}
+
+const isArgv = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 256 && v.every((x) => typeof x === 'string' && x.length <= 65_536);
+
+/**
+ * The command a shell call runs, or undefined when it cannot be read: no
+ * command field, a value of another shape, or two command fields that
+ * disagree (`command` and `Command` with different values).
+ */
 function commandOf(call: AcpToolCall): string | string[] | undefined {
   const raw = record(call.rawInput);
-  for (const key of ['command', 'cmd', 'commandLine', 'script']) {
-    const v = raw[key];
-    if (str(v)) return v as string;
-    if (Array.isArray(v) && v.length > 0 && v.length <= 256 && v.every((x) => typeof x === 'string' && x.length <= 65_536)) return v as string[];
-  }
-  const argv = raw.argv;
-  if (Array.isArray(argv) && argv.length > 0 && argv.length <= 256 && argv.every((x) => typeof x === 'string')) return argv as string[];
-  return undefined;
+  const found = fields(raw, ['command', 'cmd', 'commandLine', 'command_line', 'script', 'argv']);
+  if (found.length === 0) return undefined;
+  const commands = found.map((v) => (str(v) ? v : isArgv(v) ? v : undefined));
+  if (commands.some((c) => c === undefined)) return undefined;
+  const first = JSON.stringify(commands[0]);
+  return commands.every((c) => JSON.stringify(c) === first) ? (commands[0] as string | string[]) : undefined;
+}
+
+/** The working folder a shell call names (cwd, Cwd, working_directory), if exactly one. */
+function cwdOf(call: AcpToolCall): string | undefined {
+  const found = fields(record(call.rawInput), ['cwd', 'workdir', 'working_directory', 'workingDirectory', 'dir_path']).filter((v) => str(v)) as string[];
+  return new Set(found).size === 1 ? found[0] : undefined;
 }
 
 /** The board tool this call is, if the vendor says so plainly. */
@@ -125,8 +149,11 @@ export function acpToolActions(call: AcpToolCall, cwd: string): ToolAction[] {
 
   switch (call.kind) {
     case 'execute': {
+      // Fail strict: a shell call whose command we cannot read needs a typed confirmation.
       const command = commandOf(call);
-      return command ? [{ kind: 'command', command, cwd }] : [{ kind: 'other_tool', tool: `shell: ${label}` }];
+      if (!command) return [{ kind: 'unreadable_command', tool: `shell: ${label}` }];
+      const named = cwdOf(call);
+      return [{ kind: 'command', command, cwd: named ?? cwd }];
     }
     case 'edit':
     case 'delete':

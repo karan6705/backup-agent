@@ -41,6 +41,8 @@ export const ToolAction = z.discriminatedUnion('kind', [
     /** sha256 of package.json `scripts`: part of the key, so a room grant never covers a changed scripts section. */
     scriptsState: z.string().regex(/^[0-9a-f]{64}$|^none$/).optional(),
   }),
+  /** A shell call whose command could not be read. Always a typed confirmation, never a plain yes. */
+  z.strictObject({ kind: z.literal('unreadable_command'), tool: Text }),
   /** A tool the adapter does not know. Never allowed automatically. */
   z.strictObject({ kind: z.literal('other_tool'), tool: Text }),
 ]);

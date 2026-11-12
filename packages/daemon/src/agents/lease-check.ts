@@ -47,6 +47,7 @@ export class LeaseCheck {
 
   private async run(causalChain: string[]): Promise<string[]> {
     const { daemon, target: t } = this;
+    if (!daemon.store.isOpen) return [];
     let changed: string[] | undefined;
     try {
       changed = await daemon.worktrees.changedPaths(t.roomId, t.worktree);

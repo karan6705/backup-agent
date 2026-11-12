@@ -105,15 +105,21 @@ export class InstallService {
     return hash !== undefined && hash === sha(read(path.join(worktree, relative)));
   }
 
-  /** Start an install; the board has already answered the agent. Never throws. */
-  request(req: InstallRequest): Promise<InstallOutcome> {
-    return this.run(req).then(
-      (outcome) => outcome,
-      (err: unknown) => ({ ok: false, message: `The install failed: ${(err as Error).message}` }),
-    ).then((outcome) => {
+  /** Start an install; the board has already answered the agent. Never rejects, even if the daemon stops meanwhile. */
+  async request(req: InstallRequest): Promise<InstallOutcome> {
+    let outcome: InstallOutcome;
+    try {
+      outcome = await this.run(req);
+    } catch (err) {
+      outcome = { ok: false, message: `The install failed: ${(err as Error).message}` };
+    }
+    if (!this.deps.store.isOpen) return { ...outcome, ok: false };
+    try {
       this.deps.tell(req.roomId, req.agent, outcome.message, req.causalChain);
-      return outcome;
-    });
+    } catch (err) {
+      this.deps.logger.warn('could not tell the agent the install result', { agent: req.agent, error: (err as Error).message });
+    }
+    return outcome;
   }
 
   private async run(req: InstallRequest): Promise<InstallOutcome> {
@@ -234,6 +240,7 @@ export class InstallService {
   }
 
   private record(req: InstallRequest, action: 'install_completed' | 'install_failed', o: { scriptsRan: boolean; version?: string; packageScripts?: Record<string, string>; error?: string }): void {
+    if (!this.deps.store.isOpen) return;
     this.deps.store.append({
       room_id: req.roomId,
       type: 'agent',

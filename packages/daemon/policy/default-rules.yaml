@@ -30,6 +30,13 @@ commands:
     - [git, status]
     - [git, diff]
     - [git, log]
+    # File readers, as the file-read tools: real paths inside the worktree only (a
+    # secret file such as .env still asks), and only options that change what is
+    # printed (built in: tail -f, wc --files0-from and anything unlisted ask).
+    - [cat]
+    - [head]
+    - [tail]
+    - [wc]
   # They run code the agent wrote, so they count as read-only only while that
   # agent's vendor sandbox is on. Otherwise they are asked about.
   test_runners:

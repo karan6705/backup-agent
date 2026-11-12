@@ -177,7 +177,9 @@ export async function launchAgent<A extends AgentAdapter>(
       : { allow: false, reason: result.reason };
   });
 
+  // After the daemon stops, a late vendor event (a process exit, a turn ending) has nowhere to go and is dropped.
   const record = (payload: Record<string, unknown>) =>
+    daemon.store.isOpen &&
     daemon.store.append({
       room_id: spec.roomId,
       type: 'agent',

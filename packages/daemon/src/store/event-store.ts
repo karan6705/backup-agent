@@ -121,6 +121,11 @@ export class EventStore {
     return store;
   }
 
+  /** False once close() ran: the daemon has stopped. */
+  get isOpen(): boolean {
+    return this.db.open;
+  }
+
   close(): void {
     if (this.db.open) this.db.close();
   }

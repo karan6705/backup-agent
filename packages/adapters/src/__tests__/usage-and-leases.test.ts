@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { claudeUsage } from '../claude/adapter.js';
 import { codexTurnUsage } from '../codex/adapter.js';
+import { acpUsage } from '../acp/adapter.js';
 import { codexSessionOverrides, leaseWriteEntries } from '../codex/launch.js';
 
 describe('token usage', () => {
@@ -17,6 +18,16 @@ describe('token usage', () => {
     expect(claudeUsage({ output_tokens: 3 })).toEqual({ input: 0, output: 3, cachedInput: 0 });
     expect(claudeUsage(undefined)).toBeUndefined();
     expect(claudeUsage({ input_tokens: -1, output_tokens: 'x' })).toEqual({ input: 0, output: 0, cachedInput: 0 });
+  });
+
+  it("reads agy's per-turn session/prompt usage (the shape agy 1.5.6 sent, 2026-11-12)", () => {
+    expect(acpUsage({ inputTokens: 2091, outputTokens: 54, cachedReadTokens: 6706, cachedWriteTokens: 0, thoughtTokens: 53, totalTokens: 8851 })).toEqual({
+      input: 8797,
+      output: 54,
+      cachedInput: 6706,
+    });
+    expect(acpUsage(null)).toBeUndefined();
+    expect(acpUsage({ stopReason: 'end_turn' })).toBeUndefined();
   });
 
   it("turns Codex's thread totals into one turn's tokens", () => {

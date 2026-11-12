@@ -182,7 +182,8 @@
       "--no-leader": "set: the leader can relaunch onto an updated binary",
       "sandbox": "our profile denies writes to ~/.grok, where the binary lives (~/.grok/downloads), so it cannot replace itself mid-session",
       "daemon check": "the adapter records the binary's real path, size, mtime, ctime and inode at launch and refuses a turn if they change"
-    }
+    },
+    "tokenUsage": "unverified: the ACP adapter records session/prompt usage when a vendor sends it (ACP's experimental field); no model turn seen yet"
   },
   "opencode": {
     "version": "1.19.5",
@@ -223,7 +224,8 @@
     },
     "webTools": {
       "permission websearch: deny, webfetch: deny": "verified (debug agent build): both tools are removed from the agent; tools: {x: false} does NOT remove them"
-    }
+    },
+    "tokenUsage": "unverified: the ACP adapter records session/prompt usage when a vendor sends it (ACP's experimental field); no model turn seen yet"
   },
   "gemini": {
     "version": "0.68.0",
@@ -271,7 +273,8 @@
     "webTools": {
       "policy engine (user tier, GEMINI_CLI_HOME/.gemini/policies/agent-rooms.toml): deny google_web_search and web_fetch": "verified on 0.68.0 by capturing the request a placeholder-key prompt sent to a local listener (no model turn): 15 tools offered without it, 13 with it, both web tools gone. Replaces the deprecated tools.exclude (same effect today, removed in 1.0). Workspace-tier policies are disabled in 0.68.0; other files in our policy folder are removed at launch.",
       "technique": "to see what Gemini offers the model, point GOOGLE_GEMINI_BASE_URL at a local HTTP listener and send one prompt with a placeholder key: the request body lists the tools (functionDeclarations); nothing reaches Google"
-    }
+    },
+    "tokenUsage": "unverified: the ACP adapter records session/prompt usage when a vendor sends it (ACP's experimental field); no model turn seen yet"
   },
   "agy": {
     "version": "1.5.6",
@@ -310,7 +313,9 @@
     },
     "webTools": {
       "switch": "none found: search_web, read_url_content and the browser have no setting we could write; the Internet Access Policy lives in agy's own state (a field written into jetski_state.pbtxt was dropped). Unverified whether they ask; the model-turn live test asserts every web-looking call reached the policy engine. docs/TODO.md."
-    }
+    },
+    "tokenUsage": "verified 2026-11-12 (raw ACP, two turns, API key): session/prompt returns usage per turn {inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens}; inputTokens leaves out cache reads (turn 2: 2091 + 6706 cached); outputTokens includes thought tokens. No usage_update session update was sent. Recorded as input = inputTokens + cachedReadTokens + cachedWriteTokens",
+    "shellRequest": "seen in the 2026-11-12 demo run: session/request_permission toolCall {kind: execute, name: run_command, title: <command>, rawInput: {CommandLine, IsDaemon, WaitMsBeforeAsync, toolSummary}}, options allow_once and reject_once. CommandLine is read as the command (field names match in any case); an execute call whose command cannot be read needs a typed confirmation"
   },
   "$keys": {
     "google": "keychain accepts AIza... (older) and AQ.<letters, digits, - and _> (newer Google AI Studio format, 2026-11)"

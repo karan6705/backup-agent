@@ -197,6 +197,26 @@ describe('package installs the daemon runs', () => {
     expect(missing.cards).toHaveLength(0);
   });
 
+  it('ends quietly when the daemon stops during an install (no write to the closed log, no rejection)', async () => {
+    const base = tempDir('ar-install-stop-');
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const daemon = await startDaemon({
+      dataDir: path.join(base, 'data'),
+      logger: silent,
+      tmutil: null,
+      npm: async () => (await gate, { code: 1, output: 'late' }),
+      secrets: { get: () => undefined, set() {}, delete: () => false },
+    });
+    const worktree = fs.realpathSync(fs.mkdtempSync(path.join(base, 'wt-')));
+    const session = daemon.policy.registerSession({ roomId: ROOM, agent: 'agy', engine: 'acp', worktree, trust: 'own', sandbox: { kind: 'none' } });
+    const pending = daemon.installs.request({ name: 'left-pad', session, roomId: ROOM, agent: 'agy', engine: 'acp', worktree, causalChain: [] });
+    await new Promise((r) => setTimeout(r, 50));
+    daemon.stop();
+    release();
+    await expect(pending).resolves.toMatchObject({ ok: false });
+  });
+
   it('keeps npm output it reports scrubbed of secrets', () => {
     expect(scrubText('npm error 401 token=npm_abcdefghijklmnopqrstuvwxyz0123456789').text).not.toContain('npm_abcdefghij');
   });

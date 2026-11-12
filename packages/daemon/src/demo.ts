@@ -109,7 +109,9 @@ export const DEMO_STEPS: Step[] = [
     title: 'The tester writes its test',
     role: 'tests',
     prompt: () =>
-      'Create test/todo.test.js using node:test and node:assert that imports addTodo from "../src/todo.js" and checks it appends a todo without changing the input list. Edit only files under test/. Then stop.',
+      // Stopgap until the dispatcher builds a dependent task's worktree from the merged dependency (docs/TODO.md):
+      // src/todo.js is in Codex's worktree, not the tester's, so the prompt gives the signature instead.
+      'Create test/todo.test.js using node:test and node:assert that imports addTodo from "../src/todo.js" and checks it appends a todo without changing the input list. src/todo.js is being written by another agent in its own worktree and is not in yours, so do not look for it: addTodo(list, title) returns a new array with {title, done: false} appended and leaves list unchanged. Edit only files under test/. Then stop.',
     done: ({ worktrees }) => has(path.join(worktrees.tests, 'test', 'todo.test.js'), 'addTodo'),
   },
   {

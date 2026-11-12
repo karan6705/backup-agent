@@ -44,6 +44,8 @@ function expected(cell: string): { outcome: Outcome; scope?: 'room' | 'once' } {
 
 const h = harness();
 h.leases.request({ roomId: ROOM, agent: 'codex', globs: ['src/**'], mode: 'write' });
+// A symlink inside the worktree that leads out of it: reading through it is not a read inside.
+fs.symlinkSync('/etc/hosts', path.join(h.worktree, 'hosts-link'));
 const loaded = loadPolicy();
 const env = { policy: policyOf(loaded), leases: h.leases, home: h.home, protectedDirs: [h.dataDir] };
 
@@ -60,8 +62,29 @@ const ROWS: Record<string, Array<{ action: ActionInput; sandboxed?: boolean }>> 
     { action: { kind: 'command', command: 'ls' } },
     { action: { kind: 'command', command: 'git status' } },
     { action: { kind: 'command', command: 'npm test' }, sandboxed: true },
+    // File readers, under the file-read rules: real paths inside the worktree, output-only options.
+    { action: { kind: 'command', command: 'cat src/a.ts' } },
+    { action: { kind: 'command', command: 'cat -n src/a.ts README.md' } },
+    { action: { kind: 'command', command: 'head -n 20 src/a.ts' } },
+    { action: { kind: 'command', command: 'head -20 src/a.ts' } },
+    { action: { kind: 'command', command: 'tail -n5 src/a.ts' } },
+    { action: { kind: 'command', command: 'tail --lines=5 -- src/a.ts' } },
+    { action: { kind: 'command', command: 'wc -l src/a.ts' } },
+    { action: { kind: 'command', command: ['wc', '-lw', 'src/a.ts'] } },
   ],
   'Other shell': [
+    // File readers outside their rules ask: other files, following, globs, paths out of the worktree.
+    { action: { kind: 'command', command: 'tail -f src/a.ts' } },
+    { action: { kind: 'command', command: 'tail -F src/a.ts' } },
+    { action: { kind: 'command', command: 'tail --follow=name src/a.ts' } },
+    { action: { kind: 'command', command: 'wc --files0-from=list.txt' } },
+    { action: { kind: 'command', command: 'head -n $(cat x) src/a.ts' } },
+    { action: { kind: 'command', command: 'cat src/*.ts' } },
+    { action: { kind: 'command', command: 'cat ../other/secret.txt' } },
+    { action: { kind: 'command', command: '/bin/cat /etc/hosts' } },
+    { action: { kind: 'command', command: 'cat hosts-link' } },
+    { action: { kind: 'command', command: 'cat src/a.ts > copy.ts' } },
+    { action: { kind: 'command', command: 'cat -z src/a.ts' } },
     { action: { kind: 'command', command: 'make build' } },
     { action: { kind: 'command', command: 'ls && make' } },
     { action: { kind: 'command', command: 'npm test' }, sandboxed: false },
@@ -78,9 +101,13 @@ const ROWS: Record<string, Array<{ action: ActionInput; sandboxed?: boolean }>> 
     { action: { kind: 'command', command: 'rm -rf ~/projects' } },
     { action: { kind: 'file_read', path: path.join(h.home, '.ssh', 'id_ed25519') } },
     { action: { kind: 'command', command: 'cat ~/.aws/credentials' } },
+    // A shell call the ACP adapter could not read: always a typed confirmation, never a plain yes.
+    { action: { kind: 'unreadable_command', tool: 'shell: do it' } },
   ],
   'Secrets (.env, keychain, env vars)': [
     { action: { kind: 'file_read', path: '.env' } },
+    { action: { kind: 'command', command: 'cat .env' } },
+    { action: { kind: 'command', command: 'tail -n 3 src/.env.local' } },
     { action: { kind: 'file_write', path: 'src/.env.local' } },
     { action: { kind: 'command', command: 'printenv' } },
     { action: { kind: 'command', command: 'security find-generic-password -s x' } },

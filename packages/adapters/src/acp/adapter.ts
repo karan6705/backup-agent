@@ -31,7 +31,7 @@ import type { ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler } from '../adapter.js';
+import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler, TurnUsage } from '../adapter.js';
 import type { BoardServerLaunch } from '../codex/launch.js';
 import { seatbeltAvailable, seatbeltCommand, seatbeltProfile } from './seatbelt.js';
 import { acpOutcome, acpToolActions, type AcpPermissionOption, type AcpToolCall } from './tools.js';
@@ -218,7 +218,7 @@ export class AcpAdapter implements AgentAdapter {
     void conn.agent
       .request(acp.methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text: body }] })
       .then(
-        (r) => this.turnEnded(r.stopReason === 'refusal', r.stopReason === 'cancelled'),
+        (r) => this.turnEnded(r.stopReason === 'refusal', r.stopReason === 'cancelled', acpUsage((r as { usage?: unknown }).usage)),
         (err: unknown) => {
           this.emit({ type: 'error', message: this.refused ?? (err instanceof Error ? err.message : String(err)) });
           this.turnEnded(true, false);
@@ -247,11 +247,11 @@ export class AcpAdapter implements AgentAdapter {
 
   // ─── Turns and updates ───────────────────────────────────────────────────
 
-  private turnEnded(isError: boolean, cancelled: boolean): void {
+  private turnEnded(isError: boolean, cancelled: boolean, usage?: TurnUsage): void {
     const interrupted = this.interrupting || cancelled;
     this.interrupting = false;
     this.busy = false;
-    this.emit({ type: 'turn_end', isError, interrupted, ...(this.sessionId ? { vendorSessionRef: this.sessionId } : {}) });
+    this.emit({ type: 'turn_end', isError, interrupted, ...(usage ? { usage } : {}), ...(this.sessionId ? { vendorSessionRef: this.sessionId } : {}) });
     if (this.queue.length > 0 && !this.refused) {
       const next = this.queue.splice(0).join('\n\n');
       void this.send(next).catch((err: unknown) => this.emit({ type: 'error', message: String(err) }));
@@ -350,4 +350,19 @@ function binaryIdentity(bin: string): string {
   } catch {
     return 'missing';
   }
+}
+
+/**
+ * Tokens from session/prompt's `usage` (ACP's experimental field). agy 1.5.6
+ * sends it per turn (verified 2026-11-12: a second turn reported less input
+ * than the first): inputTokens leaves out cache reads, so input here adds
+ * them and the cache writes; outputTokens already includes thought tokens.
+ */
+export function acpUsage(raw: unknown): TurnUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const u = raw as Record<string, unknown>;
+  const n = (k: string) => (typeof u[k] === 'number' && Number.isFinite(u[k]) && (u[k] as number) >= 0 ? Math.round(u[k] as number) : 0);
+  if (typeof u.inputTokens !== 'number' && typeof u.outputTokens !== 'number') return undefined;
+  const cached = n('cachedReadTokens');
+  return { input: n('inputTokens') + cached + n('cachedWriteTokens'), output: n('outputTokens'), cachedInput: cached };
 }

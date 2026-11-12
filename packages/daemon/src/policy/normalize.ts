@@ -239,6 +239,15 @@ function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): U
       return finish({ category: 'merge', reason: 'merge to the integration branch', actionClass: 'merge', subject: { branch: action.branch }, display: `merge ${action.branch}`, cwd: worktree });
     case 'push':
       return finish({ category: 'push', reason: 'push, deploy or open a PR', actionClass: 'push', subject: { target: action.target }, display: action.target, cwd: worktree });
+    case 'unreadable_command':
+      return finish({
+        category: 'dangerous',
+        reason: 'a shell command the adapter could not read; it needs a typed confirmation',
+        actionClass: 'shell',
+        subject: { tool: action.tool },
+        display: action.tool,
+        cwd: worktree,
+      });
     case 'other_tool':
       return finish({
         category: 'other_shell',

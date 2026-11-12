@@ -341,11 +341,64 @@ export function analyzeCommand(
               : inList(words, lists.readOnly)
                 ? 'read_only'
                 : 'other';
-    if (KIND_RANK[k] > KIND_RANK[kind]) kind = k;
+    // File readers count as read-only only with options that just change the output (built in, whatever the rules file says).
+    const kk: CommandKind = k === 'read_only' && FILE_READERS[name] && !fileReaderOptionsOk(name, words) ? 'other' : k;
+    if (KIND_RANK[kk] > KIND_RANK[kind]) kind = kk;
   }
   if (commands.length === 0) flags.add('unparseable');
 
   // Any flag but `symlink` (which `ln -s` alone sets) means more than one plain command.
   const simple = segments.length === 1 && commands.length === 1 && [...flags].every((f) => f === 'symlink');
   return { simple, ...(simple ? { argv: commands[0]! } : {}), commands, flags, kind };
+}
+
+/**
+ * cat, head, tail and wc: the options that only change what is printed
+ * (BSD and GNU spellings). Anything else (tail -f/-F/--follow, which keep
+ * reading; wc --files0-from, which reads file names from another file; any
+ * option we do not list) makes the command ask.
+ */
+const COUNT = /^[+-]?\d{1,12}[kKmMbB]?$/;
+const FILE_READERS: Record<string, { short: string; shortWithValue: string; long: string[]; longWithValue: string[]; numeric: boolean }> = {
+  cat: { short: 'benstuvAET', shortWithValue: '', long: ['--number', '--number-nonblank', '--squeeze-blank', '--show-all', '--show-ends', '--show-tabs', '--show-nonprinting'], longWithValue: [], numeric: false },
+  head: { short: 'qv', shortWithValue: 'nc', long: ['--quiet', '--silent', '--verbose'], longWithValue: ['--lines', '--bytes'], numeric: true },
+  tail: { short: 'qvr', shortWithValue: 'nc', long: ['--quiet', '--silent', '--verbose'], longWithValue: ['--lines', '--bytes'], numeric: true },
+  wc: { short: 'lwcmL', shortWithValue: '', long: ['--lines', '--words', '--bytes', '--chars', '--max-line-length'], longWithValue: [], numeric: false },
+};
+
+export function fileReaderOptionsOk(name: string, words: string[]): boolean {
+  const spec = FILE_READERS[name];
+  if (!spec) return true;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === '--') return true;
+    if (!w.startsWith('-') || w === '-') continue;
+    if (w.startsWith('--')) {
+      const [opt, value] = w.includes('=') ? [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)] : [w, undefined];
+      if (spec.long.includes(opt!) && value === undefined) continue;
+      if (spec.longWithValue.includes(opt!)) {
+        const v = value ?? words[++i];
+        if (v !== undefined && COUNT.test(v)) continue;
+      }
+      return false;
+    }
+    if (spec.numeric && /^-\d{1,12}$/.test(w)) continue; // head -20
+    // A cluster like -nv or -n20: letters from the list, a value option last with its count attached or next.
+    const letters = w.slice(1);
+    let ok = true;
+    for (let j = 0; j < letters.length; j++) {
+      const c = letters[j]!;
+      if (spec.short.includes(c)) continue;
+      if (spec.shortWithValue.includes(c)) {
+        const rest = letters.slice(j + 1);
+        const v = rest !== '' ? rest : words[++i];
+        ok = v !== undefined && COUNT.test(v);
+        break;
+      }
+      ok = false;
+      break;
+    }
+    if (!ok) return false;
+  }
+  return true;
 }
