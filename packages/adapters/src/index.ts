@@ -45,6 +45,7 @@ export {
   PROJECT_CONFIG,
   acpEnv,
   GEMINI_API_BASE_URL,
+  GEMINI_POLICY_TOML,
   LOADS_WORKTREE_DOTENV,
   dotenvRedirects,
   geminiSettings,
@@ -58,3 +59,4 @@ export {
 } from './acp/vendors.js';
 export { VENDOR_TEAM_ID, checkVendorBinary, findOnPath, type VendorBinary } from './acp/binary.js';
 export { LAUNCH_FLAGS, VERIFIED_VERSIONS, cliVersion, gateVendorVersion, missingFlags, type VendorName, type VersionGate } from './vendor-version.js';
+export { checkAcpLogin, type LoginCheck } from './acp/login-check.js';

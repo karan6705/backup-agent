@@ -78,3 +78,49 @@ describe('the keys command', () => {
     expect(out()).not.toContain(KEY);
   });
 });
+
+describe('Google keys and reading a key without echo', () => {
+  const AIZA = 'AIza' + 'Sy' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7';
+  const AQ = 'AQ.' + 'Ab8RN6' + 'x'.repeat(20) + '-_' + 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6';
+
+  it('accepts both Google AI Studio formats and refuses others', () => {
+    const keys = new ApiKeys(osKeychain('agent-rooms-test-google'));
+    expect(() => keys.set('google', AIZA)).not.toThrow();
+    expect(() => keys.set('google', AQ)).not.toThrow();
+    for (const bad of ['AQ.short', 'AQ:' + 'x'.repeat(50), 'AQ.' + 'x'.repeat(40) + ' y', 'sk-' + 'x'.repeat(40)]) {
+      expect(() => keys.set('google', bad)).toThrow('does not look like');
+    }
+  });
+
+  it('turns echo off on a terminal: nothing typed is shown, Backspace edits, Enter ends', async () => {
+    const { readSecretLine } = await import('../cli/keys.js');
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, raw: [] as boolean[], setRawMode(on: boolean) { this.raw.push(on); return this; } });
+    const stdout = new PassThrough();
+    let shown = '';
+    stdout.on('data', (d: Buffer) => (shown += d.toString()));
+    const read = readSecretLine(stdin as unknown as NodeJS.ReadableStream, stdout, 'Key: ');
+    stdin.write(AQ.slice(0, 10));
+    stdin.write(`${AQ.slice(10)}Q\u007f`);
+    stdin.write('\r');
+    expect(await read).toBe(AQ);
+    expect(shown).toBe('Key: \n');
+    expect(stdin.raw).toEqual([true, false]);
+  });
+
+  it('cancels on Ctrl-C without storing anything', async () => {
+    const { readSecretLine } = await import('../cli/keys.js');
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return this; } });
+    const read = readSecretLine(stdin as unknown as NodeJS.ReadableStream, new PassThrough(), '');
+    stdin.write('AQ.abc\u0003');
+    expect(await read).toBe('');
+  });
+
+  it('never repeats the key in an error, even one from the keyring', async () => {
+    const throwing = { get: () => undefined, delete: () => false, set: (_n: string, v: string) => { throw new Error(`keyring refused ${v}`); } };
+    const streams = io(`${AQ}\n`);
+    expect(await keysCommand(['set', 'google'], streams.io, new ApiKeys(throwing))).toBe(1);
+    const out = streams.out();
+    expect(out).toContain('keyring refused [the key]');
+    expect(out).not.toContain(AQ);
+  });
+});

@@ -171,26 +171,79 @@ describe('agent-login', () => {
     expect(await agentLoginCommand(['agy'], o.io, { dataDir: tempDir('ar-al-'), features: on, tmutil: null })).toBe(1);
     expect(o.lines[0]).toContain('macOS Keychain');
     expect(await agentLoginCommand(['codex'], o.io, { dataDir: tempDir('ar-al-'), features: on, tmutil: null })).toBe(1);
-    expect(await agentLoginCommand(['gemini'], o.io, { dataDir: tempDir('ar-al-'), features: { subscription: { ...on.subscription, gemini: false } }, tmutil: null })).toBe(1);
+    // The real default: gemini is off in every build.
+    expect(await agentLoginCommand(['gemini'], o.io, { dataDir: tempDir('ar-al-'), tmutil: null })).toBe(1);
     expect(o.lines.at(-1)).toContain('Google no longer serves Gemini CLI on personal Google logins');
   });
 
-  it('runs the binary own sign-in in the app-owned home and reports it without reading the login', async () => {
-    const dataDir = tempDir('ar-al-');
+  /** A stand-in grok: `login` writes auth.json in GROK_HOME, `logout` removes it, anything else is the fake ACP agent. */
+  function fakeGrok(config: object = {}) {
     const dir = tempDir('ar-al-bin-');
-    const args = path.join(dir, 'args');
-    // A stand-in grok whose "login" writes auth.json where GROK_HOME says.
+    const record = path.join(dir, 'record.jsonl');
+    const cfg = path.join(dir, 'config.json');
+    fs.writeFileSync(cfg, JSON.stringify({ record, ...config }));
     const bin = path.join(dir, 'fake-grok');
-    fs.writeFileSync(bin, `#!/bin/sh\necho "$@" > '${args}'\necho "$PWD" >> '${args}'\nprintf x > "$GROK_HOME/auth.json"\n`, { mode: 0o755 });
+    fs.writeFileSync(
+      bin,
+      [
+        '#!/bin/sh',
+        `if [ "$1" = login ]; then echo "$@ $PWD" > '${path.join(dir, 'login-args')}'; printf x > "$GROK_HOME/auth.json"; exit 0; fi`,
+        'if [ "$1" = logout ]; then rm -f "$GROK_HOME/auth.json"; exit 0; fi',
+        `exec '${process.execPath}' '${FAKE_ACP}' --config '${cfg}' "$@"`,
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const read = () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { kind: string; [k: string]: unknown }) : []);
+    return { bin, dir, read };
+  }
+
+  it('signs in with grok own login in the app-owned home, then asks grok whether the login works (no prompt)', async () => {
+    const dataDir = tempDir('ar-al-');
+    const g = fakeGrok();
     const o = out();
-    expect(await agentLoginCommand(['grok', '--device'], o.io, { dataDir, features: on, testBin: bin, tmutil: null, stdio: 'ignore' })).toBe(0);
-    const home = path.join(dataDir, 'grok-home');
-    expect(fs.readFileSync(args, 'utf8').split('\n').slice(0, 2)).toEqual(['login --device-auth', fs.realpathSync(home)]);
-    expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).toContain('[compat.claude]');
-    expect(o.lines.at(-1)).toBe('grok: signed in. Subscription mode is ready.');
+    expect(await agentLoginCommand(['grok', '--device'], o.io, { dataDir, features: on, testBin: g.bin, tmutil: null, stdio: 'ignore', checkTimeoutMs: 20_000 })).toBe(0);
+    const home = fs.realpathSync(path.join(dataDir, 'grok-home'));
+    expect(fs.readFileSync(path.join(g.dir, 'login-args'), 'utf8').trim()).toBe(`login --device-auth ${home}`);
+    const launch = g.read().find((r) => r.kind === 'launch')!;
+    expect(launch.args).toEqual(['agent', '--no-leader', 'stdio']);
+    expect(launch.cwd).toBe(home);
+    expect((g.read().find((r) => r.kind === 'session/new')!.params as { cwd: string; mcpServers: unknown[] })).toEqual({ cwd: home, mcpServers: [] });
+    expect(g.read().some((r) => r.kind === 'prompt')).toBe(false);
+    expect(o.lines.at(-1)).toBe('grok: signed in, and grok accepts the login. Subscription mode is ready.');
     const s = out();
-    expect(await agentLoginCommand(['grok', 'status'], s.io, { dataDir, features: on, tmutil: null })).toBe(0);
-    expect(s.lines.at(-1)).toContain('grok: signed in');
-    expect(s.lines.join('\n')).not.toContain('x\n');
+    expect(await agentLoginCommand(['grok', 'status'], s.io, { dataDir, features: on, testBin: g.bin, tmutil: null, checkTimeoutMs: 20_000 })).toBe(0);
+    expect(s.lines.at(-1)).toBe('grok: signed in, and grok accepts the login');
+  });
+
+  it('reports a failure when the credentials exist but the vendor refuses the account', async () => {
+    const dataDir = tempDir('ar-al-');
+    const refusal = 'This client is no longer supported for this plan';
+    const g = fakeGrok({ authError: refusal });
+    const o = out();
+    expect(await agentLoginCommand(['grok'], o.io, { dataDir, features: on, testBin: g.bin, tmutil: null, stdio: 'ignore', checkTimeoutMs: 20_000 })).toBe(1);
+    expect(fs.existsSync(path.join(dataDir, 'grok-home', 'auth.json'))).toBe(true);
+    expect(o.lines.at(-1)).toBe(`grok: the login does not work: ${refusal}`);
+    expect(o.lines.join('\n')).not.toContain('ready');
+    const s = out();
+    expect(await agentLoginCommand(['grok', 'status'], s.io, { dataDir, features: on, testBin: g.bin, tmutil: null, checkTimeoutMs: 20_000 })).toBe(1);
+    expect(s.lines.at(-1)).toBe(`grok: has a stored login, but grok refuses it: ${refusal}`);
+  });
+
+  it('says not signed in without starting the vendor when there is no login at all', async () => {
+    const g = fakeGrok();
+    const s = out();
+    expect(await agentLoginCommand(['grok', 'status'], s.io, { dataDir: tempDir('ar-al-'), features: on, testBin: g.bin, tmutil: null })).toBe(1);
+    expect(s.lines.at(-1)).toBe('grok: not signed in');
+    expect(g.read()).toEqual([]);
+  });
+
+  it('logs out through grok own logout', async () => {
+    const dataDir = tempDir('ar-al-');
+    const g = fakeGrok();
+    await agentLoginCommand(['grok'], out().io, { dataDir, features: on, testBin: g.bin, tmutil: null, stdio: 'ignore', checkTimeoutMs: 20_000 });
+    const o = out();
+    expect(await agentLoginCommand(['grok', 'logout'], o.io, { dataDir, features: on, testBin: g.bin, tmutil: null, stdio: 'ignore' })).toBe(0);
+    expect(o.lines.at(-1)).toBe('grok: signed out');
   });
 });

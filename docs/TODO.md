@@ -223,9 +223,10 @@ that will fail or must be un-skipped when it is done.
   file we could set. Until a model turn shows each web call arrives as a
   permission request (the model-turn live test asserts this), agy's web
   access is unverified. The egress proxy above closes it either way.
-- **Gemini and grok web-tool switches are verified as accepted settings, not
-  in a model turn** (gemini's /tools is sent to the model in ACP mode). The
-  model-turn live test checks no web tool runs without a policy request.
+- **grok's web-tool switches are verified as accepted settings, not in a
+  model turn.** Gemini's are verified from its outgoing request (the tools
+  it offers the model). The model-turn live test checks no web tool runs
+  without a policy request.
 - **Model turns are unverified for all four** until the owner stores a key or
   signs in (agent-login): permission request shapes, interrupt.
 - **Added:** 2026-11-11.

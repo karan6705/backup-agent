@@ -136,10 +136,27 @@ export function geminiSettings(): object {
     // Verified: with this a worktree .env is not loaded (it otherwise redirects API traffic).
     advanced: { ignoreLocalEnv: true },
     experimental: { autoMemory: false },
-    // Google Search grounding runs at Google and never asks us; web_fetch is off too.
-    tools: { exclude: ['google_web_search', 'web_fetch'] },
   };
 }
+
+/**
+ * Gemini's policy engine, user tier (GEMINI_CLI_HOME/.gemini/policies): its
+ * web tools denied. A deny rule with no argument pattern removes the tool
+ * from what the model is offered (verified on 0.68.0 by capturing the
+ * request a placeholder-key prompt sent to a local listener: 15 tools
+ * without it, 13 with it, google_web_search and web_fetch gone). Replaces
+ * the deprecated tools.exclude. The workspace tier is disabled in 0.68.0, so
+ * a repo cannot add policies; only an admin system policy outranks this.
+ */
+export const GEMINI_POLICY_TOML = [
+  '# Written by Agent Rooms on every launch.',
+  '[[rule]]',
+  'toolName = ["google_web_search", "web_fetch"]',
+  'decision = "deny"',
+  'priority = 999',
+  'denyMessage = "Agent Rooms turns off built-in web tools. Network access goes through the shell, which asks the owner."',
+  '',
+].join('\n');
 
 /** Gemini's API host, pinned so a .env it might still load cannot move it (verified: a set variable wins). */
 export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com';
@@ -235,6 +252,10 @@ export function prepareAcpLaunch(input: AcpLaunchInput): AcpLaunch {
     }
     case 'gemini': {
       write(path.join(vendorHome, '.gemini', 'settings.json'), `${JSON.stringify(geminiSettings(), null, 2)}\n`);
+      // Our policy file only: anything else in the user-tier policy folder is removed first.
+      const policies = path.join(vendorHome, '.gemini', 'policies');
+      fs.rmSync(policies, { recursive: true, force: true });
+      write(path.join(policies, 'agent-rooms.toml'), GEMINI_POLICY_TOML);
       fs.rmSync(path.join(vendorHome, '.gemini', 'trustedFolders.json'), { force: true });
       return {
         args: ['--acp', '--allowed-mcp-server-names', TEAM_BOARD_SERVER, ...(input.model ? ['--model', input.model] : [])],

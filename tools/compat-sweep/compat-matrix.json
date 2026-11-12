@@ -238,8 +238,9 @@
     "auth": {
       "authMethods": "verified: oauth-personal, gemini-api-key, vertex-ai, gateway",
       "gemini-api-key with GEMINI_API_KEY": "verified: authenticate then session/new works",
-      "subscription": "OFF (2026-11-12): after the owner's sign-in through agent-login (which worked: .gemini/gemini-credentials.json, 0600), session start was refused: \"This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products\". The flag is off in every build; API key mode is unaffected.",
-      "login file": "verified: with GEMINI_FORCE_FILE_STORAGE, .gemini/gemini-credentials.json (0600) in GEMINI_CLI_HOME"
+      "subscription": "OFF in every build. Verified 2026-11-12 with a no-prompt check through Gemini's own ACP (authenticate oauth-personal, then session/new) on the owner's fresh sign-in: authenticate is refused with \"This client is no longer supported for Gemini Code Assist for individuals. To continue using Gemini, please migrate to the Antigravity suite of products\"; session/new still opens an unauthenticated session, which is why Gemini's prompt can appear with no error. The sign-in's credential files (.gemini/gemini-credentials.json, oauth_creds.json, google_accounts.json) were deleted; no keychain item gemini-cli-oauth exists.",
+      "login file": "verified: with GEMINI_FORCE_FILE_STORAGE, .gemini/gemini-credentials.json (0600) in GEMINI_CLI_HOME",
+      "folder trust from a sign-in": "a trust grant made during an interactive sign-in is saved in GEMINI_CLI_HOME/.gemini/trustedFolders.json (Gemini keeps trust under its home); every launch deletes that file, and API-key sessions use a fresh home each"
     },
     "projectOverrides": {
       "folder trust": "code: GEMINI_CLI_TRUST_WORKSPACE=true|false wins over settings. Untrusted: workspace .gemini/settings.json and .gemini/.env ignored, tools always prompt, BUT every stdio MCP server is refused (verified: our board did not start). Trusted: project .gemini/settings.json MCP servers start (verified).",
@@ -265,7 +266,8 @@
       "result": "verified: worktree .env refused; a parent-folder .env ignored; 0 requests reached the listener"
     },
     "webTools": {
-      "tools.exclude [google_web_search, web_fetch]": "set in the user settings file (tool names from the bundle); /tools cannot show it in ACP mode (sent to the model), so unverified in a turn"
+      "policy engine (user tier, GEMINI_CLI_HOME/.gemini/policies/agent-rooms.toml): deny google_web_search and web_fetch": "verified on 0.68.0 by capturing the request a placeholder-key prompt sent to a local listener (no model turn): 15 tools offered without it, 13 with it, both web tools gone. Replaces the deprecated tools.exclude (same effect today, removed in 1.0). Workspace-tier policies are disabled in 0.68.0; other files in our policy folder are removed at launch.",
+      "technique": "to see what Gemini offers the model, point GOOGLE_GEMINI_BASE_URL at a local HTTP listener and send one prompt with a placeholder key: the request body lists the tools (functionDeclarations); nothing reaches Google"
     }
   },
   "agy": {
@@ -306,5 +308,8 @@
     "webTools": {
       "switch": "none found: search_web, read_url_content and the browser have no setting we could write; the Internet Access Policy lives in agy's own state (a field written into jetski_state.pbtxt was dropped). Unverified whether they ask; the model-turn live test asserts every web-looking call reached the policy engine. docs/TODO.md."
     }
+  },
+  "$keys": {
+    "google": "keychain accepts AIza... (older) and AQ.<letters, digits, - and _> (newer Google AI Studio format, 2026-11)"
   }
 }

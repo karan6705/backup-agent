@@ -46,6 +46,8 @@ async function handle(m) {
       return { protocolVersion: config.protocolVersion ?? 1, agentCapabilities: {}, authMethods: [{ id: 'x', name: 'x' }] };
     case 'authenticate':
       record({ kind: 'authenticate', params: m.params });
+      // Like Google did for Gemini CLI: credentials exist, the account is refused.
+      if (config.authError) throw Object.assign(new Error(config.authError), { code: -32000 });
       return {};
     case 'session/new':
       record({ kind: 'session/new', params: m.params });

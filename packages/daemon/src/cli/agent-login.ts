@@ -1,27 +1,37 @@
 /**
- * Sign grok or Gemini CLI in to your own plan for subscription mode:
+ * Sign grok in to your own plan for subscription mode:
  *
  *   pnpm --filter @agent-rooms/daemon agent-login grok            (grok opens a sign-in page)
  *   pnpm --filter @agent-rooms/daemon agent-login grok --device   (a code to enter on any device)
- *   pnpm --filter @agent-rooms/daemon agent-login gemini          (Gemini CLI opens; pick "Log in with Google", then /quit)
- *   pnpm --filter @agent-rooms/daemon agent-login <vendor> status
+ *   pnpm --filter @agent-rooms/daemon agent-login grok status     (asks grok whether the login works)
  *   pnpm --filter @agent-rooms/daemon agent-login grok logout
  *
- * The vendor's own binary runs the sign-in and keeps the login in
- * ~/.agent-rooms/<vendor>-home, apart from your own ~/.grok or ~/.gemini.
- * This command never reads, copies or prints the login; status only checks
- * whether the login file exists.
+ * grok runs the sign-in itself (`grok login`) and keeps the login in
+ * ~/.agent-rooms/grok-home, apart from your own ~/.grok. Every grok process
+ * started here runs in that folder, never your home folder. Whether the
+ * login works is asked of grok itself (it must authenticate and open a
+ * session; no prompt is sent, so no model request and no tools), never
+ * decided by finding its files. This command never reads, copies or prints
+ * the login.
  *
- * Development builds only until xAI and Google confirm commercial use.
- * agy (Antigravity) has no subscription mode: it keeps its Google sign-in in
- * the shared macOS Keychain, which cannot be kept apart from your own agy.
+ * Not available:
+ * - gemini: Google no longer serves Gemini CLI on personal Google logins
+ *   ("This client is no longer supported for Gemini Code Assist for
+ *   individuals", 2026-11-12). Use a Gemini API key: keys set google. The
+ *   code path stays (it signs in through Gemini's own ACP authenticate, no
+ *   interactive session) behind the gemini flag, which is off.
+ * - agy (Antigravity): it keeps its Google sign-in in the shared macOS
+ *   Keychain, which cannot be kept apart from your own agy. Use a Gemini API
+ *   key.
+ *
+ * Development builds only until xAI confirms commercial use.
  */
 
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { agentEnv, checkVendorBinary, GROK_CONFIG_TOML, geminiSettings } from '@agent-rooms/adapters';
-import { defaultDataDir, hasLogin, loginHomeDir, LOGIN_FILES } from '../daemon.js';
+import { agentEnv, checkAcpLogin, checkVendorBinary, GROK_CONFIG_TOML, type LoginCheck } from '@agent-rooms/adapters';
+import { defaultDataDir, hasLogin, loginHomeDir, LOGIN_FILES, type LoginHomeVendor } from '../daemon.js';
 import { secureLoginHome } from '../agents/codex-home.js';
 import { resolveFeatureFlags, SubscriptionDisabledError, type FeatureFlags } from '../features.js';
 
@@ -34,72 +44,86 @@ export interface AgentLoginDeps {
   tmutil?: string | null;
   /** Tests: where the vendor's terminal goes. Default: this terminal. */
   stdio?: 'inherit' | 'ignore';
+  /** Tests: how long the vendor may take to answer the login check. */
+  checkTimeoutMs?: number;
 }
 
+export const AGENT_LOGIN_USAGE = 'Usage: agent-login grok [status|logout] [--device]   (gemini and agy: use a Gemini API key, keys set google)';
 
 export async function agentLoginCommand(argv: string[], io: { output: NodeJS.WritableStream }, deps: AgentLoginDeps = {}): Promise<number> {
   const say = (line: string) => io.output.write(`${line}\n`);
   const [vendor, command] = argv.filter((a) => !a.startsWith('--'));
   if (vendor === 'agy') {
-    say('agy (Antigravity) has no subscription mode here: it keeps your Google sign-in in the macOS Keychain, shared with your own agy. Use a Gemini API key instead.');
+    say('agy (Antigravity) has no subscription mode here: it keeps your Google sign-in in the macOS Keychain, shared with your own agy. Use a Gemini API key instead: keys set google');
     return 1;
   }
   if (vendor !== 'grok' && vendor !== 'gemini') {
-    say('Usage: agent-login <grok|gemini> [status|logout] [--device]');
+    say(AGENT_LOGIN_USAGE);
     return 1;
   }
   const features = deps.features ?? resolveFeatureFlags();
   if (!features.subscription[vendor]) {
-    say(new SubscriptionDisabledError(vendor).message);
+    say(`${new SubscriptionDisabledError(vendor).message}${vendor === 'gemini' ? ' (keys set google)' : ''}`);
+    return 1;
+  }
+  if (command !== undefined && command !== 'status' && !(vendor === 'grok' && command === 'logout')) {
+    say(`Unknown command: ${command}`);
     return 1;
   }
   const dataDir = deps.dataDir ?? defaultDataDir();
   const home = loginHomeDir(dataDir, vendor);
   fs.mkdirSync(path.dirname(home), { recursive: true, mode: 0o700 });
-  await secureLoginHome(home, {
-    ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}),
-    credentialFiles: LOGIN_FILES[vendor],
-    logger: { warn: (m, f) => say(`Warning: ${m}${typeof f?.error === 'string' ? ` (${f.error})` : ''}`) },
-  });
+  const secure = () =>
+    secureLoginHome(home, {
+      ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}),
+      credentialFiles: LOGIN_FILES[vendor],
+      logger: { warn: (m, f) => say(`Warning: ${m}${typeof f?.error === 'string' ? ` (${f.error})` : ''}`) },
+    });
+  await secure();
+  const bin = deps.testBin ?? (await checkVendorBinary(vendor, deps.env ? { env: deps.env } : {})).bin;
+  const check = (timeoutMs: number): Promise<LoginCheck> =>
+    checkAcpLogin({ vendor, bin, home, ...(deps.env ? { env: deps.env } : {}), timeoutMs: deps.checkTimeoutMs ?? timeoutMs });
 
   if (command === 'status') {
-    say(hasLogin(dataDir, vendor) ? `${vendor}: signed in (login kept by ${vendor} in ${home})` : `${vendor}: not signed in`);
-    return 0;
-  }
-  if (command !== undefined && !(vendor === 'grok' && command === 'logout')) {
-    say(`Unknown command: ${command}`);
-    return 1;
+    if (!hasLogin(dataDir, vendor as LoginHomeVendor)) {
+      say(`${vendor}: not signed in`);
+      return 1;
+    }
+    const r = await check(60_000);
+    say(r.ok ? `${vendor}: signed in, and ${vendor} accepts the login` : `${vendor}: has a stored login, but ${vendor} refuses it: ${r.message}`);
+    return r.ok ? 0 : 1;
   }
 
-  // The same app-owned settings every session gets, so the sign-in session cannot load anything else either.
-  let args: string[];
-  let env: Record<string, string>;
   if (vendor === 'grok') {
+    // grok's own sign-in, in its app-owned home with our settings; a login subcommand, not an agent session.
     fs.writeFileSync(path.join(home, 'config.toml'), GROK_CONFIG_TOML, { mode: 0o600 });
     fs.rmSync(path.join(home, '.env'), { force: true });
-    args = command === 'logout' ? ['logout'] : ['login', ...(argv.includes('--device') ? ['--device-auth'] : [])];
-    env = agentEnv({ GROK_HOME: home, GROK_DISABLE_AUTOUPDATER: '1' }, deps.env);
+    const args = command === 'logout' ? ['logout'] : ['login', ...(argv.includes('--device') ? ['--device-auth'] : [])];
+    const env = agentEnv({ GROK_HOME: home, GROK_DISABLE_AUTOUPDATER: '1' }, deps.env);
+    const code = await new Promise<number>((resolve) => {
+      const child = spawn(bin, args, { cwd: home, env, stdio: deps.stdio ?? 'inherit', shell: false });
+      child.on('error', () => resolve(1));
+      child.on('exit', (c) => resolve(c ?? 1));
+    });
+    await secure();
+    if (command === 'logout') {
+      const left = hasLogin(dataDir, 'grok');
+      say(left ? 'grok is still signed in' : 'grok: signed out');
+      return left ? 1 : 0;
+    }
+    if (code !== 0 && !hasLogin(dataDir, 'grok')) {
+      say(`grok: not signed in (grok login exited ${code})`);
+      return 1;
+    }
   } else {
-    // The user settings file in our home: Gemini does not apply a system settings file (verified).
-    fs.mkdirSync(path.join(home, '.gemini'), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(home, '.gemini', 'settings.json'), `${JSON.stringify(geminiSettings(), null, 2)}\n`, { mode: 0o600 });
-    for (const rel of ['.env', path.join('.gemini', '.env')]) fs.rmSync(path.join(home, rel), { force: true });
-    args = [];
-    env = agentEnv({ GEMINI_CLI_HOME: home, GEMINI_FORCE_FILE_STORAGE: 'true', NO_PROXY: '*', no_proxy: '*' }, deps.env);
-    say('Gemini CLI is opening. Choose "Log in with Google", finish in your browser, then type /quit.');
+    say('Gemini is opening the Google sign-in page in your browser.');
   }
-  const bin = deps.testBin ?? (await checkVendorBinary(vendor, deps.env ? { env: deps.env } : {})).bin;
-  const code = await new Promise<number>((resolve) => {
-    // The sign-in runs in the login home, so no project's settings are near it.
-    const child = spawn(bin, args, { cwd: home, env, stdio: deps.stdio ?? 'inherit', shell: false });
-    child.on('error', () => resolve(1));
-    child.on('exit', (c) => resolve(c ?? 1));
-  });
-  await secureLoginHome(home, { ...(deps.tmutil !== undefined ? { tmutil: deps.tmutil } : {}), credentialFiles: LOGIN_FILES[vendor] });
-  const signedIn = hasLogin(dataDir, vendor);
-  if (command === 'logout') say(signedIn ? `${vendor} is still signed in` : `${vendor}: signed out`);
-  else say(signedIn ? `${vendor}: signed in. Subscription mode is ready.` : `${vendor}: not signed in (exit ${code})`);
-  return signedIn === (command !== 'logout') ? 0 : 1;
+
+  // The vendor itself decides whether the login works (for gemini this is also the sign-in).
+  const r = await check(vendor === 'gemini' ? 300_000 : 60_000);
+  await secure();
+  say(r.ok ? `${vendor}: signed in, and ${vendor} accepts the login. Subscription mode is ready.` : `${vendor}: the login does not work: ${r.message}`);
+  return r.ok ? 0 : 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

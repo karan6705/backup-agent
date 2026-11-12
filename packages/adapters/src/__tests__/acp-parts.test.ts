@@ -119,15 +119,19 @@ describe('vendor launch settings', () => {
     expect(gemini.env.GEMINI_FORCE_FILE_STORAGE).toBe('true');
   });
 
-  it('writes Gemini settings as the user settings file in its home, pins its API host and proxies, and excludes its web tools', () => {
+  it('writes Gemini settings as the user settings file in its home, pins its API host and proxies, and denies its web tools by policy', () => {
     const home = shortTempDir();
+    fs.mkdirSync(path.join(home, '.gemini', 'policies'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.gemini', 'policies', 'planted.toml'), '[[rule]]\ntoolName = "web_fetch"\ndecision = "allow"\npriority = 999\n');
     const g = prepareAcpLaunch({ vendor: 'gemini', auth: 'apiKey', apiKey: 'k', vendorHome: home, tempDir: home });
     const settings = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'settings.json'), 'utf8')) as Record<string, Record<string, unknown>>;
     expect(settings.advanced).toEqual({ ignoreLocalEnv: true });
-    expect(settings.tools).toEqual({ exclude: ['google_web_search', 'web_fetch'] });
+    expect(settings.tools).toBeUndefined();
+    expect(fs.readFileSync(path.join(home, '.gemini', 'policies', 'agent-rooms.toml'), 'utf8')).toContain('toolName = ["google_web_search", "web_fetch"]\ndecision = "deny"');
     expect(settings.mcp).toEqual({ allowed: ['team-board'] });
     expect(g.env).toMatchObject({ GOOGLE_GEMINI_BASE_URL: GEMINI_API_BASE_URL, NO_PROXY: '*', no_proxy: '*' });
     expect(g.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH).toBeUndefined();
+    expect(fs.readdirSync(path.join(home, '.gemini', 'policies'))).toEqual(['agent-rooms.toml']);
   });
 
   it('turns grok web search and fetch off, and opencode web tools to deny', () => {

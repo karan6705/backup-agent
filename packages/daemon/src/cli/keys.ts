@@ -12,11 +12,38 @@
 import * as readline from 'node:readline';
 import { API_KEYS, ApiKeys, isApiKeyName } from '../keychain.js';
 
+/**
+ * Read one line without showing it. On a terminal, echo is off (raw mode):
+ * nothing typed or pasted is written back, Backspace edits, Enter ends,
+ * Ctrl-C or Ctrl-D cancels. Piped input is read as a plain line.
+ */
 export async function readSecretLine(input: NodeJS.ReadableStream, output: NodeJS.WritableStream, prompt: string): Promise<string> {
   output.write(prompt);
-  const rl = readline.createInterface({ input, terminal: false });
   const tty = input as NodeJS.ReadStream;
-  if (tty.isTTY) tty.setRawMode?.(false);
+  if (tty.isTTY && typeof tty.setRawMode === 'function') {
+    return new Promise((resolve) => {
+      let value = '';
+      tty.setRawMode(true);
+      tty.resume();
+      const done = (result: string) => {
+        tty.setRawMode(false);
+        tty.pause();
+        tty.off('data', onData);
+        output.write('\n');
+        resolve(result);
+      };
+      const onData = (chunk: Buffer) => {
+        for (const ch of chunk.toString('utf8')) {
+          if (ch === '\r' || ch === '\n') return done(value);
+          if (ch === '\u0003' || ch === '\u0004') return done('');
+          if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1);
+          else if (ch >= ' ') value += ch;
+        }
+      };
+      tty.on('data', onData);
+    });
+  }
+  const rl = readline.createInterface({ input, terminal: false });
   for await (const line of rl) {
     rl.close();
     output.write('\n');
@@ -41,7 +68,10 @@ export async function keysCommand(argv: string[], io: { input: NodeJS.ReadableSt
     try {
       keys.set(name, value);
     } catch (err) {
-      say((err as Error).message);
+      // Our own messages never include the key; a keyring error might, so it is cut out in any case.
+      const message = err instanceof Error ? err.message : 'could not store the key';
+      const trimmed = value.trim();
+      say(trimmed.length >= 4 ? message.split(trimmed).join('[the key]').split(value).join('[the key]') : message);
       return 1;
     }
     say(`${name}: stored in the keychain`);
