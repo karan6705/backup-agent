@@ -299,5 +299,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(2);
   }
   const dump = arg('--dump');
-  process.exitCode = await runDemo({ input: process.stdin, output: process.stdout, tester, keep: process.argv.includes('--keep'), ...(dump ? { dump } : {}) });
+  const code = await runDemo({ input: process.stdin, output: process.stdout, tester, keep: process.argv.includes('--keep'), ...(dump ? { dump } : {}) });
+  // The approval prompt keeps reading stdin, which would hold the process open after the demo ends.
+  process.exit(code);
 }
