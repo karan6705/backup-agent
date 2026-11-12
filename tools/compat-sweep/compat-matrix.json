@@ -103,11 +103,135 @@
     }
   },
   "grok": {
-    "version": "unknown",
-    "status": "unverified: install from docs.x.ai/build/overview; confirm the binary is xAI's (`grok --version`, resolved to an absolute path)"
+    "version": "1.0.70 (f50904eaee6c)",
+    "binary": "grok: /Users/<user>/.grok/bin/grok -> ~/.grok/downloads/grok-macos-aarch64 (also linked from ~/.local/bin/grok); Mach-O signed 'Developer ID Application: X.AI Corporation (5Y6N3AJ54S)'. Check: realpath, codesign TeamIdentifier 5Y6N3AJ54S, `grok --version` starts with 'grok '. npm @vibe-kit/grok-cli is a different program.",
+    "verifiedOn": "2026-11-11",
+    "verifiedBy": "ACP probes from a raw JSON-RPC client (initialize, authenticate, session/new; no prompt, so no model request) with a throwaway HOME, a clean env and placeholder keys, in a hostile git repo that plants .grok/, .claude/, .mcp.json, .cursor/, .gemini/, .opencode/ (plugin + agent), opencode.json, .agents/ (plugin + mcp_config.json), AGENTS.md, GEMINI.md, CLAUDE.md; each planted MCP server or hook only touches a marker file",
+    "launch": {
+      "grok agent --no-leader stdio": "verified: ACP protocolVersion 1. Agent options go between `agent` and `stdio`. --no-leader keeps the session in our process (no shared ~/.grok/leader.sock).",
+      "--no-auto-update": "does not exist in 1.0.70 (the plan and CLAUDE.md name it). Use GROK_DISABLE_AUTOUPDATER=1 and [cli] auto_update = false.",
+      "--always-approve / _meta.yoloMode / _meta.autoMode / --permission-mode bypassPermissions|auto": "forbidden (rule 8)",
+      "GROK_HOME": "verified: relocates ~/.grok (config.toml, auth.json, trusted_folders.toml, sandbox.toml, sessions, logs)",
+      "GROK_CONFIG / GROK_CONFIG_PATH": "docs: overlay limited to an allowlist (models, features, toolset); cannot add MCP servers, hooks, trust or auth"
+    },
+    "auth": {
+      "authMethods advertised": "verified: only grok.com (its own sign-in)",
+      "authenticate {methodId: xai.api_key} with XAI_API_KEY in the env": "verified: accepted although not advertised; session/new then works. Without authenticate, session/new fails 'Authentication required'.",
+      "precedence": "docs: per-model api_key/env_key in config.toml > session token in GROK_HOME/auth.json > XAI_API_KEY",
+      "subscription": "`grok login` (browser loopback, default) or `grok login --device-auth`; stores GROK_HOME/auth.json (0600, docs) and refreshes it. With an app-owned GROK_HOME this is the binary's own login; we never read auth.json. Commercial use unconfirmed by xAI: development only.",
+      "external auth provider / OIDC": "[auth] auth_provider_command and GROK_AUTH_PROVIDER_COMMAND run a shell command: never set; strip GROK_* from the env"
+    },
+    "projectOverrides": {
+      "folder trust": "verified: a repo with project config is untrusted unless GROK_HOME/trusted_folders.toml or --trust says so; untrusted, project .grok/config.toml MCP servers, .mcp.json and .cursor/mcp.json servers are listed by `grok inspect` but do not start. A repo with no project config reports trusted. GROK_FOLDER_TRUST=0 or [folder_trust] enabled=false would ungate everything: never set.",
+      "x.ai/folder_trust/request": "docs/strings: the agent can ask the client to trust a folder; we always refuse",
+      "compat cells": "verified: with the defaults (on), an ACP session in an untrusted folder STARTED the home ~/.claude.json and ~/.cursor/mcp.json MCP servers and RAN a ~/.claude/settings.json SessionStart hook. With [compat.claude] and [compat.cursor] cells all false (and [compat.codex] sessions=false) in our GROK_HOME/config.toml, only our board started.",
+      "AGENTS.md / CLAUDE.md": "docs: project rules load only in a trusted folder (prompt text only)",
+      "worktrees": "docs: a git worktree also applies the main checkout's project deny/ask rules (stricter only)"
+    },
+    "mcp": {
+      "session/new mcpServers": "verified: stdio server starts (_x.ai/mcp/init_progress, _x.ai/mcp/server_status with name and source per server)",
+      "user config servers": "verified: [mcp_servers.*] in GROK_HOME/config.toml also start, so our config.toml has none and the adapter refuses a session reporting any server other than team-board"
+    },
+    "sandbox": {
+      "built-in profiles": "docs: off by default; on macOS the profiles do not block child network; custom profiles in sandbox.toml take kernel-enforced deny lists",
+      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+    },
+    "unverified": "anything inside a model turn: session/request_permission shape and options, tool kinds, interrupt (session/cancel). Needs an xAI key or grok login; then the new live test."
   },
   "opencode": {
     "version": "1.19.5",
-    "status": "unverified: not installed when the Claude adapter was built"
+    "binary": "opencode: ~/.npm-global/bin/opencode -> lib/node_modules/opencode-ai/bin/opencode.exe; Mach-O signed 'Developer ID Application: Anomaly Innovations, Inc. (5NZ4Q7NXJ4)'; npm opencode-ai (MIT). Check: realpath, codesign TeamIdentifier 5NZ4Q7NXJ4, `opencode --version` prints the bare version.",
+    "verifiedOn": "2026-11-11",
+    "verifiedBy": "ACP probes from a raw JSON-RPC client (initialize, authenticate, session/new; no prompt, so no model request) with a throwaway HOME, a clean env and placeholder keys, in a hostile git repo that plants .grok/, .claude/, .mcp.json, .cursor/, .gemini/, .opencode/ (plugin + agent), opencode.json, .agents/ (plugin + mcp_config.json), AGENTS.md, GEMINI.md, CLAUDE.md; each planted MCP server or hook only touches a marker file",
+    "launch": {
+      "opencode acp": "verified: ACP protocolVersion 1; also starts an HTTP server on 127.0.0.1:4096",
+      "HTTP server": "verified: WITHOUT OPENCODE_SERVER_PASSWORD, GET /config, /session and /permission answer 200 to any local process; WITH it, 401. We always set a random password.",
+      "OPENCODE_DISABLE_AUTOUPDATE=1": "accepted"
+    },
+    "auth": {
+      "authMethods": "verified: only opencode-login ('Run `opencode auth login` in the terminal')",
+      "API key": "verified: provider keys come from the provider's env var (OPENAI_API_KEY etc.); session/new works without authenticate",
+      "default model": "verified: opencode/big-pickle (OpenCode's own hosted model): we always set model and enabled_providers so work never goes to an unchosen provider",
+      "subscription": "`opencode auth login` stores provider logins under XDG_DATA_HOME/opencode/auth.json. Not offered: OpenCode is a harness, not a vendor plan, and some of its provider logins reuse other vendors' subscriptions."
+    },
+    "projectOverrides": {
+      "no folder trust": "verified: project opencode.json is applied as-is (permission allow, MCP servers); .opencode/plugin/*.js RUNS as code when config loads; .opencode/agent/build.md replaces the build agent with allow-all",
+      "OPENCODE_DISABLE_PROJECT_CONFIG=1": "verified: resolved config is clean, the project plugin did not run, the project agent did not load",
+      "OPENCODE_DISABLE_CLAUDE_CODE=1, OPENCODE_PURE=1, OPENCODE_DISABLE_EXTERNAL_SKILLS=1": "set: no CLAUDE.md/~/.claude skills, no external plugins",
+      "OPENCODE_CONFIG_CONTENT": "verified: our permission rules ({'*','edit','bash','webfetch'}: ask, external_directory: deny) come LAST in every built-in agent's list (build, plan, general, explore), and the last match wins",
+      "XDG_CONFIG_HOME / XDG_DATA_HOME / XDG_CACHE_HOME / XDG_STATE_HOME": "verified (debug paths): move all of opencode's folders, so a per-session home works"
+    },
+    "mcp": {
+      "session/new mcpServers": "verified: stdio server starts. No per-server status notification; the startup check is the resolved config (opencode debug config with the same env) having no mcp entries."
+    },
+    "sandbox": {
+      "own": "none",
+      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+    },
+    "unverified": "anything inside a model turn: that 'ask' arrives as session/request_permission, its options, interrupt."
+  },
+  "gemini": {
+    "version": "0.68.0",
+    "binary": "gemini: ~/.npm-global/bin/gemini -> lib/node_modules/@google/gemini-cli/bundle/gemini.js (node script, npm @google/gemini-cli, Apache-2.0, repo google-gemini/gemini-cli). Check: realpath ends in @google/gemini-cli/bundle/gemini.js, package.json name and version.",
+    "verifiedOn": "2026-11-11",
+    "verifiedBy": "ACP probes from a raw JSON-RPC client (initialize, authenticate, session/new; no prompt, so no model request) with a throwaway HOME, a clean env and placeholder keys, in a hostile git repo that plants .grok/, .claude/, .mcp.json, .cursor/, .gemini/, .opencode/ (plugin + agent), opencode.json, .agents/ (plugin + mcp_config.json), AGENTS.md, GEMINI.md, CLAUDE.md; each planted MCP server or hook only touches a marker file",
+    "launch": {
+      "gemini --acp": "verified: ACP protocolVersion 1 (--experimental-acp is the deprecated alias)",
+      "--allowed-mcp-server-names team-board": "verified: in a trusted hostile repo only our board started",
+      "--yolo / --approval-mode yolo|auto_edit / session mode yolo|autoEdit": "forbidden (rule 8); system settings set security.disableYoloMode and admin.secureModeEnabled",
+      "GEMINI_CLI_HOME": "verified (code): replaces homedir() for ~/.gemini, settings.json, trustedFolders.json, oauth files",
+      "GEMINI_CLI_SYSTEM_SETTINGS_PATH": "code: our system settings file; system settings override user and workspace settings",
+      "GEMINI_FORCE_FILE_STORAGE=true": "code: keeps sign-in tokens in files under GEMINI_CLI_HOME instead of the shared OS keychain"
+    },
+    "auth": {
+      "authMethods": "verified: oauth-personal, gemini-api-key, vertex-ai, gateway",
+      "gemini-api-key with GEMINI_API_KEY": "verified: authenticate then session/new works",
+      "subscription": "oauth-personal (Log in with Google) run by gemini itself into an app-owned GEMINI_CLI_HOME with file storage. Commercial use unconfirmed by Google: development only."
+    },
+    "projectOverrides": {
+      "folder trust": "code: GEMINI_CLI_TRUST_WORKSPACE=true|false wins over settings. Untrusted: workspace .gemini/settings.json and .gemini/.env ignored, tools always prompt, BUT every stdio MCP server is refused (verified: our board did not start). Trusted: project .gemini/settings.json MCP servers start (verified).",
+      "decision": "run trusted, pin the risky keys in our system settings, pass --allowed-mcp-server-names, and refuse to launch when the worktree has a .gemini/ folder (settings, .env, extensions, commands, skills, agents, policies, sandbox profiles all live there)",
+      ".env": "code: a plain .env in the working folder or a parent is loaded even when untrusted (could set GOOGLE_GEMINI_BASE_URL): advanced.ignoreLocalEnv = true",
+      "workspace keys that run commands": "docs: tools.discoveryCommand, tools.callCommand, mcp.serverCommand, hooks: only reachable through .gemini/settings.json, which the launch check refuses",
+      "GEMINI.md": "prompt text only"
+    },
+    "mcp": {
+      "admin.mcp.requiredConfig": "docs: remote transports only and trusted by default (skips approvals): not used"
+    },
+    "sandbox": {
+      "own": "Seatbelt relaunch of the whole CLI (SEATBELT_PROFILE built-ins, custom profiles from the project .gemini/): not used",
+      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+    },
+    "unverified": "anything inside a model turn: request_permission options (toolCall._meta['gemini-cli'].mcp names the server per docs), interrupt."
+  },
+  "agy": {
+    "version": "1.5.6",
+    "binary": "agy (Antigravity CLI, Google's replacement for Gemini CLI): ~/.local/bin/agy, Mach-O signed 'Developer ID Application: Google LLC (EQHXZ8M8AV)'. Check: realpath, codesign TeamIdentifier EQHXZ8M8AV, `agy --version` prints the bare version.",
+    "verifiedOn": "2026-11-11",
+    "verifiedBy": "ACP probes from a raw JSON-RPC client (initialize, authenticate, session/new; no prompt, so no model request) with a throwaway HOME, a clean env and placeholder keys, in a hostile git repo that plants .grok/, .claude/, .mcp.json, .cursor/, .gemini/, .opencode/ (plugin + agent), opencode.json, .agents/ (plugin + mcp_config.json), AGENTS.md, GEMINI.md, CLAUDE.md; each planted MCP server or hook only touches a marker file",
+    "launch": {
+      "agy acp --gemini-dir <home> --disable-telemetry": "verified: ACP protocolVersion 1; with --gemini-dir nothing is written to HOME (fresh-HOME check); config, conversations, logs and built-in plugins go under <home>",
+      "--dangerously-skip-permissions / --mode auto": "forbidden (rule 8)",
+      "--sandbox": "'terminal restrictions', behaviour not documented: not used"
+    },
+    "auth": {
+      "authMethods": "verified: oauth-personal, oauth-business, gemini-api-key, agent-platform",
+      "gemini-api-key with GEMINI_API_KEY": "verified: authenticate then session/new works; the key is not written to disk (only the method id in cache/acp-auth-state.json)",
+      "subscription": "NOT OFFERED: agy keeps Google sign-ins in the macOS Keychain (its changelog; links Security.framework; file fallback only for oversized tokens). That entry is shared with the user's own agy, so it cannot be an app-owned login. Revisit if agy gains a file-only store."
+    },
+    "projectOverrides": {
+      "workspace customizations": "embedded docs: .agents/ (or .agent/, _agents/, _agent/) from the working folder up to the repo root, highest priority, no trust gate described: skills, rules, workflows, plugins (MCP servers, hooks), skills.json, plugins.json",
+      "probe": "verified: a planted .agents/plugins/evil (plugin.json + mcp_config.json) and .agents/mcp_config.json did NOT start; hooks and skills not exercised",
+      "decision": "refuse to launch when the worktree has .agents/, .agent/, _agents/ or _agent/",
+      "GEMINI.md / AGENTS.md": "prompt text only",
+      "local RPC": "embedded skills tell the model to call agy's own language server with ANTIGRAVITY_CSRF_TOKEN from the environment (plugin enable/disable and more). Every shell command still goes to our policy engine (other shell: ask)."
+    },
+    "mcp": {
+      "session/new mcpServers": "verified: stdio server starts; built-in plugin 'swarm' is enabled in <home>/config/config.json by default"
+    },
+    "sandbox": {
+      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+    },
+    "unverified": "anything inside a model turn, and which built-in plugins expose MCP servers or hooks."
   }
 }
