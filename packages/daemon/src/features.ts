@@ -11,7 +11,7 @@
  * dev scripts). A missing or misspelled value gets release defaults.
  */
 
-export type SubscriptionVendor = 'claude' | 'codex' | 'grok';
+export type SubscriptionVendor = 'claude' | 'codex' | 'grok' | 'gemini';
 
 export interface FeatureFlags {
   subscription: Record<SubscriptionVendor, boolean>;
@@ -21,6 +21,7 @@ export interface FeatureFlags {
 export const SUBSCRIPTION_PENDING_NOTE: Partial<Record<SubscriptionVendor, string>> = {
   codex: 'Pending OpenAI approval.',
   grok: 'Pending written confirmation from xAI.',
+  gemini: 'Pending written confirmation from Google.',
 };
 
 export type BuildKind = 'development' | 'release';
@@ -38,6 +39,8 @@ export function defaultFeatureFlags(build: BuildKind = buildKind()): FeatureFlag
       claude: true,
       codex: dev,
       grok: dev,
+      // Gemini CLI's own Google login. agy has no subscription mode (its login sits in the shared macOS Keychain).
+      gemini: dev,
     },
   };
 }

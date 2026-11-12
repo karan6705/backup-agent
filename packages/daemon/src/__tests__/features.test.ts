@@ -3,11 +3,11 @@ import { assertSubscription, buildKind, defaultFeatureFlags, resolveFeatureFlags
 
 describe('feature flags', () => {
   it('turn every subscription mode on for development', () => {
-    expect(defaultFeatureFlags('development').subscription).toEqual({ claude: true, codex: true, grok: true });
+    expect(defaultFeatureFlags('development').subscription).toEqual({ claude: true, codex: true, grok: true, gemini: true });
   });
 
-  it('turn Codex and Grok subscription off by default in a release build', () => {
-    expect(defaultFeatureFlags('release').subscription).toEqual({ claude: true, codex: false, grok: false });
+  it('turn Codex, Grok and Gemini subscription off by default in a release build', () => {
+    expect(defaultFeatureFlags('release').subscription).toEqual({ claude: true, codex: false, grok: false, gemini: false });
   });
 
   it('treat every build as a release unless it is explicitly marked as development', () => {
@@ -19,18 +19,18 @@ describe('feature flags', () => {
   });
 
   it('give an unset environment release defaults', () => {
-    expect(defaultFeatureFlags(buildKind({})).subscription).toEqual({ claude: true, codex: false, grok: false });
+    expect(defaultFeatureFlags(buildKind({})).subscription).toEqual({ claude: true, codex: false, grok: false, gemini: false });
     const saved = process.env.AR_BUILD;
     delete process.env.AR_BUILD;
     try {
-      expect(resolveFeatureFlags().subscription).toEqual({ claude: true, codex: false, grok: false });
+      expect(resolveFeatureFlags().subscription).toEqual({ claude: true, codex: false, grok: false, gemini: false });
     } finally {
       if (saved !== undefined) process.env.AR_BUILD = saved;
     }
   });
 
   it('take overrides per vendor', () => {
-    expect(resolveFeatureFlags({ subscription: { claude: false } }, 'development').subscription).toEqual({ claude: false, codex: true, grok: true });
+    expect(resolveFeatureFlags({ subscription: { claude: false } }, 'development').subscription).toEqual({ claude: false, codex: true, grok: true, gemini: true });
   });
 
   it('explain why a mode is off', () => {

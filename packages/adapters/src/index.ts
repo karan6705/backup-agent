@@ -32,3 +32,25 @@ export {
 } from './codex/launch.js';
 export { CODEX_LOGIN_HINT, codexAccountKind, codexLogin, codexLogout, type ChatgptTokens, type CodexAuth, type CodexLoginOptions, type CodexLoginResult } from './codex/auth.js';
 export * from './claude/hook-protocol.js';
+export { AcpAdapter, type AcpAdapterOptions } from './acp/adapter.js';
+export { SANDBOX_EXEC, seatbeltCommand, seatbeltProfile, sbplPath, type SeatbeltPaths } from './acp/seatbelt.js';
+export { BOARD_TOOL_NAMES, acpOutcome, acpToolActions, boardToolOf, type AcpPermissionOption, type AcpToolCall } from './acp/tools.js';
+export {
+  ACP_KEY_ENV,
+  ACP_SUBSCRIPTION,
+  ACP_VENDORS,
+  ACP_VERIFIED_VERSIONS,
+  GROK_CONFIG_TOML,
+  OPENCODE_PROVIDER_ENV,
+  PROJECT_CONFIG,
+  acpEnv,
+  geminiSystemSettings,
+  opencodeConfig,
+  prepareAcpLaunch,
+  projectConfigFound,
+  type AcpAuthMode,
+  type AcpLaunch,
+  type AcpVendor,
+  type OpencodeProvider,
+} from './acp/vendors.js';
+export { VENDOR_TEAM_ID, checkVendorBinary, findOnPath, type VendorBinary } from './acp/binary.js';

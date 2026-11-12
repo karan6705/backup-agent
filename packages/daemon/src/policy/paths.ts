@@ -131,6 +131,7 @@ const CREDENTIAL_DIRS = [
   '.claude',
   '.codex',
   '.grok',
+  '.gemini',
   '.config/opencode',
   '.local/share/opencode',
   'Library/Keychains',
@@ -177,7 +178,7 @@ export function isDependencyPath(relative: string): boolean {
  * permissions, so writes are always denied: inside the worktree (where a
  * vendor CLI might load project settings) and in the user's home.
  */
-const AGENT_CONFIG_DIRS = ['.claude', '.codex', '.grok', '.opencode', '.gemini', '.cursor'];
+const AGENT_CONFIG_DIRS = ['.claude', '.codex', '.grok', '.opencode', '.gemini', '.cursor', '.agents', '.agent', '_agents', '_agent', '.antigravity'];
 const AGENT_CONFIG_FILES = ['.mcp.json', 'opencode.json', 'opencode.jsonc', '.claude.json'];
 const HOME_AGENT_CONFIG = ['.config/opencode', '.local/share/opencode'];
 

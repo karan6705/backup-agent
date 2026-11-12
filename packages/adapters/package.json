@@ -20,6 +20,7 @@
     "lint": "eslint src"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "catalog:",
     "@agent-rooms/engine": "workspace:*",
     "@agent-rooms/protocol": "workspace:*",
     "zod": "catalog:"

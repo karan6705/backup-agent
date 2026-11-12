@@ -23,6 +23,12 @@ describe('the vendor spawn guard', () => {
     ['a shell running claude', () => cp.spawnSync('/bin/sh', ['-c', 'claude --version'])],
     ['node running the npm package', () => cp.spawnSync(process.execPath, ['/x/node_modules/@anthropic-ai/claude-code/cli.js'])],
     ['the xAI installer path', () => cp.spawnSync('/Users/me/.grok/bin/grok', [])],
+    ['the real grok binary', () => cp.spawnSync('/Users/me/.grok/downloads/grok-macos-aarch64', [])],
+    ['spawn gemini', () => cp.spawn('gemini', ['--acp'])],
+    ['spawn agy', () => cp.spawn('/Users/me/.local/bin/agy', ['acp'])],
+    ['the gemini npm bundle under node', () => cp.spawnSync(process.execPath, ['/x/node_modules/@google/gemini-cli/bundle/gemini.js'])],
+    ['grok under our Seatbelt wrapper', () => cp.spawnSync('/usr/bin/sandbox-exec', ['-f', '/tmp/p.sb', '/usr/local/bin/grok', 'agent', 'stdio'])],
+    ['opencode under our Seatbelt wrapper', () => cp.spawn('/usr/bin/sandbox-exec', ['-f', '/tmp/p.sb', 'opencode', 'acp'])],
   ])('blocks %s', (_what, launch) => {
     expect(launch).toThrow(blocked);
   });

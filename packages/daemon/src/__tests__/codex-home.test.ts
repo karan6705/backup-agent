@@ -37,7 +37,7 @@ describe('the persistent codex home', () => {
     const warnings: { m: string; f?: Record<string, unknown> }[] = [];
     await secureCodexHome(home, { tmutil: tm.bin, platform: 'darwin', logger: { warn: (m, f) => void warnings.push({ m, f }) } });
     expect(warnings).toEqual([
-      { m: 'could not exclude the codex login folder from Time Machine backups', f: { folder: home, error: 'tmutil still reports the folder as included' } },
+      { m: 'could not exclude the login folder from Time Machine backups', f: { folder: home, error: 'tmutil still reports the folder as included' } },
     ]);
   });
 
@@ -56,7 +56,7 @@ describe('the persistent codex home', () => {
     const warnings: string[] = [];
     await secureCodexHome(home, { tmutil: null, logger: { warn: (m) => void warnings.push(m) } });
     expect(fs.statSync(path.join(home, 'auth.json')).mode & 0o777).toBe(0o600);
-    expect(warnings).toEqual(['codex login file was readable by others; set it to owner-only']);
+    expect(warnings).toEqual(['a login file was readable by others; set it to owner-only']);
   });
 
   it('refuses a home or login file that is a link', async () => {
@@ -74,7 +74,7 @@ describe('the persistent codex home', () => {
     const home = path.join(tempDir('ar-ch-'), 'codex-home');
     const warnings: string[] = [];
     await secureCodexHome(home, { tmutil: '/nonexistent/tmutil', platform: 'darwin', logger: { warn: (m) => void warnings.push(m) } });
-    expect(warnings).toEqual(['could not exclude the codex login folder from Time Machine backups']);
+    expect(warnings).toEqual(['could not exclude the login folder from Time Machine backups']);
     const tm = fakeTmutil();
     await secureCodexHome(home, { tmutil: tm.bin, platform: 'linux' });
     expect(tm.calls()).toEqual([]);

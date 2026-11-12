@@ -25,6 +25,8 @@ export interface SecureCodexHomeOptions {
   tmutil?: string | null;
   logger?: Pick<Logger, 'warn'>;
   platform?: NodeJS.Platform;
+  /** The vendor's login files inside the home, checked by metadata only. Default codex's auth.json. */
+  credentialFiles?: string[];
 }
 
 export async function secureCodexHome(home: string, options: SecureCodexHomeOptions = {}): Promise<void> {
@@ -34,13 +36,14 @@ export async function secureCodexHome(home: string, options: SecureCodexHomeOpti
   if (st.uid !== process.getuid?.()) throw new Error(`${home} belongs to another user`);
   fs.chmodSync(home, 0o700);
 
-  const auth = path.join(home, 'auth.json');
-  const a = lstatOrNull(auth);
-  if (a) {
-    if (!a.isFile()) throw new Error(`${auth} must be a plain file, not a link`);
+  for (const name of options.credentialFiles ?? ['auth.json']) {
+    const file = path.join(home, name);
+    const a = lstatOrNull(file);
+    if (!a) continue;
+    if (!a.isFile()) throw new Error(`${file} must be a plain file, not a link`);
     if ((a.mode & 0o077) !== 0) {
-      fs.chmodSync(auth, 0o600);
-      options.logger?.warn('codex login file was readable by others; set it to owner-only', { file: auth });
+      fs.chmodSync(file, 0o600);
+      options.logger?.warn('a login file was readable by others; set it to owner-only', { file });
     }
   }
 
@@ -54,7 +57,7 @@ export async function secureCodexHome(home: string, options: SecureCodexHomeOpti
       error = err;
     }
     if (!(await isExcluded(tmutil, home))) {
-      options.logger?.warn('could not exclude the codex login folder from Time Machine backups', {
+      options.logger?.warn('could not exclude the login folder from Time Machine backups', {
         folder: home,
         error: error === undefined ? 'tmutil still reports the folder as included' : String(error),
       });
@@ -87,3 +90,9 @@ function run(bin: string, args: string[], timeout: number): Promise<string> {
     execFile(bin, args, { shell: false, timeout }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
   });
 }
+
+/**
+ * The same protections for any app-owned login home: grok's GROK_HOME
+ * (auth.json) and gemini's GEMINI_CLI_HOME (.gemini/oauth_creds.json).
+ */
+export const secureLoginHome = secureCodexHome;

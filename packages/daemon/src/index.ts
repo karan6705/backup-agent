@@ -1,5 +1,5 @@
-export { startDaemon, defaultDataDir, codexHomeDir, type Daemon, type DaemonOptions } from './daemon.js';
-export { secureCodexHome, TMUTIL } from './agents/codex-home.js';
+export { startDaemon, defaultDataDir, codexHomeDir, loginHomeDir, type Daemon, type DaemonOptions, type LoginHomeVendor } from './daemon.js';
+export { secureCodexHome, secureLoginHome, TMUTIL } from './agents/codex-home.js';
 export {
   assertSubscription,
   buildKind,
@@ -54,4 +54,5 @@ export { resolvePath, mergeFlags, isCredentialPath, type MergeFlag, type Changed
 export { startClaudeAgent, type ClaudeAgent, type ClaudeAgentOptions } from './agents/claude.js';
 export { ApiKeys, API_KEYS, KEYCHAIN_SERVICE, osKeychain, isApiKeyName, type ApiKeyName, type SecretStore } from './keychain.js';
 export { startCodexAgent, type CodexAgent, type CodexAgentOptions } from './agents/codex.js';
+export { startAcpAgent, type AcpAgent, type AcpAgentOptions } from './agents/acp.js';
 export { launchAgent, type AgentSpec, type LaunchedAgent } from './agents/launch.js';

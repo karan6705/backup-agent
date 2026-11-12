@@ -109,7 +109,12 @@ export interface SessionLaunch {
     | { kind: 'none' }
     | { kind: 'codex-workspace-write'; writableRoots: string[]; networkAccess: boolean }
     /** Claude Code's bash sandbox, launched with claudeSandboxSettings (adapters/claude/launch.ts). */
-    | { kind: 'claude-bash-sandbox'; writableRoots: string[]; networkAccess: boolean };
+    | { kind: 'claude-bash-sandbox'; writableRoots: string[]; networkAccess: boolean }
+    /**
+     * Our Seatbelt profile around an ACP agent (adapters/acp/seatbelt.ts). Network
+     * stays on (the agent needs its model API), so it never counts as confined.
+     */
+    | { kind: 'agent-rooms-seatbelt'; writableRoots: string[]; networkAccess: true };
 }
 
 /**

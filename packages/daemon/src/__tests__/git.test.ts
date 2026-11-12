@@ -63,7 +63,7 @@ describe('createGit', () => {
 });
 
 describe('process launches in the daemon', () => {
-  it('happen only in worktrees/git.ts and the codex home backup exclusion', () => {
+  it('happen only in worktrees/git.ts, the login home backup exclusion and the vendor sign-in', () => {
     const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -78,7 +78,11 @@ describe('process launches in the daemon', () => {
     };
     walk(src);
     // agents/codex-home.ts runs only /usr/bin/tmutil isexcluded and addexclusion <home>: a fixed binary, an argument array, no shell.
-    expect(offenders.sort()).toEqual([path.join('agents', 'codex-home.ts'), path.join('worktrees', 'git.ts')]);
+    // cli/agent-login.ts runs only the checked vendor binary's own sign-in (`grok login`, `gemini`), argument arrays, shell: false.
+    expect(offenders.sort()).toEqual([path.join('agents', 'codex-home.ts'), path.join('cli', 'agent-login.ts'), path.join('worktrees', 'git.ts')]);
+    const login = fs.readFileSync(path.join(src, 'cli', 'agent-login.ts'), 'utf8');
+    expect(login.match(/\bspawn\(/g)).toHaveLength(1);
+    expect(login).toContain('spawn(bin, args, { cwd: home, env, stdio: deps.stdio ?? \'inherit\', shell: false })');
     const home = fs.readFileSync(path.join(src, 'agents', 'codex-home.ts'), 'utf8');
     expect(home.match(/execFile\(/g)).toHaveLength(1);
     expect(home.match(/\brun\([^)]*\)/g)?.filter((c) => !c.startsWith('run(bin')).sort()).toEqual([

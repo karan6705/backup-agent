@@ -95,6 +95,9 @@ importers:
       '@agent-rooms/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@agentclientprotocol/sdk':
+        specifier: 'catalog:'
+        version: 1.3.0(zod@4.6.7)
       zod:
         specifier: 'catalog:'
         version: 4.6.7

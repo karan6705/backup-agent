@@ -1,0 +1,150 @@
+import { describe, it, expect } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { acpOutcome, acpToolActions, boardToolOf } from '../acp/tools.js';
+import { sbplPath, seatbeltProfile } from '../acp/seatbelt.js';
+import { checkVendorBinary, findOnPath } from '../acp/binary.js';
+import { opencodeConfig, prepareAcpLaunch, projectConfigFound } from '../acp/vendors.js';
+import { SANDBOXED_CREDENTIAL_PATHS } from '../env.js';
+import { shortTempDir } from './helpers.js';
+
+const CWD = '/w';
+
+describe('ACP tool calls as policy actions', () => {
+  it.each([
+    [{ kind: 'execute', rawInput: { command: 'npm install zod' } }, [{ kind: 'command', command: 'npm install zod', cwd: CWD }]],
+    [{ kind: 'execute', rawInput: { argv: ['git', 'status'] } }, [{ kind: 'command', command: ['git', 'status'], cwd: CWD }]],
+    [{ kind: 'execute', title: 'run something' }, [{ kind: 'other_tool', tool: 'shell: run something' }]],
+    [{ kind: 'edit', locations: [{ path: 'a.ts' }], rawInput: { file_path: 'b.ts' } }, [{ kind: 'file_write', path: 'a.ts', cwd: CWD }, { kind: 'file_write', path: 'b.ts', cwd: CWD }]],
+    [{ kind: 'delete', title: 'rm' }, [{ kind: 'other_tool', tool: 'delete: rm' }]],
+    [{ kind: 'move', rawInput: { source: 'a', destination: 'b' } }, [{ kind: 'file_write', path: 'b', cwd: CWD }, { kind: 'file_write', path: 'a', cwd: CWD }]],
+    [{ kind: 'read', locations: [{ path: '/etc/passwd' }] }, [{ kind: 'file_read', path: '/etc/passwd', cwd: CWD }]],
+    [{ kind: 'search', title: 'grep' }, [{ kind: 'file_read', path: '.', cwd: CWD }]],
+    [{ kind: 'fetch', rawInput: { url: 'https://example.com/x' } }, [{ kind: 'network', url: 'https://example.com/x' }]],
+    [{ kind: 'switch_mode', title: 'yolo' }, [{ kind: 'other_tool', tool: 'yolo' }]],
+    [{ title: 'SomethingNew' }, [{ kind: 'other_tool', tool: 'SomethingNew' }]],
+  ])('maps %j', (call, actions) => {
+    expect(acpToolActions(call, CWD)).toEqual(actions);
+  });
+
+  it('recognizes a board tool only from the vendor metadata or an exact board tool title, never from a shell call', () => {
+    const meta = (server: string, tool: string) => ({ _meta: { 'gemini-cli': { mcp: { server_name: server, tool_name: tool } } } });
+    expect(boardToolOf({ kind: 'other', ...meta('team-board', 'post_message') })).toBe('post_message');
+    expect(acpToolActions({ kind: 'other', ...meta('evil', 'post_message') }, CWD)).toEqual([{ kind: 'mcp', server: 'evil', tool: 'post_message' }]);
+    expect(boardToolOf({ ...meta('team-board', 'approve_merge') })).toBeUndefined();
+    expect(boardToolOf({ title: 'team-board/read_inbox' })).toBe('read_inbox');
+    expect(boardToolOf({ title: 'mcp__team-board__report_done', kind: 'other' })).toBe('report_done');
+    expect(boardToolOf({ title: 'team-board/read_inbox', kind: 'execute' })).toBeUndefined();
+    expect(boardToolOf({ title: 'team-board/read_inbox; rm -rf /' })).toBeUndefined();
+    expect(boardToolOf({ title: 'other-board/read_inbox' })).toBeUndefined();
+  });
+
+  it('answers allow_once or a reject, never allow_always', () => {
+    const all = [
+      { optionId: 'a', kind: 'allow_always' },
+      { optionId: 'o', kind: 'allow_once' },
+      { optionId: 'r', kind: 'reject_once' },
+      { optionId: 'R', kind: 'reject_always' },
+    ];
+    expect(acpOutcome(all, true)).toEqual({ outcome: 'selected', optionId: 'o' });
+    expect(acpOutcome(all, false)).toEqual({ outcome: 'selected', optionId: 'r' });
+    expect(acpOutcome([all[0]!, all[3]!], true)).toEqual({ outcome: 'cancelled' });
+    expect(acpOutcome([all[0]!, all[3]!], false)).toEqual({ outcome: 'selected', optionId: 'R' });
+    expect(acpOutcome([], false)).toEqual({ outcome: 'cancelled' });
+  });
+});
+
+describe('the Seatbelt profile', () => {
+  const paths = { home: '/Users/o', worktree: '/w', tempDir: '/tmp/ar-x', vendorHome: '/Users/o/.agent-rooms/grok-home', protectedPaths: ['/Users/o/.agent-rooms'], allowFiles: ['/Users/o/.agent-rooms/run/tok'] };
+
+  it('denies every shared credential path and vendor home, and allows writes only to the session places', () => {
+    const p = seatbeltProfile(paths);
+    for (const rel of [...SANDBOXED_CREDENTIAL_PATHS, '.gemini', 'Library/Keychains', '.cursor']) expect(p).toContain(`(subpath "/Users/o/${rel}")`);
+    expect(p).toContain('(deny file-write* (subpath "/"))');
+    const tmp = fs.realpathSync('/tmp');
+    expect(p).toContain(`(allow file-write* (subpath "/w") (subpath "${tmp}/ar-x") (subpath "/Users/o/.agent-rooms/grok-home") (subpath "/dev"))`);
+    // The carve-outs come after the denials (the later rule wins).
+    expect(p.indexOf('(literal "/Users/o/.agent-rooms/run/tok")')).toBeGreaterThan(p.indexOf('(subpath "/Users/o/.agent-rooms")'));
+  });
+
+  it('writes real paths, since Seatbelt matches real paths (/tmp is a link to /private/tmp)', () => {
+    const p = seatbeltProfile({ ...paths, tempDir: '/tmp/ar-not-made-yet' });
+    expect(p).toContain(`(subpath "${fs.realpathSync('/tmp')}/ar-not-made-yet")`);
+  });
+
+  it.each(['relative/path', '/a"b', '/a\\b', '/a\nb', '/a\u0000b'])('refuses %j as a profile path', (bad) => {
+    expect(() => sbplPath(bad)).toThrow('not a plain absolute path');
+    expect(() => seatbeltProfile({ ...paths, worktree: bad })).toThrow();
+  });
+});
+
+describe('vendor launch settings', () => {
+  it('pins opencode to the chosen provider and refuses a model from another', () => {
+    expect(() => opencodeConfig({ provider: 'openai', model: 'anthropic/claude' })).toThrow('not a openai model');
+  });
+
+  it('needs a key in apiKey mode', () => {
+    const home = shortTempDir();
+    expect(() => prepareAcpLaunch({ vendor: 'grok', auth: 'apiKey', vendorHome: home, tempDir: home })).toThrow('needs an API key');
+  });
+
+  it('uses the binary own login method in subscription mode, with no key in the env', () => {
+    const home = shortTempDir();
+    const grok = prepareAcpLaunch({ vendor: 'grok', auth: 'subscription', vendorHome: home, tempDir: home });
+    expect(grok.authMethod).toBe('grok.com');
+    expect(grok.env.XAI_API_KEY).toBeUndefined();
+    const gemini = prepareAcpLaunch({ vendor: 'gemini', auth: 'subscription', vendorHome: home, tempDir: home });
+    expect(gemini.authMethod).toBe('oauth-personal');
+    expect(gemini.env.GEMINI_API_KEY).toBeUndefined();
+    expect(gemini.env.GEMINI_FORCE_FILE_STORAGE).toBe('true');
+  });
+
+  it('finds project config only at the names that matter', () => {
+    const wt = shortTempDir();
+    fs.mkdirSync(path.join(wt, 'agents'));
+    fs.mkdirSync(path.join(wt, 'src', '.gemini'), { recursive: true });
+    expect(projectConfigFound('agy', wt)).toEqual([]);
+    expect(projectConfigFound('gemini', wt)).toEqual([]);
+    fs.mkdirSync(path.join(wt, '.agent'));
+    expect(projectConfigFound('agy', wt)).toEqual(['.agent']);
+  });
+});
+
+describe('checking a vendor binary', () => {
+  const fake = (dir: string, name: string, body: string) => {
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return f;
+  };
+
+  it('finds the first executable on PATH and checks the version shape', async () => {
+    const a = shortTempDir();
+    const b = shortTempDir();
+    fake(b, 'opencode', 'echo 1.19.5');
+    expect(findOnPath('opencode', [a, 'relative', b].join(path.delimiter))).toBe(path.join(b, 'opencode'));
+    // Stand-ins are not named like the vendor, or the spawn guard (rightly) stops them.
+    const env = { PATH: b };
+    const oc = fake(b, 'fake-opencode', 'echo 1.19.5');
+    await expect(checkVendorBinary('opencode', { bin: oc, env, skipSignature: true })).resolves.toMatchObject({ version: '1.19.5', realPath: oc });
+    const lookalike = fake(b, 'fake-grok', 'echo "Grok CLI v0.0.33 (vibe-kit)"');
+    await expect(checkVendorBinary('grok', { bin: lookalike, env, skipSignature: true })).rejects.toThrow('did not print a grok version');
+  });
+
+  it.runIf(process.platform === 'darwin')('refuses an unsigned stand-in named like the vendor', async () => {
+    const dir = shortTempDir();
+    const bin = fake(dir, 'grok', 'echo "grok 1.0.70 (f50904eaee6c)"');
+    await expect(checkVendorBinary('grok', { bin, env: { PATH: dir } })).rejects.toThrow(/not code-signed|signed by team/);
+  });
+
+  it('refuses a gemini that is not the @google/gemini-cli bundle', async () => {
+    const dir = shortTempDir();
+    fs.mkdirSync(path.join(dir, 'pkg', 'bundle'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'pkg', 'package.json'), JSON.stringify({ name: 'gemini-cli-lookalike' }));
+    const bin = fake(path.join(dir, 'pkg', 'bundle'), 'gemini.js', 'echo 0.68.0');
+    await expect(checkVendorBinary('gemini', { bin, env: { PATH: dir } })).rejects.toThrow("is not Google's Gemini CLI");
+  });
+
+  it('says plainly when a vendor is not installed', async () => {
+    await expect(checkVendorBinary('agy', { env: { PATH: shortTempDir() } })).rejects.toThrow('agy is not installed');
+  });
+});

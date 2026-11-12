@@ -134,7 +134,7 @@
     },
     "sandbox": {
       "built-in profiles": "docs: off by default; on macOS the profiles do not block child network; custom profiles in sandbox.toml take kernel-enforced deny lists",
-      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
     "unverified": "anything inside a model turn: session/request_permission shape and options, tool kinds, interrupt (session/cancel). Needs an xAI key or grok login; then the new live test."
   },
@@ -166,7 +166,7 @@
     },
     "sandbox": {
       "own": "none",
-      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
     "unverified": "anything inside a model turn: that 'ask' arrives as session/request_permission, its options, interrupt."
   },
@@ -200,7 +200,7 @@
     },
     "sandbox": {
       "own": "Seatbelt relaunch of the whole CLI (SEATBELT_PROFILE built-ins, custom profiles from the project .gemini/): not used",
-      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
     "unverified": "anything inside a model turn: request_permission options (toolCall._meta['gemini-cli'].mcp names the server per docs), interrupt."
   },
@@ -230,7 +230,7 @@
       "session/new mcpServers": "verified: stdio server starts; built-in plugin 'swarm' is enabled in <home>/config/config.json by default"
     },
     "sandbox": {
-      "our Seatbelt wrapper": "verified: runs normally under /usr/bin/sandbox-exec with our profile (allow default; deny read+write of credential folders; writes only to the worktree, session temp and its app-owned home); the board MCP server still starts"
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
     },
     "unverified": "anything inside a model turn, and which built-in plugins expose MCP servers or hooks."
   }

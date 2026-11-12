@@ -38,6 +38,8 @@ export interface DaemonOptions {
   secrets?: SecretStore;
   /** Codex subscription mode's persistent CODEX_HOME. Default: codex-home in the data folder. */
   codexHome?: string;
+  /** Grok and Gemini subscription modes' persistent homes. Default: grok-home and gemini-home in the data folder. */
+  loginHomes?: Partial<Record<LoginHomeVendor, string>>;
   /** The Time Machine tool for the codex login folder's backup exclusion; null skips it. Default /usr/bin/tmutil. */
   tmutil?: string | null;
   /** Feature flag overrides; the rest come from the build kind (features.ts). */
@@ -63,6 +65,8 @@ export interface Daemon {
   readonly features: FeatureFlags;
   /** Where codex keeps its own ChatGPT login (subscription mode). No agent may read it. */
   readonly codexHome: string;
+  /** Where grok (GROK_HOME) and gemini (GEMINI_CLI_HOME) keep their own logins (subscription mode). No agent may read them. */
+  readonly loginHomes: Record<LoginHomeVendor, string>;
   readonly tmutil: string | null;
   readonly logger: Logger;
   stop(): void;
@@ -79,6 +83,14 @@ export function defaultDataDir(): string {
  */
 export function codexHomeDir(dataDir: string): string {
   return path.join(dataDir, 'codex-home');
+}
+
+/** ACP vendors with a subscription login of their own. */
+export type LoginHomeVendor = 'grok' | 'gemini';
+
+/** The persistent home where a vendor keeps its own login: grok-home, gemini-home. In the data folder, like codex-home. */
+export function loginHomeDir(dataDir: string, vendor: LoginHomeVendor): string {
+  return path.join(dataDir, `${vendor}-home`);
 }
 
 /**
@@ -154,6 +166,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       keys: new ApiKeys(options.secrets ?? osKeychain()),
       features: resolveFeatureFlags(options.features),
       codexHome: options.codexHome ?? codexHomeDir(dataDir),
+      loginHomes: {
+        grok: options.loginHomes?.grok ?? loginHomeDir(dataDir, 'grok'),
+        gemini: options.loginHomes?.gemini ?? loginHomeDir(dataDir, 'gemini'),
+      },
       tmutil: options.tmutil === undefined ? TMUTIL : options.tmutil,
       logger,
       stop: () => {

@@ -14,6 +14,7 @@ export const KEYCHAIN_SERVICE = 'agent-rooms';
 export const API_KEYS = {
   openai: { label: 'OpenAI (Codex)', pattern: /^sk-[A-Za-z0-9_-]{20,}$/ },
   xai: { label: 'xAI (Grok)', pattern: /^xai-[A-Za-z0-9_-]{20,}$/ },
+  google: { label: 'Google Gemini API (Gemini CLI, Antigravity)', pattern: /^AIza[A-Za-z0-9_-]{30,}$/ },
   anthropic: { label: 'Anthropic (Claude, API key mode)', pattern: /^sk-ant-[A-Za-z0-9_-]{20,}$/ },
 } as const;
 export type ApiKeyName = keyof typeof API_KEYS;
