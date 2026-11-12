@@ -88,7 +88,7 @@ export function roomScript(room = ROOM) {
     task_id: taskA,
     agent: 'codex',
     branch: `room/${room}/codex/${taskA}`,
-    path: `/home/me/.agent-rooms/worktrees/${room}/codex/${taskA}`,
+    path: `/home/me/.agent-rooms-worktrees/${room}/codex/${taskA}`,
     repo: '/home/me/todo',
     base_commit: 'a'.repeat(40),
   };

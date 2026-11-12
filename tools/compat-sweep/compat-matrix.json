@@ -121,7 +121,8 @@
     }
   },
   "grok": {
-    "version": "1.0.70 (f50904eaee6c)",
+    "version": "1.0.70",
+    "build": "f50904eaee6c",
     "binary": "grok: /Users/<user>/.grok/bin/grok -> ~/.grok/downloads/grok-macos-aarch64 (also linked from ~/.local/bin/grok); Mach-O signed 'Developer ID Application: X.AI Corporation (5Y6N3AJ54S)'. Check: realpath, codesign TeamIdentifier 5Y6N3AJ54S, `grok --version` starts with 'grok '. npm @vibe-kit/grok-cli is a different program.",
     "verifiedOn": "2026-11-11",
     "verifiedBy": "ACP probes from a raw JSON-RPC client (initialize, authenticate, session/new; no prompt, so no model request) with a throwaway HOME, a clean env and placeholder keys, in a hostile git repo that plants .grok/, .claude/, .mcp.json, .cursor/, .gemini/, .opencode/ (plugin + agent), opencode.json, .agents/ (plugin + mcp_config.json), AGENTS.md, GEMINI.md, CLAUDE.md; each planted MCP server or hook only touches a marker file",

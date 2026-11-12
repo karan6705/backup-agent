@@ -1,6 +1,6 @@
 /**
  * Git worktrees: one worktree and branch per (agent, task), outside the
- * user's repository, at <dataDir>/worktrees/<room>/<agent>/<task>, every
+ * user's repository, at <dataDir>-worktrees/<room>/<agent>/<task>, every
  * folder 0700.
  *
  * - Branch names come only from branchName() (`room/<room>/<agent>/<task>`),
@@ -141,8 +141,20 @@ function removeIfEmpty(dir: string): void {
   }
 }
 
+/** Where worktrees live for a data folder: beside it, never in it. */
+export function worktreesRootDir(dataDir: string): string {
+  const resolved = path.resolve(dataDir);
+  return path.join(path.dirname(resolved), `${path.basename(resolved)}-worktrees`);
+}
+
 export class WorktreeManager {
-  /** <dataDir>/worktrees, resolved through any links in dataDir. */
+  /**
+   * <dataDir>-worktrees (a sibling of the data folder), resolved through links.
+   * Not inside the data folder: every sandbox and the policy deny the data
+   * folder outright, and no sandbox has to carve an agent's own worktree back
+   * out of a denied parent (found by the step 10 demo: inside it, an agent
+   * could not write, or under Seatbelt even read, its own worktree).
+   */
   readonly root: string;
   private readonly git: GitRunner;
   /** Open rooms: the repository each one works on and its config fingerprint. */
@@ -152,7 +164,7 @@ export class WorktreeManager {
     private readonly store: EventStore,
     options: { dataDir: string; git?: GitRunner; approvals?: ApprovalService },
   ) {
-    const root = path.join(options.dataDir, 'worktrees');
+    const root = worktreesRootDir(options.dataDir);
     makePrivateDir(root);
     this.root = fs.realpathSync(root);
     this.git = options.git ?? createGit();

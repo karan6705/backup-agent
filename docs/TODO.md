@@ -229,3 +229,27 @@ that will fail or must be un-skipped when it is done.
 - **Model turns are unverified for all four** until the owner stores a key or
   signs in (agent-login): permission request shapes, interrupt.
 - **Added:** 2026-11-11.
+
+## Worktrees: rooms created after an agent's launch
+
+- **What:** worktrees now live beside the data folder (`<data>-worktrees`),
+  so every sandbox can deny the data folder outright. Each launch denies the
+  other rooms' and other agents' worktree folders that exist at that moment
+  (`agentProtectedPaths`). A room created after an agent started is not in
+  its deny list, so that agent could read it.
+- **Done when:** worktree folders get an owner-only layout an agent's sandbox
+  cannot list or read without a per-session grant (for example a fresh
+  random root per session that the daemon links into), or sessions are
+  restarted with an updated deny list when a room is created; with a test.
+- **Added:** 2026-11-12, step 10 (the demo found that worktrees inside the
+  data folder could not be written or read by their own agents).
+
+## Nightly compat job: model turns and agy
+
+- **Model turns are not checked nightly.** The daemon reads API keys only
+  from the OS keychain (rule 3), so CI needs a keychain step fed from repo
+  secrets before the model-turn live tests can run there.
+- **agy is not installed in CI**: no documented installer to pin. The sweep
+  reports it as missing (`--allow-missing agy`).
+- **The workflow runs once the repo has a GitHub remote.**
+- **Added:** 2026-11-12.

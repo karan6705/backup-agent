@@ -113,6 +113,17 @@ describe('an ACP agent in a room', () => {
     expect(agentProtectedPaths(daemon)).toEqual(expect.arrayContaining([real(daemon.loginHomes.grok), real(daemon.loginHomes.gemini), real(daemon.codexHome)]));
   });
 
+  it('keeps an agent out of other rooms and other agents worktrees, never out of its own', async () => {
+    const { daemon } = await room();
+    const root = daemon.worktrees.root;
+    for (const p of ['roomA/grok/t1', 'roomA/grok/t2', 'roomA/codex/t3', 'roomB/grok/t4']) fs.mkdirSync(path.join(root, p), { recursive: true });
+    const own = path.join(root, 'roomA', 'grok', 't1');
+    const paths = agentProtectedPaths(daemon, own);
+    expect(paths).toEqual(expect.arrayContaining([path.join(root, 'roomB'), path.join(root, 'roomA', 'codex'), path.join(root, 'roomA', 'grok', 't2')]));
+    expect(paths.some((p) => own === p || own.startsWith(`${p}${path.sep}`))).toBe(false);
+    expect(path.relative(daemon.dataDir, root).startsWith('..')).toBe(true);
+  });
+
   it('never counts our Seatbelt profile as a confined sandbox (network stays on)', () => {
     expect(
       sandboxActive({ roomId: ROOM, agent: 'grok', engine: 'acp', worktree: '/w', tempDir: '/t', trust: 'own', sandbox: { kind: 'agent-rooms-seatbelt', writableRoots: ['/w', '/t'], networkAccess: true } }),

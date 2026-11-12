@@ -86,7 +86,7 @@ export async function startCodexAgent(daemon: Daemon, options: CodexAgentOptions
         home: mode === 'subscription' ? daemon.codexHome : privateDir('codex-home'),
         auth,
         board,
-        protectedPaths: agentProtectedPaths(daemon),
+        protectedPaths: agentProtectedPaths(daemon, worktree),
         ...(options.model ? { model: options.model } : {}),
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.codexBin ? { codexBin: options.codexBin } : {}),

@@ -72,7 +72,7 @@ describe('creating a worktree', () => {
     const task = newTask();
     const wt = await daemon.worktrees.create({ roomId: ROOM, agent: 'codex', taskId: task });
 
-    const root = fs.realpathSync(path.join(dataDir, 'worktrees'));
+    const root = fs.realpathSync(`${dataDir}-worktrees`);
     expect(wt.path).toBe(path.join(root, ROOM, 'codex', task));
     expect(path.relative(fs.realpathSync(repo), wt.path).startsWith('..')).toBe(true);
     for (const dir of [root, path.join(root, ROOM), path.join(root, ROOM, 'codex'), wt.path]) expect(mode(dir), dir).toBe(0o700);

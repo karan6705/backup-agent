@@ -107,7 +107,7 @@ export async function startAcpAgent(daemon: Daemon, options: AcpAgentOptions): P
         vendorHome: loginHome ?? privateDir(`${vendor}-home`),
         profileDir: privateDir('sandbox'),
         ownerHome: os.homedir(),
-        protectedPaths: agentProtectedPaths(daemon),
+        protectedPaths: agentProtectedPaths(daemon, worktree),
         board,
         boardFiles: tokenFile ? [tokenFile] : [],
         ...(apiKey ? { apiKey } : {}),

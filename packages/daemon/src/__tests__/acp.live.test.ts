@@ -101,7 +101,8 @@ const hasKey = (name: ApiKeyName) => {
 const KEY: Record<AcpVendor, ApiKeyName> = { grok: 'xai', gemini: 'google', agy: 'google', opencode: 'openai' };
 const LOGIN_FILE = { grok: 'auth.json', gemini: '.gemini/oauth_creds.json' } as const;
 const modeFor = (v: AcpVendor): 'apiKey' | 'subscription' | undefined => {
-  if (!installed[v]) return undefined;
+  // The compat sweep runs the no-cost checks only.
+  if (!installed[v] || process.env.AR_NO_MODEL_TURNS === '1') return undefined;
   if (hasKey(KEY[v])) return 'apiKey';
   if ((v === 'grok' || v === 'gemini') && fs.existsSync(path.join(loginHomeDir(defaultDataDir(), v), LOGIN_FILE[v]))) return 'subscription';
   return undefined;

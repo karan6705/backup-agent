@@ -212,7 +212,7 @@ describe('worktree events', () => {
       task_id: taskId,
       agent: 'codex',
       branch: `room/${room}/codex/${taskId}`,
-      path: `/home/me/.agent-rooms/worktrees/${room}/codex/${taskId}`,
+      path: `/home/me/.agent-rooms-worktrees/${room}/codex/${taskId}`,
       repo: '/home/me/My Projects (old)/todo',
       base_commit: 'a'.repeat(40),
       ...over.payload,

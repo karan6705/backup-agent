@@ -18,10 +18,26 @@ import type { Daemon } from '../daemon.js';
 import type { SessionLaunch } from '../policy/engine.js';
 import type { Trust } from '../policy/rules.js';
 
-/** Folders no agent may read: the data folder, and every persistent login home by name. */
-export function agentProtectedPaths(daemon: Daemon): string[] {
+/**
+ * Folders no agent may read: the data folder, every persistent login home by
+ * name, and, given the agent's own worktree, every other room's worktrees and
+ * the other agents' worktrees in its room as they exist at launch (siblings,
+ * never a parent of its own worktree, so no sandbox needs a nested allow).
+ * Rooms created after the launch are not covered (docs/TODO.md).
+ */
+export function agentProtectedPaths(daemon: Daemon, ownWorktree?: string): string[] {
   const real = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : path.join(fs.realpathSync(path.dirname(p)), path.basename(p)));
-  return [...new Set([fs.realpathSync(daemon.dataDir), real(daemon.codexHome), ...Object.values(daemon.loginHomes).map(real)])];
+  const out = [fs.realpathSync(daemon.dataDir), real(daemon.codexHome), ...Object.values(daemon.loginHomes).map(real)];
+  const root = daemon.worktrees.root;
+  const own = ownWorktree ? fs.realpathSync(ownWorktree) : undefined;
+  const rel = own ? path.relative(root, own).split(path.sep) : [];
+  if (own && rel.length >= 3 && !rel[0]!.startsWith('..')) {
+    const [room, agent] = rel;
+    const others = (dir: string, keep: string) =>
+      fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n !== keep).map((n) => path.join(dir, n)) : [];
+    out.push(...others(root, room!), ...others(path.join(root, room!), agent!), ...others(path.join(root, room!, agent!), rel[2]!));
+  }
+  return [...new Set(out)];
 }
 
 export interface AgentSpec {

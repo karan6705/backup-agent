@@ -71,7 +71,7 @@ export function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptions): P
         mode: options.mode,
         sandbox: sandboxed,
         tempDir,
-        protectedPaths: agentProtectedPaths(daemon),
+        protectedPaths: agentProtectedPaths(daemon, worktree),
         mcpConfig: mcpConfigFile,
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.model ? { model: options.model } : {}),

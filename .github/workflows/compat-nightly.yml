@@ -1,0 +1,53 @@
+name: compat-nightly
+
+# Nightly: do the pinned vendor CLIs still behave the way Agent Rooms was
+# verified against (tools/compat-sweep/compat-matrix.json)? Installs each CLI
+# at its pinned version and runs the compat sweep with its no-cost live
+# checks: start-up under our sandbox in a hostile worktree, and the API
+# redirect check. Placeholder keys only, no model requests, so it needs no
+# secrets. macOS, because our agent sandbox is Seatbelt.
+#
+# agy is not installed here: there is no documented installer to pin (it is
+# reported as missing, not as a regression). Model-turn checks are not run
+# here: the daemon reads API keys only from the OS keychain (docs/TODO.md).
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sweep:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build
+
+      # The CLIs, each at the version in the compat matrix. Our code never
+      # bundles them; this runner installs them as a user would.
+      - name: Install the pinned vendor CLIs
+        run: |
+          set -euo pipefail
+          pin() { node -e "const m=require('./tools/compat-sweep/compat-matrix.json'); process.stdout.write(m['$1'].version)"; }
+          npm install --global --no-audit --no-fund \
+            "@anthropic-ai/claude-code@$(pin claude)" \
+            "@openai/codex@$(pin codex)" \
+            "opencode-ai@$(pin opencode)" \
+            "@google/gemini-cli@$(pin gemini)"
+          # xAI's documented installer takes the version as its argument. Downloaded to a
+          # file and then run, never piped into a shell.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/grok-install.sh" https://x.ai/cli/install.sh
+          bash "$RUNNER_TEMP/grok-install.sh" "$(pin grok)"
+          echo "$HOME/.grok/bin" >> "$GITHUB_PATH"
+
+      - name: Compat sweep (versions, binaries, flags, start-up and redirect checks)
+        run: pnpm --filter @agent-rooms/compat-sweep sweep -- --live --allow-missing agy

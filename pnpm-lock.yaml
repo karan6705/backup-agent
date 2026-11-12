@@ -254,6 +254,25 @@ importers:
         specifier: 'catalog:'
         version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)
 
+  tools/compat-sweep:
+    dependencies:
+      '@agent-rooms/adapters':
+        specifier: workspace:*
+        version: link:../../packages/adapters
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.5
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 3.2.7(@types/node@22.20.5)(tsx@4.23.15)(yaml@2.9.1)
+
 packages:
 
   '@agentclientprotocol/sdk@1.3.0':

@@ -21,7 +21,8 @@
     "test:live": "AR_BUILD=development vitest run --config vitest.live.config.ts",
     "keys": "node dist/cli/keys.js",
     "codex-login": "AR_BUILD=development node dist/cli/codex-login.js",
-    "agent-login": "AR_BUILD=development node dist/cli/agent-login.js"
+    "agent-login": "AR_BUILD=development node dist/cli/agent-login.js",
+    "demo": "AR_BUILD=development node dist/demo.js"
   },
   "dependencies": {
     "@agent-rooms/adapters": "workspace:*",
