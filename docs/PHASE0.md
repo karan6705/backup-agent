@@ -22,6 +22,14 @@ needs first.
   - Worktrees (daemon-made branch names, `execFile` only), leases, the Team
     Board service, the keychain, feature flags, `codex-login` and
     `agent-login`.
+  - Package installs run by the daemon: agents ask with the board's
+    `request_install` (their own npm commands are refused); one card shows
+    the exact package, version, registry, install scripts and package.json
+    script changes; npm runs with `--ignore-scripts` (scripts need a typed
+    confirmation) in its own sandbox, with network only to the registry
+    through a loopback allowlist proxy.
+  - A post-turn lease check: any worktree change outside the agent's write
+    leases is flagged at once.
   - The end-to-end demo (`pnpm --filter @agent-rooms/daemon demo`).
 - **`packages/adapters`**: one interface, three adapters.
   - Claude: stream-json, PreToolUse hook to the daemon, Claude's own sandbox.
@@ -37,7 +45,7 @@ needs first.
 Every agent: an app-owned config home (never the owner's), only the Team
 Board as MCP server, every permission request through the policy engine
 (never "always allow"), its own worktree as the only writable project
-folder, the data folder and every other worktree denied, and a version gate
+folder (for Codex, only its lease paths in it), the data folder and every other worktree denied, and a version gate
 at launch (release builds refuse versions we have not verified).
 
 ## Verified live, against the real CLIs
@@ -50,18 +58,31 @@ at launch (release builds refuse versions we have not verified).
 | Sandbox: no writes outside the worktree, credential and data folders unreadable, a room created later unreadable | claude, codex, and the ACP agents (Seatbelt) |
 | Phase 0 exit: Claude and Codex exchange board messages, one package install approved end to end, no credential in events, logs or files | claude + codex (subscription) |
 | End-to-end demo | see below |
-| Full git history secret scan (gitleaks 8.28.0) | clean; five reviewed test fixtures in `.gitleaksignore` |
+| Daemon-run npm install: real registry through the proxy, other hosts refused, an install script cannot read another worktree or write home | npm (installs.live.test.ts) |
+| Codex write entries from leases: only lease paths writable, the rest of the worktree readable | codex 0.165.0 (command/exec, no model) |
+| Full git history secret scan (gitleaks 8.28.0) | clean (31 commits, 2026-11-12); five reviewed test fixtures in `.gitleaksignore` |
 
-**Demo run (2026-11-12):** run once with Gemini as the tester on the owner's
-Google login, plus Claude and Codex on the owner's plans. It stopped at
-start-up, before any agent took a turn (no plan usage): Google refused the
-signed-in Gemini CLI session with "This client is no longer supported for
-Gemini Code Assist for individuals ... migrate to the Antigravity suite".
-Gemini subscription mode is now off in every build. The demo's orchestration
-is covered by `demo.test.ts` (stand-in agents through the real board, policy
-engine and approval card); a real run needs a tester with an API key (a
-Google key for Gemini or agy, an xAI key for grok, or an OpenAI key for
-OpenCode) or a grok login.
+**Demo runs (2026-11-12), Claude and Codex on the owner's plans:**
+
+1. With Gemini as the tester: stopped at start-up, before any turn. Google
+   refused the Gemini CLI session ("This client is no longer supported for
+   Gemini Code Assist for individuals"); Gemini subscription mode is now
+   off in every build.
+2. Two agents (`--tester codex`): steps 1 to 5 passed with real turns
+   (README section, function, test, board message, untrusted envelope
+   delivered). Step 6 failed: the install was approved, but Claude's
+   sandbox has no network, so its `npm install` could not download. Claude
+   reported $0.27 over 3 turns; Codex on a subscription reports no cost.
+   Permission shapes that differed from the mapping: Codex's file writes
+   inside its worktree never asked (its sandbox allowed them, so leases were
+   not enforced for Codex), and its board call arrived as
+   `mcpServer/elicitation/request` (already handled).
+3. Fixes: the daemon runs installs itself (above), Codex gets its leases as
+   write entries, the post-turn lease check, real token usage, and vendor
+   ids exempt from the entropy check. Step 6 alone was then rerun with
+   Claude and passed: one card, the daemon installed left-pad 1.3.0, and the
+   step checked it on disk. (Claude's turn was still running when the step
+   passed, so that run recorded no turn usage.)
 
 ## Open items (details in docs/TODO.md)
 
@@ -73,8 +94,11 @@ OpenCode) or a grok login.
 - **agy**: refused when a repo has `.agents/` (common in real repos), and its
   web tools have no switch we found.
 - **Model turns not yet seen** for grok, OpenCode, Gemini and agy (no key or
-  working login yet), so their permission-request shapes are unverified, and
-  so is the real end-to-end demo.
+  working login yet), so their permission-request shapes are unverified.
+  Codex token usage and Codex writes to a lease granted after launch are
+  not yet seen in a live turn.
+- **Other package managers** (pnpm, yarn, pip, cargo, go): refused until
+  each gets the npm treatment.
 - **Gemini subscription is off**: Google no longer serves Gemini CLI on
   personal logins. Gemini and agy run on a Google API key.
 - **Merge queue** must call `mergeFlags()`; **lease renewal** waits for the
