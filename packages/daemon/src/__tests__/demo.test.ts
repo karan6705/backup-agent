@@ -93,6 +93,23 @@ describe('the end-to-end demo', () => {
     expect(worktreesRootDir('/home/me/.agent-rooms/')).toBe('/home/me/.agent-rooms-worktrees');
   });
 
+  it('runs as two agents with --tester codex: Codex writes the function and the test under one lease', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let text = '';
+    const started: string[] = [];
+    const launch: DemoLauncher = (daemon, spec) => (started.push(`${spec.role}:${spec.agent}`), standIns(daemon, spec));
+    output.on('data', (d: Buffer) => {
+      text += d.toString('utf8');
+      if (d.toString('utf8').includes('Type y to allow') && !input.writableEnded) input.write('y\n');
+    });
+    const code = await runDemo({ input, output, tester: 'codex', launch, baseDir: tempDir('ar-demo-'), stepTimeoutMs: 20_000, daemon: { logger: silent, secrets: memorySecrets(), tmutil: null } });
+    expect(started).toEqual(['docs:claude', 'code:codex']);
+    expect(text).toContain('lease src/**, test/**');
+    expect(code).toBe(0);
+    expect(text).toContain('Demo passed.');
+  }, 120_000);
+
   it('reports a step that never happens instead of hanging', async () => {
     const lazy: DemoLauncher = (daemon, spec) =>
       launchAgent(daemon, { roomId: spec.roomId, agent: spec.agent, taskId: spec.taskId, engine: 'acp', worktree: spec.worktree, sandbox: () => ({ kind: 'none' }) }, () => new StandIn(async () => undefined));

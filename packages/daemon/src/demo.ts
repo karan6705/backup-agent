@@ -3,7 +3,8 @@
  *
  *   1. Claude writes a README section.
  *   2. Codex writes a function.
- *   3. The tester (grok by default; --tester gemini|agy|opencode) writes its test.
+ *   3. The tester (grok by default; --tester gemini|agy|opencode, or codex for a
+ *      two-agent run where Codex also writes the test) writes its test.
  *   4. Codex posts to Claude through the Team Board.
  *   5. Claude receives that message in an untrusted envelope (delivered at its
  *      turn boundary, or by read_inbox).
@@ -52,7 +53,7 @@ export type DemoLauncher = (daemon: Daemon, spec: DemoLaunch) => Promise<Launche
 export interface DemoOptions {
   input: NodeJS.ReadableStream;
   output: NodeJS.WritableStream;
-  tester?: AcpVendor;
+  tester?: AcpVendor | 'codex';
   launch?: DemoLauncher;
   /** Default: a fresh temp folder, removed afterwards unless keep is set. */
   baseDir?: string;
@@ -131,7 +132,7 @@ export const DEMO_STEPS: Step[] = [
 ];
 
 /** The real launcher: Claude on the owner's login, Codex and the tester on a subscription login if there is one, else a keychain key. */
-export function realLauncher(tester: AcpVendor): DemoLauncher {
+export function realLauncher(tester: AcpVendor | 'codex'): DemoLauncher {
   const dataDir = defaultDataDir();
   const keys = (() => {
     try {
@@ -156,6 +157,7 @@ export function realLauncher(tester: AcpVendor): DemoLauncher {
       if (!signedIn && !hasKey('openai')) throw new Error('Codex needs a ChatGPT login (codex-login) or an OpenAI key (keys set openai)');
       return startCodexAgent(daemon, { ...base, auth: signedIn ? 'subscription' : 'apiKey', ...(keys ? { keys } : {}) });
     }
+    if (tester === 'codex') throw new Error('codex is not an ACP tester; with --tester codex, Codex writes the test in its own session');
     const key = tester === 'grok' ? 'xai' : tester === 'opencode' ? 'openai' : 'google';
     const login = (tester === 'grok' || tester === 'gemini') && hasLogin(dataDir, tester);
     if (!hasKey(key) && !login) {
@@ -218,14 +220,17 @@ export async function runDemo(options: DemoOptions): Promise<number> {
     say(`Room ${roomId}: repo ${repo}`);
 
     // One task, worktree and write lease per role, all made by the coordinator.
+    // --tester codex: two agents, Codex writes the function and its test (one session, one lease for both).
+    const twoAgents = tester === 'codex';
     const plan: Record<DemoRole, { agent: string; globs: string[] }> = {
       docs: { agent: AGENTS.docs, globs: ['README.md'] },
-      code: { agent: AGENTS.code, globs: ['src/**'] },
+      code: { agent: AGENTS.code, globs: twoAgents ? ['src/**', 'test/**'] : ['src/**'] },
       tests: { agent: tester, globs: ['test/**'] },
     };
     const worktrees = {} as Record<DemoRole, string>;
     const running = {} as Record<DemoRole, LaunchedAgent<AgentAdapter>>;
-    for (const role of ['docs', 'code', 'tests'] as const) {
+    const roles = twoAgents ? (['docs', 'code'] as const) : (['docs', 'code', 'tests'] as const);
+    for (const role of roles) {
       const { agent, globs } = plan[role];
       const taskId = uuidv7();
       daemon.store.append({ room_id: roomId, type: 'task', ...COORDINATOR, causal_chain: [], payload: { action: 'created', task_id: taskId } });
@@ -238,6 +243,10 @@ export async function runDemo(options: DemoOptions): Promise<number> {
       a.adapter.onEvent((e) => e.type === 'error' && say(`  ${agent}: ${terminalSafe(e.message, 300)}`));
       agents.push(a);
       running[role] = a;
+    }
+    if (twoAgents) {
+      worktrees.tests = worktrees.code;
+      running.tests = running.code;
     }
 
     for (const [i, step] of DEMO_STEPS.entries()) {
@@ -258,7 +267,7 @@ export async function runDemo(options: DemoOptions): Promise<number> {
     }
     // Turns and cost per agent, from the agents' own turn events. Subscription turns report no cost.
     say('\nTurns and reported cost:');
-    for (const role of ['docs', 'code', 'tests'] as const) {
+    for (const role of roles) {
       const agent = plan[role].agent;
       const turns = daemon.store.events(roomId).filter((e) => e.type === 'agent' && e.payload.action === 'turn_completed' && e.payload.agent === agent);
       const cost = turns.reduce((sum, e) => sum + Number((e.payload as { usage?: { cost_usd?: number } }).usage?.cost_usd ?? 0), 0);
@@ -293,9 +302,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const i = process.argv.indexOf(name);
     return i >= 0 ? process.argv[i + 1] : undefined;
   };
-  const tester = (arg('--tester') ?? 'grok') as AcpVendor;
-  if (!['grok', 'gemini', 'agy', 'opencode'].includes(tester)) {
-    process.stderr.write('--tester must be grok, gemini, agy or opencode\n');
+  const tester = (arg('--tester') ?? 'grok') as AcpVendor | 'codex';
+  if (!['grok', 'gemini', 'agy', 'opencode', 'codex'].includes(tester)) {
+    process.stderr.write('--tester must be grok, gemini, agy, opencode or codex\n');
     process.exit(2);
   }
   const dump = arg('--dump');
