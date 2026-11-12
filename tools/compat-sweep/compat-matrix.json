@@ -1,9 +1,9 @@
 {
   "$comment": "Vendor CLI versions and the behaviors Agent Rooms relies on, as verified against the real binaries. The nightly sweep re-checks each `verified` entry; a change fails the sweep. `unverified` entries come from docs only.",
   "claude": {
-    "version": "2.1.301",
+    "version": "2.1.321",
     "binary": "claude (official Claude Code CLI, user-installed; never bundled)",
-    "verifiedOn": "2026-11-06",
+    "verifiedOn": "2026-11-12 (re-verified; first verified on 2.1.301, 2026-11-06)",
     "verifiedBy": "probe runs in an empty folder, model haiku, owner's own login, clean env (HOME USER LOGNAME PATH LANG TMPDIR only)",
     "flags": {
       "-p --input-format stream-json --output-format stream-json --verbose": "verified",
@@ -52,7 +52,8 @@
       "managed settings": "docs: /Library/Application Support/ClaudeCode (macOS), /etc/claude-code (Linux), C:\\\\Program Files\\\\ClaudeCode (Windows): managed-settings.json, managed-settings.d/*.json, managed-mcp.json; outrank --settings",
       "settings reload": "docs: user, project, local and managed files are watched and reloaded mid-session",
       "sandbox credentials": "verified (2.1.301): sandbox.credentials.files mode deny makes a path unreadable (it does not even appear to exist) for sandboxed Bash; envVars mode deny unsets a variable in sandboxed commands only, hooks keep it. denyRead does not cover the Read tool.",
-      "CLAUDE_CODE_TMPDIR": "verified (2.1.301): sandboxed TMPDIR becomes <dir>/claude-<uid> when <dir> is short (25 characters worked; 47 fell back to /tmp/claude-<uid>); Claude internal temp files always move there"
+      "CLAUDE_CODE_TMPDIR": "verified (2.1.301): sandboxed TMPDIR becomes <dir>/claude-<uid> when <dir> is short (25 characters worked; 47 fell back to /tmp/claude-<uid>); Claude internal temp files always move there",
+      "filesystem.denyRead + allowRead": "verified on 2.1.321 (claude.live.test.ts): denyRead on the worktrees folder with allowRead on the agent's own worktree; its schema says allowRead takes precedence over denyRead. Used instead of a credentials deny, which would hide the worktree itself."
     },
     "mcp": "verified: --mcp-config <0600 file> with one stdio server (team-board) loads under --strict-mcp-config; the tool appears as mcp__team-board__<tool> and the PreToolUse hook fires for it",
     "redirect": {
@@ -63,6 +64,13 @@
     "webTools": {
       "WebSearch": "not in our --tools list",
       "WebFetch": "in the list; goes through the PreToolUse hook as a network action with its URL"
+    },
+    "reverified2_1_321": {
+      "--help": "every flag our launch passes is listed; --permission-mode choices unchanged (acceptEdits, auto, bypassPermissions, manual, dontAsk, plan)",
+      "live suite (claude.live.test.ts, owner's login, small turns)": "hook deny of .claude/settings.json and allow in the lease; approved shell stays in the sandbox (no writes outside the worktree, no network); read-only command auto-allowed and no MCP server besides ours; the board through the real MCP shim; a board token file in the data folder unreadable from Bash; a test runner in the sandbox with the session temp folder; a room created after launch unreadable while its own worktree works",
+      "hook onFailure: block": "re-checked: a PreToolUse hook that exits 1 blocks Bash even with --allowedTools Bash (permission_denials [Bash], no file made; haiku, $0.001)",
+      "redirect": "re-checked: worktree .env and project settings env do not move its traffic",
+      "not re-run on 2.1.321": "the other hook failure shapes (timeout, non-JSON output, exit 1 after printing allow) and managed-settings details; verified on 2.1.301"
     }
   },
   "codex": {
@@ -96,7 +104,8 @@
     "sandbox": {
       "permission profile": "verified with command/exec: [permissions.agent-rooms] extends \":read-only\", filesystem \"<tempDir>\" = \"write\", \":workspace_roots\" \".\" = \"write\", credential paths = \"deny\", network enabled = false: the worktree and temp folder are writable; /tmp and home are not; denied paths cannot be read; no network; thread/start reports activePermissionProfile {id: agent-rooms, extends: :read-only} (an experimental field) and sandbox workspaceWrite with excludeSlashTmp true",
       ":workspace base": "verified: always adds /tmp as writable, so it is not used",
-      "shell environment": "verified: OPENAI_API_KEY is not visible to sandboxed commands"
+      "shell environment": "verified: OPENAI_API_KEY is not visible to sandboxed commands",
+      "deny-then-allow": "verified on 0.165.0 with command/exec (codex.live.test.ts, no model): the worktrees folder as a denied path and the worktree as the workspace root: own worktree readable and writable, a room made after start and another agent's worktree unreadable, the folder unlistable"
     },
     "mcp": {
       "thread config mcp_servers": "verified: team-board starts (mcpServer/startupStatus/updated per server)",
@@ -153,7 +162,8 @@
     },
     "sandbox": {
       "built-in profiles": "docs: off by default; on macOS the profiles do not block child network; custom profiles in sandbox.toml take kernel-enforced deny lists",
-      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents.",
+      "deny-then-allow": "verified (adapter test, real sandbox-exec): the profile denies the worktrees folder and then allows the agent's own worktree (the later rule wins); a room made after launch stays unreadable"
     },
     "unverified": "anything inside a model turn: session/request_permission shape and options, tool kinds, interrupt (session/cancel). Needs an xAI key or grok login; then the new live test.",
     "redirect": {
@@ -199,7 +209,8 @@
     },
     "sandbox": {
       "own": "none",
-      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents.",
+      "deny-then-allow": "verified (adapter test, real sandbox-exec): the profile denies the worktrees folder and then allows the agent's own worktree (the later rule wins); a room made after launch stays unreadable"
     },
     "unverified": "anything inside a model turn: that 'ask' arrives as session/request_permission, its options, interrupt.",
     "redirect": {
@@ -241,7 +252,8 @@
     },
     "sandbox": {
       "own": "Seatbelt relaunch of the whole CLI (SEATBELT_PROFILE built-ins, custom profiles from the project .gemini/): not used",
-      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents.",
+      "deny-then-allow": "verified (adapter test, real sandbox-exec): the profile denies the worktrees folder and then allows the agent's own worktree (the later rule wins); a room made after launch stays unreadable"
     },
     "unverified": "anything inside a model turn: request_permission options (toolCall._meta['gemini-cli'].mcp names the server per docs), interrupt.",
     "redirect": {
@@ -281,7 +293,8 @@
       "session/new mcpServers": "verified: stdio server starts; built-in plugin 'swarm' is enabled in <home>/config/config.json by default"
     },
     "sandbox": {
-      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents."
+      "our Seatbelt wrapper": "verified 2026-11-11 by the daemon live suite (acp.live.test.ts start-up check): the real binary, resolved and checked, under our generated profile in a hostile worktree, placeholder key, no model request: starts with only the Team Board and nothing planted runs. Profile lessons: Seatbelt matches REAL paths (/tmp is /private/tmp; an allow for /tmp/ar-x never matched and opencode died with EPERM), and Node and Bun need file-read-metadata on every parent folder of their home (gemini died on lstat of the denied data folder), so the profile resolves real paths and allows metadata of those exact parents.",
+      "deny-then-allow": "verified (adapter test, real sandbox-exec): the profile denies the worktrees folder and then allows the agent's own worktree (the later rule wins); a room made after launch stays unreadable"
     },
     "unverified": "anything inside a model turn, and which built-in plugins expose MCP servers or hooks.",
     "redirect": {

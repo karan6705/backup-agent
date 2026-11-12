@@ -10,34 +10,40 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { AgentAdapter, BoardServerLaunch } from '@agent-rooms/adapters';
+import { findOnPath, gateVendorVersion, type AgentAdapter, type BoardServerLaunch, type VendorName } from '@agent-rooms/adapters';
 import { TEAM_BOARD_SERVER } from '@agent-rooms/protocol';
 import { SHIM_MAIN } from '@agent-rooms/team-board-mcp';
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { Daemon } from '../daemon.js';
 import type { SessionLaunch } from '../policy/engine.js';
 import type { Trust } from '../policy/rules.js';
+import { buildKind } from '../features.js';
 
 /**
  * Folders no agent may read: the data folder, every persistent login home by
- * name, and, given the agent's own worktree, every other room's worktrees and
- * the other agents' worktrees in its room as they exist at launch (siblings,
- * never a parent of its own worktree, so no sandbox needs a nested allow).
- * Rooms created after the launch are not covered (docs/TODO.md).
+ * name, and the whole worktrees folder (every room's worktrees, including
+ * rooms created later). Each sandbox and the policy engine allow back only
+ * the agent's own worktree: deny-then-allow, verified for Seatbelt (rule
+ * order), Claude (filesystem.allowRead over denyRead) and Codex (workspace
+ * root over a denied parent, command/exec on 0.165.0).
  */
-export function agentProtectedPaths(daemon: Daemon, ownWorktree?: string): string[] {
+export function agentProtectedPaths(daemon: Daemon): string[] {
   const real = (p: string) => (fs.existsSync(p) ? fs.realpathSync(p) : path.join(fs.realpathSync(path.dirname(p)), path.basename(p)));
-  const out = [fs.realpathSync(daemon.dataDir), real(daemon.codexHome), ...Object.values(daemon.loginHomes).map(real)];
-  const root = daemon.worktrees.root;
-  const own = ownWorktree ? fs.realpathSync(ownWorktree) : undefined;
-  const rel = own ? path.relative(root, own).split(path.sep) : [];
-  if (own && rel.length >= 3 && !rel[0]!.startsWith('..')) {
-    const [room, agent] = rel;
-    const others = (dir: string, keep: string) =>
-      fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n !== keep).map((n) => path.join(dir, n)) : [];
-    out.push(...others(root, room!), ...others(path.join(root, room!), agent!), ...others(path.join(root, room!, agent!), rel[2]!));
-  }
-  return [...new Set(out)];
+  return [...new Set([fs.realpathSync(daemon.dataDir), daemon.worktrees.root, real(daemon.codexHome), ...Object.values(daemon.loginHomes).map(real)])];
+}
+
+/**
+ * The launch-time version gate for a vendor CLI (adapters/vendor-version.ts):
+ * a release build refuses a version Agent Rooms has not verified; a
+ * development build warns and runs the free flag check. Returns the binary
+ * to spawn. `known` is a version the caller already read from the binary.
+ */
+export async function gateLaunchVersion(daemon: Daemon, vendor: VendorName, bin?: string, known?: string): Promise<string> {
+  const resolved = bin ?? findOnPath(vendor);
+  if (!resolved) throw new Error(`${vendor} is not installed (not on PATH)`);
+  const gate = await gateVendorVersion(vendor, resolved, { release: buildKind() === 'release', ...(known ? { version: known } : {}) });
+  for (const note of gate.notes) daemon.logger.warn(note, { vendor, version: gate.version });
+  return resolved;
 }
 
 export interface AgentSpec {

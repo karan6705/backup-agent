@@ -95,11 +95,12 @@ export function seatbeltProfile(input: SeatbeltPaths): string {
     `(deny file-read* file-write* ${denied.map(subpath).join(' ')})`,
     '(deny file-write* (subpath "/"))',
     `(allow file-write* ${writable.map(subpath).join(' ')} (subpath "/dev"))`,
-    // Carved back out of the denied folders: this session's own home and files.
-    `(allow file-read* file-write* ${[paths.vendorHome, paths.tempDir].map(subpath).join(' ')}${(paths.allowFiles ?? []).map((f) => ` ${literal(f)}`).join('')})`,
+    // Carved back out of the denied folders (the worktrees folder holds every room's worktrees):
+    // this session's own worktree, home and files. Verified: the later allow wins.
+    `(allow file-read* file-write* ${[paths.worktree, paths.vendorHome, paths.tempDir].map(subpath).join(' ')}${(paths.allowFiles ?? []).map((f) => ` ${literal(f)}`).join('')})`,
     // Node and Bun resolve real paths, which needs lstat on every parent folder (verified: gemini and
     // opencode die with EPERM otherwise). Metadata only, of those exact folders, never their contents.
-    `(allow file-read-metadata ${ancestors([paths.vendorHome, paths.tempDir, ...(paths.allowFiles ?? [])]).map(literal).join(' ')})`,
+    `(allow file-read-metadata ${ancestors([paths.worktree, paths.vendorHome, paths.tempDir, ...(paths.allowFiles ?? [])]).map(literal).join(' ')})`,
     '',
   ].join('\n');
 }

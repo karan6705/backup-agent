@@ -11,7 +11,7 @@ import { agentLoginCommand } from '../cli/agent-login.js';
 import { sandboxActive } from '../policy/engine.js';
 import { SubscriptionDisabledError } from '../features.js';
 import { cleanup, memorySecrets, runCleanup } from './claude-harness.js';
-import { ROOM, tempDir } from './fixtures.js';
+import { OTHER_ROOM, ROOM, tempDir } from './fixtures.js';
 
 afterEach(runCleanup);
 
@@ -113,15 +113,39 @@ describe('an ACP agent in a room', () => {
     expect(agentProtectedPaths(daemon)).toEqual(expect.arrayContaining([real(daemon.loginHomes.grok), real(daemon.loginHomes.gemini), real(daemon.codexHome)]));
   });
 
-  it('keeps an agent out of other rooms and other agents worktrees, never out of its own', async () => {
+  it('protects the whole worktrees folder, outside the data folder', async () => {
     const { daemon } = await room();
-    const root = daemon.worktrees.root;
-    for (const p of ['roomA/grok/t1', 'roomA/grok/t2', 'roomA/codex/t3', 'roomB/grok/t4']) fs.mkdirSync(path.join(root, p), { recursive: true });
-    const own = path.join(root, 'roomA', 'grok', 't1');
-    const paths = agentProtectedPaths(daemon, own);
-    expect(paths).toEqual(expect.arrayContaining([path.join(root, 'roomB'), path.join(root, 'roomA', 'codex'), path.join(root, 'roomA', 'grok', 't2')]));
-    expect(paths.some((p) => own === p || own.startsWith(`${p}${path.sep}`))).toBe(false);
-    expect(path.relative(daemon.dataDir, root).startsWith('..')).toBe(true);
+    expect(agentProtectedPaths(daemon)).toContain(daemon.worktrees.root);
+    expect(path.relative(daemon.dataDir, daemon.worktrees.root).startsWith('..')).toBe(true);
+  });
+
+  it('lets file tools use the agent own worktree but not another room created later', async () => {
+    const { daemon, base } = await room();
+    const repo = path.join(base, 'repo');
+    fs.mkdirSync(repo);
+    const { createGit, gitOk } = await import('../worktrees/git.js');
+    const git = createGit();
+    await gitOk(git, repo, ['init', '-q', '-b', 'main']);
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
+    await gitOk(git, repo, ['add', '-A']);
+    await gitOk(git, repo, ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '-m', 'a']);
+    await daemon.worktrees.openRoom(ROOM, repo);
+    const { uuidv7 } = await import('@agent-rooms/protocol');
+    const task = uuidv7();
+    daemon.store.append({ room_id: ROOM, type: 'task', origin: 'owner', actor: { kind: 'coordinator', id: 'coordinator' }, causal_chain: [], payload: { action: 'created', task_id: task } });
+    const wt = await daemon.worktrees.create({ roomId: ROOM, agent: 'grok', taskId: task });
+    daemon.leases.request({ roomId: ROOM, agent: 'grok', taskId: task, globs: ['**'], mode: 'write' });
+    const session = daemon.policy.registerSession({ roomId: ROOM, agent: 'grok', taskId: task, engine: 'acp', worktree: wt.path, trust: 'own', sandbox: { kind: 'none' } });
+    // A room created after this session started.
+    const later = path.join(daemon.worktrees.root, OTHER_ROOM, 'codex', 'x');
+    fs.mkdirSync(later, { recursive: true });
+    fs.writeFileSync(path.join(later, 'secret.ts'), 'other room');
+    const ask = (action: Parameters<typeof daemon.policy.authorize>[0]['action']) =>
+      daemon.policy.authorize({ session, origin: 'own_agent', causalChain: [], action, vendor: { tool: 't', ref: 'r', raw: {} } });
+    expect(await ask({ kind: 'file_write', path: 'src/x.ts' })).toMatchObject({ outcome: 'allow' });
+    expect(await ask({ kind: 'file_read', path: 'a.txt' })).toMatchObject({ outcome: 'allow' });
+    expect(await ask({ kind: 'file_read', path: path.join(later, 'secret.ts') })).toMatchObject({ outcome: 'deny' });
+    expect(await ask({ kind: 'file_write', path: path.join(later, 'secret.ts') })).toMatchObject({ outcome: 'deny' });
   });
 
   it('never counts our Seatbelt profile as a confined sandbox (network stays on)', () => {

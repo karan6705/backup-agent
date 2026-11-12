@@ -1,10 +1,16 @@
 import { describe, it, expect } from 'vitest';
+import { VERIFIED_VERSIONS } from '@agent-rooms/adapters';
 import { FLAGS, VENDORS, missingFlags, pinnedVersions } from './sweep.js';
 
 describe('the compat sweep', () => {
   it('has a pinned version in the matrix for every vendor it checks', () => {
     const pinned = pinnedVersions();
     for (const v of VENDORS) expect(pinned[v], v).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it('keeps the launch-time verified versions equal to the matrix', () => {
+    const pinned = pinnedVersions();
+    for (const v of VENDORS) expect(VERIFIED_VERSIONS[v], v).toContain(pinned[v]);
   });
 
   it('finds flags only as whole option names in help text', () => {

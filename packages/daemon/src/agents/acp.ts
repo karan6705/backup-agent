@@ -25,7 +25,7 @@ import { assertSubscription } from '../features.js';
 import type { ApiKeyName, ApiKeys } from '../keychain.js';
 import type { Trust } from '../policy/rules.js';
 import { secureLoginHome } from './codex-home.js';
-import { agentProtectedPaths, launchAgent, type LaunchedAgent } from './launch.js';
+import { agentProtectedPaths, gateLaunchVersion, launchAgent, type LaunchedAgent } from './launch.js';
 
 /** Which keychain key each vendor's API-key mode uses. */
 const VENDOR_KEY: Record<Exclude<AcpVendor, 'opencode'>, ApiKeyName> = { grok: 'xai', gemini: 'google', agy: 'google' };
@@ -82,7 +82,12 @@ export async function startAcpAgent(daemon: Daemon, options: AcpAgentOptions): P
     };
   }
 
-  const bin = options.testBin ?? (await checkVendorBinary(vendor, { ...(options.bin ? { bin: options.bin } : {}), ...(options.env ? { env: options.env } : {}) })).bin;
+  let bin: string;
+  if (options.testBin) bin = options.testBin;
+  else {
+    const checked = await checkVendorBinary(vendor, { ...(options.bin ? { bin: options.bin } : {}), ...(options.env ? { env: options.env } : {}) });
+    bin = await gateLaunchVersion(daemon, vendor, checked.bin, checked.version);
+  }
 
   return launchAgent(
     daemon,
@@ -107,7 +112,7 @@ export async function startAcpAgent(daemon: Daemon, options: AcpAgentOptions): P
         vendorHome: loginHome ?? privateDir(`${vendor}-home`),
         profileDir: privateDir('sandbox'),
         ownerHome: os.homedir(),
-        protectedPaths: agentProtectedPaths(daemon, worktree),
+        protectedPaths: agentProtectedPaths(daemon),
         board,
         boardFiles: tokenFile ? [tokenFile] : [],
         ...(apiKey ? { apiKey } : {}),

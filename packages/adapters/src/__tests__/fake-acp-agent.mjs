@@ -57,6 +57,14 @@ async function handle(m) {
       return { sessionId, ...(config.mode ? { modes: { currentModeId: config.mode, availableModes: [] } } : {}) };
     case 'session/prompt': {
       record({ kind: 'prompt', params: m.params });
+      for (const p of config.promptReads ?? []) {
+        try {
+          fs.readFileSync(p);
+          record({ kind: 'probe', op: 'prompt-read', path: p, ok: true });
+        } catch (e) {
+          record({ kind: 'probe', op: 'prompt-read', path: p, ok: false, code: e.code });
+        }
+      }
       for (const p of config.permissions ?? []) {
         const answer = await request('session/request_permission', { sessionId, ...p });
         record({ kind: 'permission', toolCall: p.toolCall, answer });

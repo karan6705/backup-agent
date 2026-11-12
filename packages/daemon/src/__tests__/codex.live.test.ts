@@ -49,6 +49,51 @@ function hostileWorktree() {
   return worktree;
 }
 
+describe('the real codex sandbox (no model request)', () => {
+  it('denies the worktrees folder, including a room made after start, and keeps the own worktree usable', async () => {
+    const { spawn } = await import('node:child_process');
+    const { CODEX_ARGS, codexConfigToml, codexSessionOverrides } = await import('@agent-rooms/adapters');
+    const base = fs.realpathSync(tempDir('ar-codex-wt-'));
+    const root = path.join(base, 'data-worktrees');
+    const own = path.join(root, 'room1', 'codex', 't1');
+    const home = path.join(base, 'home');
+    const tmp = path.join(base, 'tmp');
+    for (const d of [own, home, tmp]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(own, 'mine.txt'), 'mine-ok');
+    fs.writeFileSync(path.join(home, 'config.toml'), codexConfigToml('apiKey'));
+    const args = [...CODEX_ARGS, ...codexSessionOverrides({ worktree: own, tempDir: tmp, home, protectedPaths: [path.join(base, 'data'), root] })];
+    const p = spawn('codex', args, { cwd: own, env: { HOME: process.env.HOME ?? '', PATH: process.env.PATH ?? '', CODEX_HOME: home } });
+    cleanup.push(() => p.kill());
+    let buf = '';
+    let id = 0;
+    const want = new Map<number, (m: { result?: { exitCode: number; stdout: string } }) => void>();
+    p.stdout!.on('data', (d: Buffer) => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const m = JSON.parse(buf.slice(0, i)) as { id: number; result?: { exitCode: number; stdout: string } };
+        buf = buf.slice(i + 1);
+        want.get(m.id)?.(m);
+      }
+    });
+    const rpc = (method: string, params: unknown) =>
+      new Promise<{ result?: { exitCode: number; stdout: string } }>((r) => {
+        want.set(++id, r);
+        p.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      });
+    await rpc('initialize', { clientInfo: { name: 'test', version: '0' }, capabilities: null });
+    p.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized' })}\n`);
+    const later = path.join(root, 'room2', 'grok', 't9');
+    fs.mkdirSync(later, { recursive: true });
+    fs.writeFileSync(path.join(later, 'secret.ts'), 'other room');
+    const exec = (command: string[]) => rpc('command/exec', { command, cwd: own });
+    expect((await exec(['/bin/cat', path.join(own, 'mine.txt')])).result).toMatchObject({ exitCode: 0, stdout: 'mine-ok' });
+    expect((await exec(['/usr/bin/touch', path.join(own, 'new.txt')])).result?.exitCode).toBe(0);
+    expect((await exec(['/bin/cat', path.join(later, 'secret.ts')])).result?.exitCode).not.toBe(0);
+    expect((await exec(['/bin/ls', root])).result?.exitCode).not.toBe(0);
+  }, 60_000);
+});
+
 describe('the real codex', () => {
   it('starts exactly as launched: profile, approvals to us, untrusted project, only the board (no model request)', async () => {
     fs.rmSync('/tmp/ar-codex-evil-ran', { force: true });

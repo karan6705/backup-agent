@@ -15,7 +15,7 @@ import { ClaudeAdapter, type ClaudeMode } from '@agent-rooms/adapters';
 import type { Daemon } from '../daemon.js';
 import { assertSubscription } from '../features.js';
 import type { Trust } from '../policy/rules.js';
-import { agentProtectedPaths, launchAgent, type LaunchedAgent } from './launch.js';
+import { agentProtectedPaths, gateLaunchVersion, launchAgent, type LaunchedAgent } from './launch.js';
 
 export { makeSessionTempDir, removeSessionTempDir } from './launch.js';
 
@@ -42,13 +42,11 @@ export interface ClaudeAgentOptions {
 
 export type ClaudeAgent = LaunchedAgent<ClaudeAdapter>;
 
-export function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptions): Promise<ClaudeAgent> {
+export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptions): Promise<ClaudeAgent> {
   // The owner's own `claude` login is Claude's subscription mode.
-  try {
-    assertSubscription(daemon.features, 'claude');
-  } catch (err) {
-    return Promise.reject(err as Error);
-  }
+  assertSubscription(daemon.features, 'claude');
+  // The real claude (not a test stand-in): a version Agent Rooms has verified, or the dev checks.
+  if (options.claudeBin === undefined || options.claudeBin === 'claude') await gateLaunchVersion(daemon, 'claude');
   const sandboxed = options.sandbox !== false;
   return launchAgent(
     daemon,
@@ -71,7 +69,7 @@ export function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptions): P
         mode: options.mode,
         sandbox: sandboxed,
         tempDir,
-        protectedPaths: agentProtectedPaths(daemon, worktree),
+        protectedPaths: agentProtectedPaths(daemon),
         mcpConfig: mcpConfigFile,
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.model ? { model: options.model } : {}),

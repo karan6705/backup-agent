@@ -21,7 +21,7 @@ import { assertSubscription } from '../features.js';
 import { secureCodexHome } from './codex-home.js';
 import type { ApiKeys } from '../keychain.js';
 import type { Trust } from '../policy/rules.js';
-import { agentProtectedPaths, launchAgent, type LaunchedAgent } from './launch.js';
+import { agentProtectedPaths, gateLaunchVersion, launchAgent, type LaunchedAgent } from './launch.js';
 
 export interface CodexAgentOptions {
   roomId: string;
@@ -46,6 +46,7 @@ export type CodexAgent = LaunchedAgent<CodexAdapter>;
 
 export async function startCodexAgent(daemon: Daemon, options: CodexAgentOptions): Promise<CodexAgent> {
   const mode = options.auth ?? 'apiKey';
+  if (options.codexBin === undefined) await gateLaunchVersion(daemon, 'codex');
   let auth: CodexAuth;
   if (mode === 'subscription') {
     assertSubscription(daemon.features, 'codex');
@@ -86,7 +87,7 @@ export async function startCodexAgent(daemon: Daemon, options: CodexAgentOptions
         home: mode === 'subscription' ? daemon.codexHome : privateDir('codex-home'),
         auth,
         board,
-        protectedPaths: agentProtectedPaths(daemon, worktree),
+        protectedPaths: agentProtectedPaths(daemon),
         ...(options.model ? { model: options.model } : {}),
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.codexBin ? { codexBin: options.codexBin } : {}),

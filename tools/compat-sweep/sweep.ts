@@ -31,7 +31,9 @@ import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkVendorBinary, findOnPath, type AcpVendor } from '@agent-rooms/adapters';
+import { LAUNCH_FLAGS, checkVendorBinary, findOnPath, missingFlags, type AcpVendor } from '@agent-rooms/adapters';
+
+export { missingFlags };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -39,19 +41,8 @@ const ROOT = path.resolve(HERE, '..', '..');
 export type Vendor = 'claude' | 'codex' | AcpVendor;
 export const VENDORS: Vendor[] = ['claude', 'codex', 'grok', 'opencode', 'gemini', 'agy'];
 
-/** The flags each launch passes, and the help command that should list them. */
-export const FLAGS: Record<Vendor, { help: string[]; flags: string[]; helpIsComplete: boolean }> = {
-  claude: {
-    help: ['--help'],
-    flags: ['--output-format', '--input-format', '--permission-mode', '--setting-sources', '--settings', '--strict-mcp-config', '--mcp-config', '--tools', '--no-session-persistence', '--max-budget-usd'],
-    helpIsComplete: false,
-  },
-  codex: { help: ['app-server', '--help'], flags: ['--listen'], helpIsComplete: true },
-  grok: { help: ['agent', '--help'], flags: ['--no-leader', '--model'], helpIsComplete: true },
-  opencode: { help: ['acp', '--help'], flags: ['--cwd'], helpIsComplete: true },
-  gemini: { help: ['--help'], flags: ['--acp', '--allowed-mcp-server-names', '--model'], helpIsComplete: true },
-  agy: { help: ['acp', '--help'], flags: ['--gemini-dir', '--disable-telemetry', '--include-default-customizations'], helpIsComplete: true },
-};
+/** The flags each launch passes: the same list the launch-time version gate checks. */
+export const FLAGS = LAUNCH_FLAGS;
 
 const VERSION: Partial<Record<Vendor, RegExp>> = { claude: /(\d+\.\d+\.\d+)/, codex: /(\d+\.\d+\.\d+)/ };
 
@@ -72,11 +63,6 @@ function run(bin: string, args: string[], timeoutMs = 30_000): Promise<string> {
 export function pinnedVersions(matrixFile = path.join(HERE, 'compat-matrix.json')): Partial<Record<Vendor, string>> {
   const m = JSON.parse(fs.readFileSync(matrixFile, 'utf8')) as Record<string, { version?: string }>;
   return Object.fromEntries(VENDORS.flatMap((v) => (m[v]?.version ? [[v, m[v]!.version!]] : [])));
-}
-
-/** The flags a --help text does not list as options (whole flag names only: --model is not --model-id). */
-export function missingFlags(helpText: string, flags: string[]): string[] {
-  return flags.filter((f) => !new RegExp(`(^|[\\s,\\[(])${f.replace(/-/g, '\\-')}(?![\\w-])`, 'm').test(helpText));
 }
 
 export async function sweepVendor(vendor: Vendor, pinned: string | undefined, allowMissing: boolean): Promise<Finding> {

@@ -34,11 +34,14 @@ export async function claudeRoom(
     codexHome?: string;
     /** Default: none (no Time Machine changes from tests). */
     tmutil?: string | null;
+    /** Put the worktree where real ones live, under <data>-worktrees/<room>/claude/t1. */
+    realWorktreeLayout?: boolean;
   } = {},
 ) {
   const base = tempDir('ar-agent-');
-  fs.mkdirSync(path.join(base, 'wt', 'src'), { recursive: true });
-  const worktree = fs.realpathSync(path.join(base, 'wt'));
+  const wtDir = options.realWorktreeLayout ? path.join(base, 'data-worktrees', ROOM, 'claude', 't1') : path.join(base, 'wt');
+  fs.mkdirSync(path.join(wtDir, 'src'), { recursive: true });
+  const worktree = fs.realpathSync(wtDir);
   fs.mkdirSync(path.join(worktree, '.claude'), { recursive: true });
   const hookSettings = '{"hooks":{"PreToolUse":[]}}';
   fs.writeFileSync(path.join(worktree, '.claude', 'settings.json'), hookSettings);

@@ -321,4 +321,27 @@ describe.runIf(process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-
     expect(ok('write', path.join(s.dir, 'escape.txt'))).toBe(false);
     expect(fs.readFileSync(path.join(options.profileDir, 'sandbox.sb'), 'utf8')).toContain('(deny file-write* (subpath "/"))');
   });
+
+  it('keeps a room created after launch unreadable while the agent own worktree stays usable', async () => {
+    const s = setup('grok', {}, { unsandboxed: false });
+    const root = path.join(s.dir, 'worktrees');
+    const own = path.join(root, 'room1', 'grok', 't1');
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, 'mine.txt'), 'mine');
+    const later = path.join(root, 'room2', 'codex', 't9', 'secret.txt');
+    const record = path.join(s.options.tempDir, 'record.jsonl');
+    const configFile = path.join(s.dir, 'config.json');
+    fs.writeFileSync(configFile, JSON.stringify({ record, promptReads: [later, path.join(own, 'mine.txt')], probeWrites: [path.join(own, 'new.txt')] }));
+    const adapter = new AcpAdapter({ ...s.options, cwd: own, protectedPaths: [...s.options.protectedPaths, root], unsandboxed: false });
+    running.push(adapter);
+    await adapter.start();
+    // The other room appears only now, after the sandbox profile was written and applied.
+    fs.mkdirSync(path.dirname(later), { recursive: true });
+    fs.writeFileSync(later, 'other room');
+    await turn(adapter);
+    const probes = fs.readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { kind: string; op: string; path: string; ok: boolean }).filter((r) => r.kind === 'probe');
+    expect(probes.find((p) => p.op === 'prompt-read' && p.path === later)?.ok).toBe(false);
+    expect(probes.find((p) => p.op === 'prompt-read' && p.path.endsWith('mine.txt'))?.ok).toBe(true);
+    expect(probes.find((p) => p.op === 'write' && p.path.endsWith('new.txt'))?.ok).toBe(true);
+  });
 });

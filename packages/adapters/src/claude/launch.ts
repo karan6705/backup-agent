@@ -74,10 +74,17 @@ export const SANDBOX_DENIED_READS = SANDBOXED_CREDENTIAL_PATHS.map((p) => `~/${p
  * run unsandboxed when the sandbox cannot start.
  */
 export function claudeSandboxSettings(
-  options: { uid?: number; tempDir?: string; protectedPaths?: string[] } = {},
+  options: { uid?: number; tempDir?: string; protectedPaths?: string[]; worktree?: string } = {},
 ): Record<string, unknown> {
   const uid = options.uid ?? process.getuid?.();
   const perUserTemp = uid === undefined ? [] : [`/tmp/claude-${uid}`, `/private/tmp/claude-${uid}`];
+  // A protected folder that holds this agent's own worktree (the worktrees folder) is denied with
+  // denyRead and the worktree allowed back with allowRead, which takes precedence (claude 2.1.321's
+  // own schema). A credentials deny would hide the worktree itself.
+  const wt = options.worktree;
+  const holdsWorktree = (p: string) => wt !== undefined && (wt === p || wt.startsWith(`${p.replace(/\/+$/, '')}/`));
+  const regions = (options.protectedPaths ?? []).filter(holdsWorktree);
+  const secrets = (options.protectedPaths ?? []).filter((p) => !holdsWorktree(p));
   return {
     enabled: true,
     failIfUnavailable: true,
@@ -85,9 +92,13 @@ export function claudeSandboxSettings(
     autoAllowBashIfSandboxed: false,
     excludedCommands: [],
     network: { allowedDomains: [], strictAllowlist: true },
-    filesystem: { denyWrite: perUserTemp, allowWrite: options.tempDir ? [options.tempDir] : [] },
+    filesystem: {
+      denyWrite: perUserTemp,
+      allowWrite: options.tempDir ? [options.tempDir] : [],
+      ...(regions.length > 0 ? { denyRead: regions, allowRead: [wt!] } : {}),
+    },
     credentials: {
-      files: [...SANDBOX_DENIED_READS, ...(options.protectedPaths ?? [])].map((p) => ({ path: p, mode: 'deny' })),
+      files: [...SANDBOX_DENIED_READS, ...secrets].map((p) => ({ path: p, mode: 'deny' })),
       envVars: [{ name: HOOK_ENV.token, mode: 'deny' }],
     },
   };
@@ -112,7 +123,7 @@ export function hookCommand(node: string = process.execPath, client: string = ho
 
 export function claudeSettings(
   command: string = hookCommand(),
-  options: { sandbox?: boolean; tempDir?: string; protectedPaths?: string[] } = {},
+  options: { sandbox?: boolean; tempDir?: string; protectedPaths?: string[]; worktree?: string } = {},
 ): Record<string, unknown> {
   return {
     disableAllHooks: false,
@@ -124,6 +135,7 @@ export function claudeSettings(
           sandbox: claudeSandboxSettings({
             ...(options.tempDir ? { tempDir: options.tempDir } : {}),
             ...(options.protectedPaths ? { protectedPaths: options.protectedPaths } : {}),
+            ...(options.worktree ? { worktree: options.worktree } : {}),
           }),
         }),
     hooks: {
@@ -177,6 +189,7 @@ export function claudeSessionConfig(launch: ClaudeLaunch): SessionConfig {
         sandbox: launch.sandbox !== false,
         ...(launch.tempDir ? { tempDir: launch.tempDir } : {}),
         ...(launch.protectedPaths ? { protectedPaths: launch.protectedPaths } : {}),
+        worktree: launch.cwd,
       }),
     ),
     settingSources: [],

@@ -57,3 +57,4 @@ export {
   type OpencodeProvider,
 } from './acp/vendors.js';
 export { VENDOR_TEAM_ID, checkVendorBinary, findOnPath, type VendorBinary } from './acp/binary.js';
+export { LAUNCH_FLAGS, VERIFIED_VERSIONS, cliVersion, gateVendorVersion, missingFlags, type VendorName, type VersionGate } from './vendor-version.js';

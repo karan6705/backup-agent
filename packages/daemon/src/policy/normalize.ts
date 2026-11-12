@@ -90,7 +90,8 @@ export function normalize(action: ActionInput, ctx: PolicyContext, env: Normaliz
 
 function classify(action: ActionInput, ctx: PolicyContext, env: NormalizeEnv): Unkeyed {
   const worktree = ctx.worktree;
-  const protectedReal = (real: string) => env.protectedDirs.some((d) => isInside(real, d));
+  // Deny-then-allow: the worktrees folder is protected as a whole, this session's own worktree is not.
+  const protectedReal = (real: string) => !isInside(real, worktree) && env.protectedDirs.some((d) => isInside(real, d));
 
   switch (action.kind) {
     case 'command': {

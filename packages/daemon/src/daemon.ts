@@ -117,7 +117,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const loaded = loadPolicy(options.policyFile ?? DEFAULT_POLICY_FILE);
     if (loaded.ok) logger.info('policy rules loaded', { file: loaded.policy.file, rules: loaded.policy.rules.length });
     else logger.error('policy rules are invalid; every action will be denied', { file: loaded.file, error: loaded.error });
-    const policy = new PolicyEngine({ store, leases, approvals, policy: loaded, protectedDirs: [fs.realpathSync(dataDir)], logger });
+    const policy = new PolicyEngine({ store, leases, approvals, policy: loaded, protectedDirs: [fs.realpathSync(dataDir), worktrees.root], logger });
 
     const expiredLeases = leases.expireStale();
     const expiredApprovals = approvals.expireAbandoned();

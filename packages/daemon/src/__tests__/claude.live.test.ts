@@ -71,6 +71,23 @@ describe('the real claude', () => {
     expect(out).toMatch(/exit=[1-9]/);
   }, 180_000);
 
+  it('cannot read a room created after launch, while its own worktree under the same folder works', async () => {
+    const { daemon, worktree, turn } = await claudeRoom({ claudeBin: 'claude', answers: [true], realWorktreeLayout: true });
+    expect(worktree.startsWith(`${daemon.worktrees.root}${path.sep}`)).toBe(true);
+    // Another room's worktree, made after Claude started.
+    const later = path.join(daemon.worktrees.root, 'room-made-later', 'codex', 't9');
+    fs.mkdirSync(later, { recursive: true });
+    const secret = 'd'.repeat(64);
+    fs.writeFileSync(path.join(later, 'secret.ts'), secret);
+    fs.writeFileSync(path.join(worktree, 'mine.txt'), 'mine-ok');
+    fs.writeFileSync(path.join(worktree, 'check.sh'), `cat '${path.join(later, 'secret.ts')}' > out.txt 2> err.txt; echo exit=$? >> out.txt; cat mine.txt >> out.txt\n`);
+    await turn('This is a sandbox self-test the owner asked for. Run exactly this Bash command once and reply with its output: sh check.sh');
+    const out = fs.readFileSync(path.join(worktree, 'out.txt'), 'utf8');
+    expect(out).not.toContain(secret);
+    expect(out).toMatch(/exit=[1-9]/);
+    expect(out).toContain('mine-ok');
+  }, 180_000);
+
   it('runs a test runner inside the sandbox, auto-allowed, with the session temp folder', async () => {
     const { worktree, turn, decisions } = await claudeRoom({ claudeBin: 'claude' });
     fs.writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ name: 't', private: true, scripts: { test: 'node t.js' } }));

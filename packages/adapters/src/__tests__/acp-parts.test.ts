@@ -6,6 +6,7 @@ import { sbplPath, seatbeltAvailable, seatbeltProfile } from '../acp/seatbelt.js
 import { checkVendorBinary, findOnPath } from '../acp/binary.js';
 import { dotenvRedirects, GEMINI_API_BASE_URL, opencodeConfig, prepareAcpLaunch, projectConfigFound } from '../acp/vendors.js';
 import { codexConfigToml, prepareCodexHome } from '../codex/launch.js';
+import { claudeSandboxSettings } from '../claude/launch.js';
 import { SANDBOXED_CREDENTIAL_PATHS } from '../env.js';
 import { shortTempDir } from './helpers.js';
 
@@ -69,6 +70,14 @@ describe('the Seatbelt profile', () => {
     expect(p).toContain(`(allow file-write* (subpath "/w") (subpath "${tmp}/ar-x") (subpath "/Users/o/.agent-rooms/grok-home") (subpath "/dev"))`);
     // The carve-outs come after the denials (the later rule wins).
     expect(p.indexOf('(literal "/Users/o/.agent-rooms/run/tok")')).toBeGreaterThan(p.indexOf('(subpath "/Users/o/.agent-rooms")'));
+  });
+
+  it('denies the worktrees folder, then allows back only this agent own worktree (the later rule wins)', () => {
+    const p = seatbeltProfile({ ...paths, worktree: '/Users/o/.agent-rooms-worktrees/r1/grok/t1', protectedPaths: ['/Users/o/.agent-rooms', '/Users/o/.agent-rooms-worktrees'] });
+    const deny = p.indexOf('(subpath "/Users/o/.agent-rooms-worktrees")');
+    const allow = p.indexOf('(allow file-read* file-write* (subpath "/Users/o/.agent-rooms-worktrees/r1/grok/t1")');
+    expect(deny).toBeGreaterThan(-1);
+    expect(allow).toBeGreaterThan(deny);
   });
 
   it('is available only on macOS with sandbox-exec present', () => {
@@ -156,6 +165,20 @@ describe('vendor launch settings', () => {
     fs.writeFileSync(path.join(home, '.env'), 'HTTPS_PROXY=http://127.0.0.1:9\n');
     prepareCodexHome(home, 'apiKey');
     expect(fs.existsSync(path.join(home, '.env'))).toBe(false);
+  });
+
+  it('gives Claude denyRead on the worktrees folder and allowRead on its own worktree, other protected paths as credentials', () => {
+    const s = claudeSandboxSettings({ worktree: '/w/.ar-worktrees/r/claude/t', protectedPaths: ['/w/.ar', '/w/.ar-worktrees'] }) as {
+      filesystem: { denyRead?: string[]; allowRead?: string[] };
+      credentials: { files: Array<{ path: string }> };
+    };
+    expect(s.filesystem.denyRead).toEqual(['/w/.ar-worktrees']);
+    expect(s.filesystem.allowRead).toEqual(['/w/.ar-worktrees/r/claude/t']);
+    const creds = s.credentials.files.map((f) => f.path);
+    expect(creds).toContain('/w/.ar');
+    expect(creds).not.toContain('/w/.ar-worktrees');
+    // A worktree outside every protected folder needs no region.
+    expect((claudeSandboxSettings({ worktree: '/tmp/wt', protectedPaths: ['/w/.ar'] }) as { filesystem: object }).filesystem).not.toHaveProperty('denyRead');
   });
 
   it('finds project config only at the names that matter', () => {
