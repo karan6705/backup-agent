@@ -19,6 +19,7 @@ import type { SessionLaunch } from '../policy/engine.js';
 import type { Trust } from '../policy/rules.js';
 import { buildKind } from '../features.js';
 import { LeaseCheck } from './lease-check.js';
+import { nodeBinary } from '../node-runtime.js';
 import { StoreClosedError } from '../store/event-store.js';
 
 /**
@@ -147,7 +148,7 @@ export async function launchAgent<A extends AgentAdapter>(
   };
   const tokenFile = secretFile('board.token', boardToken.token);
   const board: BoardServerLaunch = {
-    command: process.execPath,
+    command: nodeBinary(),
     args: [SHIM_MAIN, '--endpoint', daemon.boardServer.endpoint, '--token-file', tokenFile, ...(role === 'planner' ? ['--planner'] : [])],
   };
   const mcpConfigFile = secretFile('mcp.json', JSON.stringify({ mcpServers: { [TEAM_BOARD_SERVER]: board } }));

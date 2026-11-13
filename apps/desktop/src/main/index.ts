@@ -17,6 +17,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DaemonHost } from './daemon-host.js';
+import { findSystemNode, MIN_NODE_MAJOR } from './node.js';
 import { contentSecurityPolicy, isTrustedSender, WEB_PREFERENCES } from './security.js';
 
 // Started from a shell where it is set (VS Code sets it), Electron would run as Node; children must not inherit it.
@@ -46,6 +47,10 @@ function daemonEnv(): Record<string, string> {
   // Stage A (self-alpha): development build (subscription flags on). M10 adds the beta build kind.
   env.AR_BUILD = process.env.AR_BUILD ?? 'development';
   env.AR_DATA_DIR = process.env.AR_DATA_DIR ?? path.join(os.homedir(), '.agent-rooms');
+  // Helper processes (board shim, hook client, npm) need a real Node; without one, agents refuse to start.
+  const node = process.env.AR_NODE_BIN ?? findSystemNode(process.env.PATH);
+  if (node) env.AR_NODE_BIN = node;
+  else log(`no Node ${MIN_NODE_MAJOR} or newer found; agents cannot start until one is installed`);
   return env;
 }
 

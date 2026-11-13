@@ -176,6 +176,10 @@ M1 tests add:
   - Artifacts are code-signed and notarized, and the update metadata carries checksums.
   - The updater refuses an update not signed by our Developer ID.
 - **Build kinds** in `features.ts`: add `beta`. Subscription flags are on in beta (Claude, Codex, Grok; Gemini stays off), and the remote kill switch still applies. `release` keeps Codex and Grok off by default. The release version gate refuses unverified CLI versions; beta warns.
+- **Bundled Node and Electron fuses:**
+  - Ship a pinned Node binary, signed with our Developer ID, for the board shim, the hook client and npm (`AR_NODE_BIN`).
+  - Then turn off Electron's `RunAsNode`, `EnableNodeOptionsEnvironmentVariable` and `EnableNodeCliInspectArguments` fuses in the packaged app (`@electron/fuses`, applied by electron-builder before signing).
+  - A packaging test reads the fuses back from the signed binary, and checks that the app binary with `ELECTRON_RUN_AS_NODE=1`, `NODE_OPTIONS=--require ...` or `--inspect` does not run as Node, load the file or open an inspector.
 - CI: a signed, notarized build in GitHub Actions on a macOS runner, with secrets for the certificate and the notary key.
 - Tests: the build kind table; update channel selection. A packaged-app smoke test: install the DMG, launch, onboarding shows, quit cleanly. Verify the signature and notarization with `spctl` and `stapler validate`.
 
@@ -265,4 +269,9 @@ Details are in `tools/compat-sweep/compat-matrix.json`.
 ## M3 notes (2026-11-13)
 
 - **Running the app:** `pnpm --filter @agent-rooms/desktop stage-daemon` (copies the daemon with its native modules rebuilt for Electron into `apps/desktop/.daemon`), then `pnpm --filter @agent-rooms/desktop build` and `start`; or `test:e2e` for the smoke test. The workspace keeps its Node builds. Do not run electron-rebuild on the staged folder: on 2026-11-13 it also rebuilt the workspace's re2 and broke the Node tests. The script runs node-gyp in the two module folders instead.
-- **Open for M5:** inside the app, the daemon's `process.execPath` is the Electron helper. The board shim and the npm installer both launch `process.execPath`, so before an agent runs from the app they need `ELECTRON_RUN_AS_NODE=1` on those children (Stage A), or the bundled signed Node binary decided in M0 (Stage B, with the RunAsNode fuse off).
+- **Helper processes inside the app (decided 2026-11-13):**
+  - The board shim, Claude's hook client and npm run on a real Node named by `AR_NODE_BIN` (`packages/daemon/src/node-runtime.ts`), never on the Electron helper.
+  - Stage A: the app finds the system's Node 22 or newer (`apps/desktop/src/main/node.ts`). Stage B: the bundled signed Node, with the fuses off (M10).
+  - Inside Electron, the daemon refuses to fall back to its own binary.
+  - Run-as-Node was dropped for Stage A: npm runs install scripts and node-gyp with the same Node, so `ELECTRON_RUN_AS_NODE` would have reached installs.
+- **Runtime variables never reach agents or installs:** `agentEnv` passes only its allowlist, also drops `ELECTRON_*`, `NODE_OPTIONS` and `NODE_INSPECT*` from the source, and throws if our own code tries to set one. The installer's environment is built from scratch. Both are tested.

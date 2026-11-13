@@ -21,6 +21,7 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { findOnPath, SANDBOX_EXEC, seatbeltProfile } from '@agent-rooms/adapters';
+import { nodeBinary } from '../node-runtime.js';
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org/';
 export const NPM_REGISTRY_HOST = 'registry.npmjs.org';
@@ -52,15 +53,16 @@ export interface NpmCli {
 
 /** npm's own JavaScript entry point, run with this Node (npm on PATH is a link or a shell wrapper). */
 export function findNpmCli(env: NodeJS.ProcessEnv = process.env): NpmCli {
+  const node = nodeBinary(env);
   const onPath = findOnPath('npm', env.PATH);
   const candidates = [
     ...(onPath ? [fs.realpathSync(onPath)] : []),
     ...(onPath ? [path.resolve(path.dirname(fs.realpathSync(onPath)), '../lib/node_modules/npm/bin/npm-cli.js')] : []),
-    path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js'),
+    path.resolve(path.dirname(node), '../lib/node_modules/npm/bin/npm-cli.js'),
   ];
   const cli = candidates.find((c) => c.endsWith(`${path.sep}npm-cli.js`) && fs.existsSync(c));
   if (!cli) throw new Error('npm is not installed (no npm-cli.js found)');
-  return { node: process.execPath, cli };
+  return { node, cli };
 }
 
 export interface NpmRun {

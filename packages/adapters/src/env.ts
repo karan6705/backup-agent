@@ -32,10 +32,20 @@ const PASSED_THROUGH = new Set([
   'PATHEXT',
 ]);
 
+/**
+ * Variables that change how a Node or Electron binary starts (run Electron
+ * as plain Node, preload code, open an inspector). Never in an agent's or an
+ * install's environment: not passed through (the allowlist above), and
+ * refused if our own code tries to set one.
+ */
+const RUNTIME_VARIABLE = /^(?:ELECTRON_|NODE_OPTIONS$|NODE_INSPECT|NODE_REPL_EXTERNAL_MODULE$)/;
+
 export function agentEnv(set: Record<string, string>, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const bad = Object.keys(set).filter((k) => RUNTIME_VARIABLE.test(k));
+  if (bad.length > 0) throw new Error(`refusing to give an agent ${bad.join(', ')}`);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
-    if (value !== undefined && (PASSED_THROUGH.has(key) || key.startsWith('LC_'))) env[key] = value;
+    if (value !== undefined && (PASSED_THROUGH.has(key) || key.startsWith('LC_')) && !RUNTIME_VARIABLE.test(key)) env[key] = value;
   }
   return { ...env, ...set };
 }

@@ -22,6 +22,10 @@ const PLANTED: Record<string, string> = {
   OPENAI_BASE_URL: 'http://proxy.invalid',
   HTTPS_PROXY: 'http://proxy.invalid',
   NODE_OPTIONS: '--require /tmp/evil.js',
+  // Inside the app: Electron would run as plain Node, or open an inspector.
+  ELECTRON_RUN_AS_NODE: '1',
+  ELECTRON_ENABLE_LOGGING: '1',
+  NODE_INSPECT_RESUME_ON_START: '1',
   CLAUDE_CODE_SIMPLE: '1',
   CLAUDE_CODE_SAFE_MODE: '1',
   CLAUDE_CONFIG_DIR: '/tmp/other',
@@ -47,5 +51,14 @@ describe.each(ADAPTERS)('%s environment', (_name, build, ownKeys) => {
   it('keeps what the CLI needs to run as the owner, plus only its own variables', () => {
     expect(env).toMatchObject({ HOME: '/home/me', PATH: '/usr/bin', LANG: 'en_US.UTF-8' });
     expect(Object.keys(env).sort()).toEqual(['HOME', 'LANG', 'PATH', ...ownKeys].sort());
+  });
+});
+
+describe('runtime variables', () => {
+  it('never reach an agent: not passed through from the daemon, and refused if our code sets one', () => {
+    for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS']) {
+      expect(agentEnv({}, { PATH: '/usr/bin', [key]: '1' })).not.toHaveProperty(key);
+      expect(() => agentEnv({ [key]: '1' }, {})).toThrow(/refusing to give an agent/);
+    }
   });
 });

@@ -11,7 +11,8 @@
  * keychain entries (claude-credentials.test.ts checks).
  */
 
-import { ClaudeAdapter, type ClaudeMode } from '@agent-rooms/adapters';
+import { ClaudeAdapter, hookCommand, type ClaudeMode } from '@agent-rooms/adapters';
+import { nodeBinary } from '../node-runtime.js';
 import type { Daemon } from '../daemon.js';
 import { assertSubscription } from '../features.js';
 import type { Trust } from '../policy/rules.js';
@@ -74,7 +75,8 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
         ...(options.instructions ? { instructions: options.instructions } : {}),
         ...(options.model ? { model: options.model } : {}),
         ...(options.claudeBin ? { claudeBin: options.claudeBin } : {}),
-        ...(options.hookCommand ? { hookCommand: options.hookCommand } : {}),
+        // The hook client runs on a real Node (inside the app, not the Electron helper).
+        hookCommand: options.hookCommand ?? hookCommand(nodeBinary()),
         ...(options.env ? { env: options.env } : {}),
       }),
   );

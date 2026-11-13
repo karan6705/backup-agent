@@ -68,3 +68,15 @@ describe('the preload bridge', () => {
     expect(i.removeListener).toHaveBeenCalledWith('api:stream', wrapped);
   });
 });
+
+describe('the Node for helper processes (Stage A)', () => {
+  it('takes the first Node 22+ on PATH, then the usual folders; never an older one', async () => {
+    const { findSystemNode } = await import('../main/node');
+    const nodes: Record<string, string> = { '/old/node': 'v20.11.0', '/opt/homebrew/bin/node': 'v24.2.0', '/usr/local/bin/node': 'v22.1.0' };
+    const probe = { exists: (f: string) => f in nodes, version: (f: string) => nodes[f] };
+    expect(findSystemNode('/old:/usr/bin', probe)).toBe('/opt/homebrew/bin/node');
+    expect(findSystemNode('relative:/old', probe)).toBe('/opt/homebrew/bin/node');
+    expect(findSystemNode(undefined, { exists: () => false, version: () => undefined })).toBeUndefined();
+    expect(findSystemNode('/x', { exists: () => true, version: () => 'not node' })).toBeUndefined();
+  });
+});
