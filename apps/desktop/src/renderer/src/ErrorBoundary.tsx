@@ -1,0 +1,20 @@
+import { Component, type ReactNode } from 'react';
+import { safeText } from './text';
+
+/** A rendering error shows what broke instead of a blank window. The daemon keeps running either way. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  override state: { error?: Error } = {};
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  override render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div role="alert" data-testid="render-error" className="p-6 text-sm">
+        <h1 className="mb-2 text-lg font-semibold text-red-300">Something in this window broke.</h1>
+        <p className="mb-2 text-neutral-300">Your rooms keep running. Reload the window (Command+R) to try again.</p>
+        <pre className="whitespace-pre-wrap text-xs text-neutral-400">{safeText(this.state.error.message, 1_000)}</pre>
+      </div>
+    );
+  }
+}

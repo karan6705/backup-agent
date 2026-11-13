@@ -1,10 +1,19 @@
 /**
  * The page's side of the typed API: one function per call, and the stream.
  * Everything the daemon returns that an agent wrote is untrusted text; the
- * components render it as text only (never HTML, never links).
+ * components render it through ./text.ts, as text only.
  */
 
-import type { AgentStatus, ApiResponse, ApiStream, RoomSummary, StatusResult } from '@agent-rooms/protocol';
+import type {
+  AgentStatus,
+  ApiResponse,
+  ApiStream,
+  ApprovalCardWire,
+  BudgetRow,
+  RoomSummary,
+  StatusResult,
+  TimelinePage,
+} from '@agent-rooms/protocol';
 
 export class ApiError extends Error {
   constructor(
@@ -21,10 +30,22 @@ async function call<T>(method: string, params: unknown = {}): Promise<T> {
   return r.result as T;
 }
 
+export interface NewRoomInput {
+  name: string;
+  agents: Array<{ agent: string; vendor: string }>;
+  planner: string;
+}
+
 export const api = {
   status: () => call<StatusResult>('status'),
   rooms: () => call<RoomSummary[]>('rooms.list'),
   agents: () => call<AgentStatus[]>('agents.status'),
+  createRoom: (repo: string, room: NewRoomInput) => call<{ roomId: string; repo: string }>('room.create', { repo, room }),
+  timeline: (roomId: string, afterSeq: number, limit = 200) => call<TimelinePage>('timeline.page', { roomId, afterSeq, limit }),
+  waiting: (roomId: string) => call<ApprovalCardWire[]>('approvals.waiting', { roomId }),
+  answer: (requestId: string, granted: boolean, typed?: string) => call<{ answered: true }>('approval.answer', { requestId, granted, ...(typed !== undefined ? { typed } : {}) }),
+  message: (roomId: string, to: string, body: string) => call<{ messageId: string }>('owner.message', { roomId, to, body }),
+  budgets: (roomId: string) => call<BudgetRow[]>('budgets', { roomId }),
 };
 
 export function onStream(listener: (m: ApiStream) => void): () => void {

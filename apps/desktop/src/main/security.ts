@@ -28,7 +28,7 @@ export const WEB_PREFERENCES = {
  * inline attributes (React style props). In development the Vite dev server
  * needs its own origin and websocket.
  */
-export function contentSecurityPolicy(devServer?: string): string {
+export function contentSecurityPolicy(devServer?: string, options: { meta?: boolean } = {}): string {
   const dev = devServer ? new URL(devServer) : undefined;
   const self = dev ? `'self' ${dev.origin}` : "'self'";
   return [
@@ -41,7 +41,8 @@ export function contentSecurityPolicy(devServer?: string): string {
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
+    // Only honored in a header; Chromium ignores (and warns about) it in a meta tag.
+    ...(options.meta ? [] : ["frame-ancestors 'none'"]),
     "frame-src 'none'",
     "worker-src 'none'",
   ].join('; ');

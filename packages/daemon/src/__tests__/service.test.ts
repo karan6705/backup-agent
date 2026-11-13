@@ -181,6 +181,22 @@ describe('the daemon API', () => {
     expect(d.store.events(roomId).some((e) => e.type === 'approval' && e.payload.action === 'granted')).toBe(false);
   });
 
+  it('rebuilds the same timeline and room list after a restart', async () => {
+    const dataDir = path.join(tempDir('ar-svc-restart-'), 'data');
+    const first = await start({ dataDir });
+    const { roomId } = result<{ roomId: string }>(await first.call('room.create', { repo: await repo(), room: ROOM }));
+    for (let i = 0; i < 3; i++) result(await first.call('owner.message', { roomId, to: 'codex', body: `note ${i}` }));
+    const before = result<{ events: unknown[] }>(await first.call('timeline.page', { roomId, afterSeq: 0, limit: 500 }));
+    const roomsBefore = result(await first.call('rooms.list'));
+    first.send({ type: 'shutdown' });
+    await first.host.stopped;
+    hosts.splice(hosts.indexOf(first.host), 1);
+
+    const second = await start({ dataDir });
+    expect(result(await second.call('timeline.page', { roomId, afterSeq: 0, limit: 500 }))).toEqual(before);
+    expect(result(await second.call('rooms.list'))).toEqual(roomsBefore);
+  });
+
   it('shuts down in order on request and says so', async () => {
     const s = await start();
     const { roomId } = result<{ roomId: string }>(await s.call('room.create', { repo: await repo(), room: ROOM }));

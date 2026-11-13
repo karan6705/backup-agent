@@ -9,7 +9,7 @@ const cspMeta = (): Plugin => ({
   name: 'agent-rooms-csp',
   apply: 'build',
   transformIndexHtml: (html) =>
-    html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy()}" />`),
+    html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${contentSecurityPolicy(undefined, { meta: true })}" />`),
 });
 
 export default defineConfig({
@@ -26,5 +26,6 @@ export default defineConfig({
   },
   renderer: {
     plugins: [react(), tailwindcss(), cspMeta()],
+    build: { minify: true },
   },
 });
