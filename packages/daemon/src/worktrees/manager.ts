@@ -24,7 +24,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { RepoPayload } from '@agent-rooms/protocol';
+import type { RepoPayload, RoomSettings } from '@agent-rooms/protocol';
 import { scrubDeep } from '../security/scrub.js';
 import type { ApprovalService } from '../policy/approvals.js';
 import * as fs from 'node:fs';
@@ -179,7 +179,7 @@ export class WorktreeManager {
    * config against it and refuses (RepoConfigChangedError, with a diff) if it
    * changed. git stays off for the room until requestRepin() succeeds.
    */
-  async openRoom(roomId: string, repo: string): Promise<string> {
+  async openRoom(roomId: string, repo: string, settings?: RoomSettings): Promise<string> {
     const root = await this.repoRoot(repo);
     if (isInside(this.root, root)) {
       throw new Error(`worktrees must live outside the repository, but ${this.root} is inside ${root}`);
@@ -194,7 +194,7 @@ export class WorktreeManager {
         throw new RepoConfigChangedError(root, configDiff(pin.config, current.listing));
       }
     } else {
-      this.recordPin('pinned', roomId, root, current, []);
+      this.recordPin('pinned', roomId, root, current, [], settings);
     }
     this.rooms.set(roomId, { repo: root, fingerprint: current.fingerprint });
     return root;
@@ -463,13 +463,13 @@ export class WorktreeManager {
     return last?.type === 'repo' ? last.payload : undefined;
   }
 
-  private recordPin(action: 'pinned' | 'repinned', roomId: string, repo: string, config: RepoConfig, causalChain: string[]) {
+  private recordPin(action: 'pinned' | 'repinned', roomId: string, repo: string, config: RepoConfig, causalChain: string[], settings?: RoomSettings) {
     this.store.append({
       room_id: roomId,
       type: 'repo',
       ...COORDINATOR,
       causal_chain: causalChain,
-      payload: { action, repo, fingerprint: config.fingerprint, config: config.listing },
+      payload: { action, repo, fingerprint: config.fingerprint, config: config.listing, ...(settings ? { room: settings } : {}) },
     });
   }
 

@@ -1,0 +1,99 @@
+/**
+ * The daemon behind a message port: in the app, Electron's utilityProcess
+ * (its parentPort), so rooms keep running with the window closed; in tests,
+ * a stand-in port. One protocol both ways:
+ *
+ *   main -> daemon: { type: 'request', request }  (an ApiRequest)
+ *                   { type: 'shutdown' }           (ordered stop, then exit)
+ *   daemon -> main: { type: 'ready', status }
+ *                   { type: 'response', response } (an ApiResponse)
+ *                   { type: 'stream', message }    (an ApiStream)
+ *                   { type: 'stopped' }
+ *                   { type: 'fatal', message }     (could not start)
+ *
+ * Every request is answered (DaemonApi.handle never throws); shutdown waits
+ * for Daemon.stop(), so every audit event is written before the log closes.
+ */
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AgentStatus, ApiResponse, ApiStream, StatusResult } from '@agent-rooms/protocol';
+import { startDaemon, type Daemon, type DaemonOptions } from '../daemon.js';
+import { buildKind } from '../features.js';
+import { agentStatus } from './agents.js';
+import { DaemonApi } from './api.js';
+import { createUiNotifier, createUiPrompt } from './ui-prompt.js';
+
+export type HostInbound = { type: 'request'; request: unknown } | { type: 'shutdown' };
+export type HostOutbound =
+  | { type: 'ready'; status: StatusResult }
+  | { type: 'response'; response: ApiResponse }
+  | { type: 'stream'; message: ApiStream }
+  | { type: 'stopped' }
+  | { type: 'fatal'; message: string };
+
+export interface HostPort {
+  post(message: HostOutbound): void;
+  onMessage(listener: (message: unknown) => void): void;
+}
+
+export interface HostOptions {
+  daemon?: Partial<DaemonOptions>;
+  /** Tests: the agent status check. */
+  agentStatus?: () => Promise<AgentStatus[]>;
+}
+
+/** The daemon's own package version. */
+export function daemonVersion(): string {
+  const pkg = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../package.json');
+  return (JSON.parse(fs.readFileSync(pkg, 'utf8')) as { version: string }).version;
+}
+
+export interface Host {
+  daemon: Daemon;
+  api: DaemonApi;
+  /** Resolves after the ordered stop. */
+  stopped: Promise<void>;
+}
+
+/** Start the daemon on `port`. Resolves once it is ready (or rejects after posting `fatal`). */
+export async function runHost(port: HostPort, options: HostOptions = {}): Promise<Host> {
+  let daemon: Daemon;
+  try {
+    daemon = await startDaemon({ ...options.daemon });
+  } catch (err) {
+    port.post({ type: 'fatal', message: (err as Error).message.slice(0, 2_000) });
+    throw err;
+  }
+  const build = buildKind();
+  const api = new DaemonApi(daemon, {
+    version: daemonVersion(),
+    build,
+    // M1 turns this on when the proxy enforces every agent's network.
+    egressEnforced: () => false,
+    agentStatus: options.agentStatus ?? (() => agentStatus()),
+  });
+  daemon.approvals.setPrompt(createUiPrompt(api));
+  daemon.approvals.setNotifier(createUiNotifier(api));
+  api.subscribe((message) => port.post({ type: 'stream', message }));
+
+  let resolveStopped: () => void = () => undefined;
+  const stopped = new Promise<void>((r) => (resolveStopped = r));
+  let stopping = false;
+  port.onMessage((raw) => {
+    const m = (raw && typeof raw === 'object' ? raw : {}) as Partial<HostInbound>;
+    if (m.type === 'request') {
+      void api.handle((m as { request: unknown }).request).then((response) => port.post({ type: 'response', response }));
+    } else if (m.type === 'shutdown' && !stopping) {
+      stopping = true;
+      api.close();
+      void daemon.stop().then(() => {
+        port.post({ type: 'stopped' });
+        resolveStopped();
+      });
+    }
+  });
+  port.post({ type: 'ready', status: { version: daemonVersion(), build, egressEnforced: false } });
+  return { daemon, api, stopped };
+}

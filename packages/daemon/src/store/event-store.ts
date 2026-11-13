@@ -109,7 +109,51 @@ export class EventStore {
       roomEvents: db.prepare<[string], EventRow>('SELECT * FROM events WHERE room_id = ? ORDER BY seq'),
       allEvents: db.prepare<[], EventRow>('SELECT * FROM events ORDER BY rowid'),
       byId: db.prepare<[string], EventRow>('SELECT * FROM events WHERE id = ?'),
+      page: db.prepare<[string, number, number], EventRow>('SELECT * FROM events WHERE room_id = ? AND seq > ? ORDER BY seq LIMIT ?'),
+      pins: db.prepare<[], EventRow>("SELECT * FROM events WHERE type = 'repo' ORDER BY rowid"),
+      lastSeq: db.prepare<[], { room_id: string; seq: number }>('SELECT room_id, MAX(seq) AS seq FROM events GROUP BY room_id'),
     };
+  }
+
+  /** Listeners told about every event after it is committed (never one a rolled-back transaction wrote). */
+  private readonly appendListeners = new Set<(event: StoredEvent) => void>();
+  /** Events appended inside a transaction that has not committed yet. */
+  private pendingEmit: StoredEvent[] = [];
+
+  /** Called with each event after its transaction commits. Returns an unsubscribe function. */
+  onAppend(listener: (event: StoredEvent) => void): () => void {
+    this.appendListeners.add(listener);
+    return () => this.appendListeners.delete(listener);
+  }
+
+  private emitCommitted(): void {
+    const events = this.pendingEmit;
+    this.pendingEmit = [];
+    for (const e of events) {
+      for (const l of this.appendListeners) {
+        try {
+          l(e);
+        } catch {
+          // A listener's failure never affects the write, which is already committed.
+        }
+      }
+    }
+  }
+
+  /** A room's events after `afterSeq`, at most `limit`, in order. */
+  eventsPage(roomId: string, afterSeq: number, limit: number): StoredEvent[] {
+    return this.stmts.page.all(roomId, afterSeq, limit).map((row) => StoredEvent.parse(rowToEvent(row)));
+  }
+
+  /** Every room with a pin, oldest first: its first pin (repo, settings, time) and its last seq. */
+  rooms(): Array<{ roomId: string; firstPin: StoredEvent; lastSeq: number }> {
+    const last = new Map(this.stmts.lastSeq.all().map((r) => [r.room_id, r.seq]));
+    const seen = new Map<string, StoredEvent>();
+    for (const row of this.stmts.pins.all()) {
+      const e = StoredEvent.parse(rowToEvent(row));
+      if (!seen.has(e.room_id)) seen.set(e.room_id, e);
+    }
+    return [...seen.values()].map((firstPin) => ({ roomId: firstPin.room_id, firstPin, lastSeq: last.get(firstPin.room_id) ?? 0 }));
   }
 
   /**
@@ -129,6 +173,11 @@ export class EventStore {
     }
     if (projectionsDropped) store.rebuildProjections();
     return store;
+  }
+
+  /** False once close() ran. */
+  get isOpen(): boolean {
+    return this.db.open;
   }
 
   close(): void {
@@ -165,6 +214,8 @@ export class EventStore {
         return full;
       })
       .immediate();
+    this.pendingEmit.push(stored);
+    if (!this.db.inTransaction) this.emitCommitted();
     return { event: stored, redactions };
   }
 
@@ -173,7 +224,17 @@ export class EventStore {
    * not at all, and nothing else writes in between. `fn` must be synchronous.
    */
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn).immediate();
+    const outer = !this.db.inTransaction;
+    const before = this.pendingEmit.length;
+    try {
+      const result = this.db.transaction(fn).immediate();
+      if (outer) this.emitCommitted();
+      return result;
+    } catch (err) {
+      // Rolled back (this level or the whole transaction): its events were never committed.
+      this.pendingEmit.length = outer ? 0 : before;
+      throw err;
+    }
   }
 
   /**

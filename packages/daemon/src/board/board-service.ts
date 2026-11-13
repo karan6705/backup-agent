@@ -153,6 +153,26 @@ export class BoardService {
     this.deliver(roomId, agent, [note]);
   }
 
+  /**
+   * The owner writes to one agent or to every agent in the room (`chat`,
+   * origin owner). Recorded first; an agent that is running gets it at its
+   * next turn boundary, one that is not finds it in read_inbox.
+   */
+  ownerMessage(roomId: string, to: string, body: string): StoredEvent {
+    const event = this.deps.store.append({
+      room_id: roomId,
+      type: 'message',
+      origin: 'owner',
+      actor: { kind: 'human', id: 'owner' },
+      causal_chain: [],
+      payload: { kind: 'chat', from: 'owner', to, body },
+    }).event;
+    const recipients =
+      to === 'all' ? [...this.members.values()].filter((x) => x.identity.roomId === roomId).map((x) => x.identity.agent) : this.members.has(key(roomId, to)) ? [to] : [];
+    for (const r of recipients) this.deliver(roomId, r, [event]);
+    return event;
+  }
+
   private requestInstall(m: Member, args: BoardArgs<'request_install'>) {
     if (!m.install) throw new BoardError('package installs are not available in this session');
     if (args.version !== undefined && args.name === undefined) throw new BoardError('a version needs a package name');

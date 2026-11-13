@@ -172,14 +172,39 @@ export const WorktreePayload = z.strictObject({
  * settings can run commands, so a changed config stops git for the room
  * until the owner approves a re-pin (`repinned`, caused by that approval).
  */
-export const RepoPayload = z.strictObject({
-  action: z.enum(['pinned', 'repinned']),
-  repo: LocalPath,
-  /** sha256 of the raw local config listing, included files expanded. */
-  fingerprint: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest'),
-  /** The listing as `key=value` lines, secrets scrubbed, for showing what changed. */
-  config: Body,
+/** The vendors an agent can run on. */
+export const AGENT_VENDORS = ['claude', 'codex', 'grok', 'opencode', 'gemini', 'agy'] as const;
+export const AgentVendor = z.enum(AGENT_VENDORS);
+
+/**
+ * A room's settings, recorded with its first pin (the room's first event):
+ * its name, the agents in it and which plans, its trust level and its owner.
+ * Phase 2 rooms (friends) keep the same shape with another trust level.
+ */
+export const RoomSettings = z.strictObject({
+  name: z.string().min(1).max(120),
+  agents: z
+    .array(z.strictObject({ agent: AgentId, vendor: AgentVendor }))
+    .min(1)
+    .max(8)
+    .refine((a) => new Set(a.map((x) => x.agent)).size === a.length, 'agent ids must be unique'),
+  planner: AgentId,
+  trust: z.enum(['own', 'collab', 'delegate']),
+  owner: z.string().min(1).max(128),
 });
+
+export const RepoPayload = z
+  .strictObject({
+    action: z.enum(['pinned', 'repinned']),
+    repo: LocalPath,
+    /** sha256 of the raw local config listing, included files expanded. */
+    fingerprint: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest'),
+    /** The listing as `key=value` lines, secrets scrubbed, for showing what changed. */
+    config: Body,
+    /** On the first pin of a room created by the app: the room's settings. */
+    room: RoomSettings.optional(),
+  })
+  .refine((r) => !r.room || r.room.agents.some((a) => a.agent === r.room!.planner), { message: 'the planner must be one of the room agents' });
 
 // ─── tool_request / decision / approval ─────────────────────────────────────
 
@@ -256,7 +281,7 @@ export const ApprovalPayload = z.strictObject({
   expires_at: IsoTime,
   approver: z
     .strictObject({
-      kind: z.enum(['cli', 'device']),
+      kind: z.enum(['cli', 'desktop', 'device']),
       id: z.string().min(1).max(128),
     })
     .optional(),
@@ -325,6 +350,8 @@ export type AcceptanceCheck = z.infer<typeof AcceptanceCheck>;
 export type TaskPayload = z.infer<typeof TaskPayload>;
 export type LeasePayload = z.infer<typeof LeasePayload>;
 export type RepoPayload = z.infer<typeof RepoPayload>;
+export type RoomSettings = z.infer<typeof RoomSettings>;
+export type AgentVendor = z.infer<typeof AgentVendor>;
 export type WorktreePayload = z.infer<typeof WorktreePayload>;
 export type ToolRequestPayload = z.infer<typeof ToolRequestPayload>;
 export type ActionClass = z.infer<typeof ActionClass>;

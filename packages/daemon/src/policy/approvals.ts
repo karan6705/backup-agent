@@ -38,7 +38,7 @@ export interface ApprovalAnswer {
   granted: boolean;
   /** What the human typed, for a typed confirmation. */
   typed?: string;
-  approver: { kind: 'cli' | 'device'; id: string };
+  approver: { kind: 'cli' | 'desktop' | 'device'; id: string };
 }
 
 /** Shows a card and resolves with the human's answer. Aborted when the request expires. */

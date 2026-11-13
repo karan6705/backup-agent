@@ -5,13 +5,14 @@
 
 import { and, asc, eq, gt, ne, or } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { agents, approvals, leases, messages, tasks, worktrees } from './schema.js';
+import { agents, approvals, budgets, leases, messages, tasks, worktrees } from './schema.js';
 
 export type TaskRow = typeof tasks.$inferSelect;
 export type LeaseRow = typeof leases.$inferSelect;
 export type WorktreeRow = typeof worktrees.$inferSelect;
 export type ApprovalRow = typeof approvals.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
+export type BudgetRow = typeof budgets.$inferSelect;
 
 export function createReadModel(orm: BetterSQLite3Database<Record<string, never>>) {
   return {
@@ -25,6 +26,7 @@ export function createReadModel(orm: BetterSQLite3Database<Record<string, never>
         .where(and(eq(agents.roomId, roomId), eq(agents.agent, agent)))
         .get()?.seq ?? 0,
 
+    budgets: (roomId: string): BudgetRow[] => orm.select().from(budgets).where(eq(budgets.roomId, roomId)).orderBy(asc(budgets.agent)).all(),
     tasksInRoom: (roomId: string): TaskRow[] => orm.select().from(tasks).where(eq(tasks.roomId, roomId)).all(),
 
     /** Messages to `agent` (or to everyone, from someone else) after `afterSeq`, oldest first. */

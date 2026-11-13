@@ -1,0 +1,195 @@
+/**
+ * The daemon's API (protocol/src/api.ts) served over any transport: parse,
+ * dispatch to the existing services, answer. A message that does not parse
+ * is refused with an error, never guessed at; a handler that throws answers
+ * `failed` with a short, scrubbed message.
+ *
+ * The stream: every committed event, every new approval card, every notice.
+ * Cards come from the UI prompt (./ui-prompt.ts); answers come back as
+ * `approval.answer` and go to ApprovalService.answer, which still checks the
+ * typed confirmation and the expiry.
+ */
+
+import {
+  API_VERSION,
+  ApiRequest,
+  RoomSettings,
+  uuidv7,
+  type AgentStatus,
+  type ApiErrorCode,
+  type ApiParams,
+  type ApiResponse,
+  type ApiStream,
+  type ApprovalCardWire,
+  type BudgetRow,
+  type RoomSummary,
+  type StatusResult,
+  type TimelinePage,
+} from '@agent-rooms/protocol';
+import type { Daemon } from '../daemon.js';
+import type { ApprovalCard, Notice } from '../policy/approvals.js';
+import { scrubText } from '../security/scrub.js';
+
+export interface DaemonApiOptions {
+  version: string;
+  build: StatusResult['build'];
+  /** Whether the egress proxy enforces agent network (false until M1). */
+  egressEnforced: () => boolean;
+  agentStatus: () => Promise<AgentStatus[]>;
+}
+
+class ApiFailure extends Error {
+  constructor(
+    readonly code: ApiErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const METHODS = new Set(ApiRequest.options.map((o) => o.shape.method.value));
+
+export function cardToWire(card: ApprovalCard): ApprovalCardWire {
+  return {
+    requestId: card.requestId,
+    roomId: card.roomId,
+    agent: card.agent,
+    category: card.category,
+    ruleId: card.ruleId,
+    reason: card.reason,
+    action: card.action,
+    cwd: card.cwd,
+    ...(card.typedCode ? { typedCode: card.typedCode } : {}),
+    scope: card.scope,
+    expiresAt: card.expiresAt,
+    ...(card.details ? { details: card.details } : {}),
+    chain: card.chain.slice(-128),
+    remote: card.remote,
+  };
+}
+
+export class DaemonApi {
+  private readonly listeners = new Set<(m: ApiStream) => void>();
+  private readonly offAppend: () => void;
+
+  constructor(
+    private readonly daemon: Daemon,
+    private readonly options: DaemonApiOptions,
+  ) {
+    this.offAppend = daemon.store.onAppend((event) => this.emit({ v: API_VERSION, stream: 'event', event }));
+  }
+
+  /** Stream messages to one listener. Returns an unsubscribe function. */
+  subscribe(listener: (m: ApiStream) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Stop streaming (before the daemon stops). */
+  close(): void {
+    this.offAppend();
+    this.listeners.clear();
+  }
+
+  emitCard(card: ApprovalCard): void {
+    this.emit({ v: API_VERSION, stream: 'card', card: cardToWire(card) });
+  }
+
+  emitNotice(notice: Notice): void {
+    this.emit({ v: API_VERSION, stream: 'notice', notice: { roomId: notice.roomId, agent: notice.agent, title: notice.title.slice(0, 200), body: notice.body.slice(0, 8_000) } });
+  }
+
+  private emit(m: ApiStream): void {
+    for (const l of this.listeners) {
+      try {
+        l(m);
+      } catch {
+        // One broken listener must not stop the others.
+      }
+    }
+  }
+
+  /** Answer one request. Never throws. */
+  async handle(raw: unknown): Promise<ApiResponse> {
+    const envelope = (raw && typeof raw === 'object' ? raw : {}) as { v?: unknown; id?: unknown; method?: unknown };
+    const id = typeof envelope.id === 'number' && Number.isInteger(envelope.id) && envelope.id >= 0 ? envelope.id : 0;
+    const fail = (code: ApiErrorCode, message: string): ApiResponse => ({ v: API_VERSION, id, ok: false, error: { code, message: scrubText(message).text.slice(0, 2_000) } });
+    if (envelope.v !== API_VERSION) return fail('version', `this daemon speaks API version ${API_VERSION}`);
+    if (typeof envelope.method !== 'string' || !METHODS.has(envelope.method as never)) return fail('unknown_method', `unknown method ${String(envelope.method).slice(0, 64)}`);
+    const parsed = ApiRequest.safeParse(raw);
+    if (!parsed.success) {
+      return fail('invalid_request', parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(request)'}: ${i.message}`).join('; '));
+    }
+    try {
+      const result = await this.dispatch(parsed.data);
+      return { v: API_VERSION, id, ok: true, result };
+    } catch (err) {
+      return err instanceof ApiFailure ? fail(err.code, err.message) : fail('failed', (err as Error).message ?? String(err));
+    }
+  }
+
+  private async dispatch(req: ApiRequest): Promise<unknown> {
+    switch (req.method) {
+      case 'status':
+        return { version: this.options.version, build: this.options.build, egressEnforced: this.options.egressEnforced() } satisfies StatusResult;
+      case 'rooms.list':
+        return this.roomsList();
+      case 'room.create':
+        return this.roomCreate(req.params);
+      case 'timeline.page':
+        return this.timeline(req.params);
+      case 'approvals.waiting':
+        return this.daemon.approvals
+          .waiting()
+          .filter((c) => !req.params.roomId || c.roomId === req.params.roomId)
+          .map(cardToWire);
+      case 'approval.answer':
+        return this.answer(req.params);
+      case 'owner.message':
+        return this.ownerMessage(req.params);
+      case 'budgets':
+        return this.daemon.store.read.budgets(req.params.roomId).map(
+          (b): BudgetRow => ({ agent: b.agent, turns: b.turns, inputTokens: b.inputTokens, outputTokens: b.outputTokens, costUsd: b.costUsd }),
+        );
+      case 'agents.status':
+        return this.options.agentStatus();
+    }
+  }
+
+  private roomsList(): RoomSummary[] {
+    return this.daemon.store.rooms().map(({ roomId, firstPin, lastSeq }) => {
+      const p = firstPin.type === 'repo' ? firstPin.payload : undefined;
+      return { roomId, repo: p?.repo ?? '', ...(p?.room ? { room: p.room } : {}), createdAt: firstPin.ts, lastSeq };
+    });
+  }
+
+  private async roomCreate(params: ApiParams<'room.create'>): Promise<{ roomId: string; repo: string }> {
+    const settings = RoomSettings.safeParse({ ...params.room, trust: 'own', owner: 'owner' });
+    if (!settings.success) throw new ApiFailure('invalid_request', settings.error.issues[0]?.message ?? 'invalid room');
+    if (!settings.data.agents.some((a) => a.agent === settings.data.planner)) throw new ApiFailure('invalid_request', 'the planner must be one of the room agents');
+    const roomId = uuidv7();
+    const repo = await this.daemon.worktrees.openRoom(roomId, params.repo, settings.data);
+    return { roomId, repo };
+  }
+
+  private timeline(params: ApiParams<'timeline.page'>): TimelinePage {
+    if (!this.daemon.store.rooms().some((r) => r.roomId === params.roomId)) throw new ApiFailure('not_found', 'no such room');
+    const events = this.daemon.store.eventsPage(params.roomId, params.afterSeq, params.limit);
+    return { events, nextSeq: events.at(-1)?.seq ?? params.afterSeq };
+  }
+
+  private answer(params: ApiParams<'approval.answer'>): { answered: true } {
+    const ok = this.daemon.approvals.answer(params.requestId, {
+      granted: params.granted,
+      ...(params.typed !== undefined ? { typed: params.typed } : {}),
+      approver: { kind: 'desktop', id: 'owner' },
+    });
+    if (!ok) throw new ApiFailure('not_found', 'that card is no longer waiting (answered or expired)');
+    return { answered: true };
+  }
+
+  private ownerMessage(params: ApiParams<'owner.message'>): { messageId: string } {
+    if (!this.daemon.store.rooms().some((r) => r.roomId === params.roomId)) throw new ApiFailure('not_found', 'no such room');
+    return { messageId: this.daemon.board.ownerMessage(params.roomId, params.to, params.body).id };
+  }
+}

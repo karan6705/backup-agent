@@ -1,0 +1,130 @@
+/**
+ * The daemon's API: every request a UI may make, every response, and every
+ * message the daemon streams to it. Versioned and transport-neutral: the
+ * desktop app carries it over Electron IPC today; the Phase 2 relay can
+ * carry the same messages to a phone.
+ *
+ * Both sides parse every message with these schemas. A message that does not
+ * parse is refused, never guessed at. Nothing here carries an API key back
+ * out, and agent-written text in results stays untrusted data for the UI to
+ * render as text only.
+ */
+
+import { z } from 'zod';
+import { StoredEvent } from './events.js';
+import { AgentId, AgentVendor, RoomSettings, Uuid } from './payloads.js';
+
+export const API_VERSION = 1;
+
+const V = z.literal(API_VERSION);
+const RequestId = z.number().int().nonnegative();
+const LocalPath = z.string().min(1).max(4096);
+
+/** What the owner chooses when creating a room; the daemon adds trust and owner. */
+export const NewRoom = RoomSettings.omit({ trust: true, owner: true });
+
+const req = <M extends string, P extends z.ZodRawShape>(method: M, params: P) =>
+  z.strictObject({ v: V, id: RequestId, method: z.literal(method), params: z.strictObject(params) });
+
+export const ApiRequest = z.discriminatedUnion('method', [
+  /** The daemon's state: version, build, and whether agent network is enforced (false until M1). */
+  req('status', {}),
+  req('rooms.list', {}),
+  req('room.create', { repo: LocalPath, room: NewRoom }),
+  /** A room's events in order, after `afterSeq`, at most `limit`. */
+  req('timeline.page', { roomId: Uuid, afterSeq: z.number().int().nonnegative(), limit: z.number().int().min(1).max(500) }),
+  req('approvals.waiting', { roomId: Uuid.optional() }),
+  /** The owner's answer to a card. A typed confirmation must carry the exact `CONFIRM <code>`. */
+  req('approval.answer', { requestId: Uuid, granted: z.boolean(), typed: z.string().max(64).optional() }),
+  /** The owner writes to an agent (or all of them). Delivered at the agent's next turn boundary. */
+  req('owner.message', { roomId: Uuid, to: z.union([AgentId, z.literal('all')]), body: z.string().min(1).max(16_000) }),
+  req('budgets', { roomId: Uuid }),
+  /** Which vendor CLIs are installed and at which version (onboarding grows this in M4). */
+  req('agents.status', {}),
+]);
+export type ApiRequest = z.infer<typeof ApiRequest>;
+export type ApiMethod = ApiRequest['method'];
+export type ApiParams<M extends ApiMethod> = Extract<ApiRequest, { method: M }>['params'];
+
+export const ApiErrorCode = z.enum(['invalid_request', 'unknown_method', 'not_found', 'refused', 'failed', 'version']);
+export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
+
+export const ApiError = z.strictObject({ code: ApiErrorCode, message: z.string().max(2_000) });
+
+export const ApiResponse = z.union([
+  z.strictObject({ v: V, id: RequestId, ok: z.literal(true), result: z.unknown() }),
+  z.strictObject({ v: V, id: RequestId, ok: z.literal(false), error: ApiError }),
+]);
+export type ApiResponse = z.infer<typeof ApiResponse>;
+
+// ─── Results ────────────────────────────────────────────────────────────────
+
+export interface StatusResult {
+  version: string;
+  build: 'development' | 'beta' | 'release';
+  /** False until the egress proxy enforces each agent's network (M1): the UI shows the open-network warning. */
+  egressEnforced: boolean;
+}
+
+export interface RoomSummary {
+  roomId: string;
+  repo: string;
+  /** Absent for a room made before rooms had settings (the CLI demo). */
+  room?: RoomSettings;
+  createdAt: string;
+  lastSeq: number;
+}
+
+export interface TimelinePage {
+  events: StoredEvent[];
+  /** Pass as afterSeq for the next page; equal to afterSeq when nothing is new. */
+  nextSeq: number;
+}
+
+export interface BudgetRow {
+  agent: string;
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface AgentStatus {
+  vendor: z.infer<typeof AgentVendor>;
+  installed: boolean;
+  version?: string;
+  /** The version is in the compat matrix. */
+  verified: boolean;
+  /** Hidden unless the owner turns on experimental agents. */
+  experimental: boolean;
+  problem?: string;
+}
+
+// ─── Stream ─────────────────────────────────────────────────────────────────
+
+/** An approval card as the UI shows it. Agent-written fields are untrusted. */
+export const ApprovalCardWire = z.strictObject({
+  requestId: Uuid,
+  roomId: Uuid,
+  agent: z.string().max(64),
+  category: z.string().max(64),
+  ruleId: z.string().max(64),
+  reason: z.string().max(2_000),
+  action: z.string().max(65_536),
+  cwd: z.string().max(4096),
+  typedCode: z.string().max(16).optional(),
+  scope: z.enum(['once', 'room']),
+  expiresAt: z.string().max(64),
+  details: z.array(z.string().max(4_096)).max(32).optional(),
+  chain: z.array(StoredEvent).max(128),
+  remote: z.boolean(),
+});
+export type ApprovalCardWire = z.infer<typeof ApprovalCardWire>;
+
+export const ApiStream = z.discriminatedUnion('stream', [
+  /** Every event the daemon commits, after the commit. */
+  z.strictObject({ v: V, stream: z.literal('event'), event: StoredEvent }),
+  z.strictObject({ v: V, stream: z.literal('card'), card: ApprovalCardWire }),
+  z.strictObject({ v: V, stream: z.literal('notice'), notice: z.strictObject({ roomId: Uuid, agent: z.string().max(64), title: z.string().max(200), body: z.string().max(8_000) }) }),
+]);
+export type ApiStream = z.infer<typeof ApiStream>;
