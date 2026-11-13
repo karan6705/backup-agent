@@ -4,6 +4,11 @@
   "private": true,
   "description": "Room daemon: event store, policy engine, approvals, worktrees.",
   "type": "module",
+  "files": [
+    "dist",
+    "policy",
+    "!dist/**/__tests__"
+  ],
   "license": "UNLICENSED",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

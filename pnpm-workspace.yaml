@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - tools/*
+  - apps/*
 
 # Single versions across the workspace. Vendor SDKs are pinned exactly (CLAUDE.md:
 # "Pin exact versions of vendor CLIs and SDKs").
@@ -28,5 +29,7 @@ autoInstallPeers: false
 # else is installed without executing code.
 onlyBuiltDependencies:
   - better-sqlite3
+  # Downloads the pinned Electron binary (apps/desktop).
+  - electron
   - esbuild
   - re2

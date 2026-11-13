@@ -1,0 +1,39 @@
+{
+  "name": "@agent-rooms/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Agent Rooms for macOS: the Electron shell around the room daemon.",
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "stage-daemon": "node scripts/stage-daemon.mjs",
+    "build": "electron-vite build",
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src e2e scripts",
+    "test": "vitest run",
+    "test:e2e": "pnpm run stage-daemon && electron-vite build && playwright test"
+  },
+  "dependencies": {
+    "@agent-rooms/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@tailwindcss/vite": "4.3.3",
+    "@tanstack/react-query": "5.105.0",
+    "@types/node": "catalog:",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "electron": "45.1.0",
+    "electron-vite": "6.0.0",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "tailwindcss": "4.3.3",
+    "typescript": "catalog:",
+    "vite": "8.3.5",
+    "vitest": "catalog:",
+    "zustand": "5.0.16"
+  }
+}

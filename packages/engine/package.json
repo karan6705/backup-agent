@@ -4,6 +4,15 @@
   "private": true,
   "description": "Agent session wrappers, workflow kernel and verification plane. Forked from claw-orchestrator v7.15.0.",
   "type": "module",
+  "files": [
+    "dist",
+    "configs",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "!dist/**/__tests__",
+    "!dist/**/*.test.*"
+  ],
   "license": "MIT",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",

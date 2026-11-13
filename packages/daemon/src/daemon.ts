@@ -51,6 +51,8 @@ export interface DaemonOptions {
   claudeManaged?: { dir?: string; profileDirs?: string[] };
   /** Tests: a stand-in npm for the package installer. */
   npm?: NpmRunner;
+  /** Tests: how long an approval card waits (default 15 minutes). */
+  approvalTtlMs?: number;
 }
 
 export interface Daemon {
@@ -147,6 +149,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       ...(options.now ? { now: options.now } : {}),
       ...(options.prompt ? { prompt: options.prompt } : {}),
       ...(options.notifier ? { notifier: options.notifier } : {}),
+      ...(options.approvalTtlMs !== undefined ? { ttlMs: options.approvalTtlMs } : {}),
     });
     const worktrees = new WorktreeManager(store, { dataDir, approvals, ...(options.git ? { git: options.git } : {}) });
     const loaded = loadPolicy(options.policyFile ?? DEFAULT_POLICY_FILE);

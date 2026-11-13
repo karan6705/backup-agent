@@ -4,6 +4,11 @@
   "private": true,
   "description": "Agent adapters: Claude Code (stream-json and a PreToolUse hook), Codex app-server, ACP.",
   "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "!dist/**/__tests__"
+  ],
   "license": "MIT",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -19,12 +19,12 @@ afterEach(async () => {
 });
 
 /** A stand-in for Electron's parentPort, plus a client that sends requests and collects what comes back. */
-async function start() {
+async function start(daemonOptions: Record<string, unknown> = {}) {
   const out: HostOutbound[] = [];
   let toHost: (m: unknown) => void = () => undefined;
   const host = await runHost(
     { post: (m) => void out.push(structuredClone(m)), onMessage: (l) => (toHost = l) },
-    { daemon: { dataDir: path.join(tempDir('ar-svc-'), 'data'), logger: silent, tmutil: null, secrets: memorySecrets() }, agentStatus: async () => [] },
+    { daemon: { dataDir: path.join(tempDir('ar-svc-'), 'data'), logger: silent, tmutil: null, secrets: memorySecrets(), ...daemonOptions }, agentStatus: async () => [] },
   );
   hosts.push(host);
   let nextId = 1;
@@ -157,6 +157,28 @@ describe('the daemon API', () => {
     expect(typed.typedCode).toMatch(/^[A-Z0-9]{4}$/);
     result(await s.call('approval.answer', { requestId: typed.requestId, granted: true, typed: 'CONFIRM XXXX' }));
     expect(await two).toMatchObject({ outcome: 'deny' });
+  });
+
+  it('records a card nobody answered as expired and denies the action; a late answer is refused', async () => {
+    const s = await start({ approvalTtlMs: 400 });
+    const { roomId } = result<{ roomId: string }>(await s.call('room.create', { repo: await repo(), room: ROOM }));
+    const d = s.host.daemon;
+    const session = d.policy.registerSession({ roomId, agent: 'claude', engine: 'claude', worktree: fs.realpathSync(tempDir('ar-svc-wt-')), trust: 'own', sandbox: { kind: 'none' } });
+    const pending = d.policy.authorize({ session, origin: 'own_agent', causalChain: [], action: { kind: 'command', command: 'make build' }, vendor: { tool: 'Bash', ref: 'r' } });
+    await vi.waitFor(() => expect(s.streamed().some((m) => m.stream === 'card')).toBe(true));
+    const card = s.streamed().flatMap((m) => (m.stream === 'card' ? [m.card] : []))[0]!;
+
+    // Nobody answers: the card expires, is recorded as expired, and the action is denied.
+    expect(await pending).toMatchObject({ outcome: 'deny' });
+    const approvals = d.store.events(roomId).flatMap((e) => (e.type === 'approval' ? [e.payload.action] : []));
+    expect(approvals).toEqual(['requested', 'expired']);
+    // The UI saw the expiry on the stream, and the card is no longer waiting.
+    expect(s.streamed().some((m) => m.stream === 'event' && m.event.type === 'approval' && m.event.payload.action === 'expired')).toBe(true);
+    expect(result<unknown[]>(await s.call('approvals.waiting', { roomId }))).toEqual([]);
+
+    // A late yes changes nothing: refused, and no grant is recorded.
+    expect(await s.call('approval.answer', { requestId: card.requestId, granted: true })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(d.store.events(roomId).some((e) => e.type === 'approval' && e.payload.action === 'granted')).toBe(false);
   });
 
   it('shuts down in order on request and says so', async () => {

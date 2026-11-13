@@ -261,3 +261,8 @@ Details are in `tools/compat-sweep/compat-matrix.json`.
    - agy's Seatbelt profile must also deny writes to those folders in its worktree, so agy cannot create one mid-session.
 5. **Codex lease change: restart and resume works.** A new app-server with different write entries resumes the thread, writes to the new lease path, and keeps the conversation.
 6. **Claude sign-in:** `claude auth login` (`--claudeai` default, `--console` for API billing); status from `claude auth status --json` (read `loggedIn`, `authMethod`, `subscriptionType` only; it also prints email and org, never logged).
+
+## M3 notes (2026-11-13)
+
+- **Running the app:** `pnpm --filter @agent-rooms/desktop stage-daemon` (copies the daemon with its native modules rebuilt for Electron into `apps/desktop/.daemon`), then `pnpm --filter @agent-rooms/desktop build` and `start`; or `test:e2e` for the smoke test. The workspace keeps its Node builds. Do not run electron-rebuild on the staged folder: on 2026-11-13 it also rebuilt the workspace's re2 and broke the Node tests. The script runs node-gyp in the two module folders instead.
+- **Open for M5:** inside the app, the daemon's `process.execPath` is the Electron helper. The board shim and the npm installer both launch `process.execPath`, so before an agent runs from the app they need `ELECTRON_RUN_AS_NODE=1` on those children (Stage A), or the bundled signed Node binary decided in M0 (Stage B, with the RunAsNode fuse off).

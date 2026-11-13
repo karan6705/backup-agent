@@ -1,0 +1,4 @@
+out/
+.daemon/
+test-results/
+playwright-report/
