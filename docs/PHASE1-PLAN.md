@@ -41,6 +41,33 @@ Each agent reaches only its vendor's hosts.
 - Live checks, per vendor: start-up through the proxy with no model turn; one model turn each for Claude, Codex and agy; a planted request to another host is refused at the proxy (extend `redirect.live.test.ts`).
 - Closes: the "Phase 1: egress allowlist proxy" item, and agy's web tools (their traffic stops at the proxy whatever agy's own switch says).
 
+#### M1 threat model (checked 2026-11-13 on the real binaries)
+
+Nested sandboxes are refused (M0), so Claude and Codex cannot run inside our profile. The check that decides the design: commands run by the agent, under the agent's own sandbox, with our launch settings.
+
+| Path | ACP agents (agy; grok, OpenCode, Gemini CLI) | Codex 0.165.0 | Claude 2.1.321 |
+|---|---|---|---|
+| **Agent-run commands** (shell, exec, test runners, scripts, background children) | **Kernel.** Our Seatbelt profile: outbound only to our proxy's loopback port; the proxy allows only the vendor's hosts. | **Kernel, no network at all** (Codex's own Seatbelt, network disabled in our profile). Verified with `command/exec`, no model turn: no DNS, raw IP refused, `node fetch` fails, our loopback proxy port unreachable, a nohup child blocked, proxy variables not passed to commands. | **Kernel, except one port.** Claude's sandbox (Seatbelt) lets commands reach only Claude's own in-process proxy (it sets the proxy variables for them); that proxy refuses everything because our `allowedDomains` is empty. Verified with one Haiku turn ($0.002): direct HTTPS, raw IP, `node fetch`, and our loopback proxy all blocked by the kernel (`deny network-outbound`); the env proxy path got "403" from Claude's proxy. So the kernel limits commands to that one port, and Claude's own code does the refusing there. |
+| **The vendor process itself** (model API, sign-in, telemetry, in-process tools) | **Kernel**, same profile: only to our proxy. A vendor that ignores `HTTPS_PROXY` simply cannot connect. | **By setting only.** Runs outside any sandbox, with `HTTPS_PROXY` set; verified it honors it (chatgpt.com, ab.chatgpt.com, github.com). A Codex bug or feature that ignores the variable would reach any host. | **By setting only.** Same: honors `HTTPS_PROXY` (api.anthropic.com, Datadog telemetry), nothing enforces it. Cannot run in our profile on a subscription (the login is in the keychain). |
+| **In-process network tools** | Through the proxy (kernel). | `web_search` is off (server side at OpenAI anyway). | `WebFetch` runs inside the Claude process, through the proxy (setting), after a policy card. `WebSearch` runs at Anthropic, server side. M1: deny `WebFetch` in our settings, or the proxy refuses it anyway when the host is not on the list. |
+| **Processes we start for them** (board shim, hook client) | Inside the agent's profile (kernel). | Launched by Codex as an MCP server, outside Codex's command sandbox: our own code; only needs the board's local socket. | Hook client and board shim run outside Claude's sandbox: our own code; only need local sockets. |
+
+What depends on the vendor honoring the proxy:
+- **Claude and Codex:** only their own process's traffic. If either ignored the setting, or a vendor bug opened a connection directly, nothing on the Mac would stop it.
+- **Everything their commands do:** the kernel stops it either way. So does every ACP agent's traffic.
+- Residual risk for Claude and Codex: the vendor's own code. Agent-written code and prompt-injected commands cannot reach the network on either.
+
+What the app shows, per agent (onboarding and the room's agent list):
+- **agy (and the experimental ACP agents):** "Network: only <vendor hosts>, enforced by macOS."
+- **Claude and Codex:** "Commands: no network, enforced by macOS. <Vendor> itself: through Agent Rooms' network filter (the app asks it to; macOS does not enforce it)." There is a "Why?" link to a short explanation.
+- **Any agent whose proxy saw a refused host:** a notice with the host and the agent, from the proxy's refusal events.
+- **Stage A, until M1 lands:** the "agents have open network access" banner for all agents.
+
+M1 tests add:
+- the `command/exec` network check for Codex (free, in the live suite);
+- the one-turn Claude check (a few cents, live suite only);
+- a check that every agent's vendor host list matches the compat matrix.
+
 ### M2. The daemon as a service with a typed API (4 to 6 days)
 - `packages/protocol/src/api.ts`: zod schemas for every command (create room, approve plan, answer approval, store key, start login), every query (rooms, timeline page, plan, tasks, approvals waiting, budgets, agents ready) and every stream message (event appended, approval card, notice). It is versioned and transport-neutral, so Phase 2 can serve it over the relay.
 - `packages/daemon/src/service/`:

@@ -74,7 +74,8 @@
     },
     "tokenUsage": "stream-json result.usage per turn: input_tokens (uncached), cache_creation_input_tokens, cache_read_input_tokens, output_tokens; recorded as input = all three inputs, cached_input = cache reads",
     "network": "verified 2026-11-12 (M0): claude -p sends all its traffic through HTTPS_PROXY (CONNECT): api.anthropic.com and http-intake.logs.us5.datadoghq.com (telemetry). Inside our Seatbelt profile with network only to the proxy, the subscription login is unreadable ('Not logged in'): it is in the login keychain, which the profile denies, and allowing it would expose the whole keychain to Claude's commands. Claude's Bash sandbox cannot start inside our profile either (nested sandbox_apply is refused). So Claude is proxied by setting, not kernel-enforced.",
-    "login": "claude auth login [--claudeai | --console] signs in (vendor's own flow); claude auth status --json reports loggedIn, authMethod and subscriptionType (it also prints email and org: never logged)"
+    "login": "claude auth login [--claudeai | --console] signs in (vendor's own flow); claude auth status --json reports loggedIn, authMethod and subscriptionType (it also prints email and org: never logged)",
+    "commandNetwork": "verified 2026-11-13 (one Haiku turn, $0.002) with claudeSandboxSettings: sandboxed Bash commands get Claude's own in-process proxy in their env; with allowedDomains [] it answers 403. Direct HTTPS, raw IP, node fetch and our loopback proxy port are blocked by the kernel (sandbox violation: deny network-outbound). The kernel limits commands to Claude's proxy port; Claude's proxy enforces the empty allowlist."
   },
   "codex": {
     "version": "0.165.0",
@@ -134,7 +135,8 @@
     },
     "tokenUsage": "thread/tokenUsage/updated (ThreadTokenUsageUpdatedNotification: thread totals and last); a turn's usage is the change in totals at turn/completed. Shape from the generated protocol; not yet seen in a live turn",
     "network": "verified 2026-11-12 (M0): codex sends all its traffic through HTTPS_PROXY (CONNECT). ChatGPT subscription: chatgpt.com, ab.chatgpt.com, github.com. API-key mode (api.openai.com) not yet seen. Its command sandbox uses sandbox-exec, which cannot nest inside ours, and running it without its own sandbox would be a bypass mode (rule 8), so codex is proxied by setting, not kernel-enforced.",
-    "restart": "verified 2026-11-12 (M0): a new app-server process with different lease write entries resumes the same thread (thread/resume by id on the shared CODEX_HOME): thread/resume reports the new writableRoots, a write to the new lease path works, and the conversation is intact (a code word from before the restart was recalled)"
+    "restart": "verified 2026-11-12 (M0): a new app-server process with different lease write entries resumes the same thread (thread/resume by id on the shared CODEX_HOME): thread/resume reports the new writableRoots, a write to the new lease path works, and the conversation is intact (a code word from before the restart was recalled)",
+    "commandNetwork": "verified 2026-11-13 with command/exec under our agent-rooms profile (no model turn): commands have no network at all: no DNS, raw IP refused, node fetch fails, a loopback port (our proxy) unreachable, a nohup child blocked; HTTPS_PROXY set on codex is not passed to commands. The codex process itself (API-key config) contacted chatgpt.com and github.com through the proxy."
   },
   "grok": {
     "version": "1.0.70",
