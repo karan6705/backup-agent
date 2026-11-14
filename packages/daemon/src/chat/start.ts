@@ -75,7 +75,7 @@ export async function chatReadiness(daemon: Daemon, vendor: AgentVendor): Promis
 
 /** The real starter: read-only launches, each vendor in its most restricted working mode. */
 export const startChatAgent: ChatStarter = async (daemon, l) => {
-  const base = { roomId: l.roomId, agent: l.agent, worktree: l.worktree, instructions: l.instructions, readOnly: true };
+  const base = { roomId: l.roomId, agent: l.agent, worktree: l.worktree, instructions: l.instructions, readOnly: true, boardDelivery: false };
   switch (l.vendor) {
     case 'claude':
       // Claude's own plan mode refuses edits; our policy refuses them too.

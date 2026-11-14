@@ -41,6 +41,7 @@ export const BOARD_TOOL_NAMES = [
   'ask_human',
   'report_done',
   'request_install',
+  'route_reply',
   'propose_plan',
 ] as const;
 

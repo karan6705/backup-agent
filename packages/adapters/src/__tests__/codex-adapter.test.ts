@@ -204,9 +204,25 @@ describe('turns', () => {
     await adapter.interrupt();
     expect(await first).toMatchObject({ interrupted: true });
     await turnEnd();
-    const text = events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text).join('');
-    expect(text).toContain('echo: from claude: README done\n\nfrom grok: tests ready');
+    const finals = events.filter((e) => e.type === 'message' && e.final).map((e) => (e as { text: string }).text);
+    expect(finals.at(-1)).toBe('echo: from claude: README done\n\nfrom grok: tests ready');
     expect(turns()).toHaveLength(2);
+  });
+
+  it('tags streamed text with its message, and sends each message whole when it completes (marking the final answer)', async () => {
+    const { adapter, events, turnEnd } = await setup();
+    await adapter.start();
+    const done = turnEnd();
+    await adapter.send('hi');
+    await done;
+    const shown = events.filter((e) => e.type === 'text' || e.type === 'message' || e.type === 'tool_use');
+    expect(shown).toEqual([
+      { type: 'text', text: 'Looking.', itemId: 'c1' },
+      { type: 'message', itemId: 'c1', text: 'Looking.', final: false },
+      { type: 'text', text: 'echo: ', itemId: 'm1' },
+      { type: 'text', text: 'hi', itemId: 'm1' },
+      { type: 'message', itemId: 'm1', text: 'echo: hi', final: true },
+    ]);
   });
 });
 

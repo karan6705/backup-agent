@@ -78,6 +78,15 @@ export const BOARD_TOOLS = {
           .optional(),
       }),
   },
+  route_reply: {
+    description:
+      "Router only, when the daemon asks you to route: choose which agents in this room answer the owner's message, in the order they should answer. Do not answer the message yourself.",
+    args: z.strictObject({
+      agents: z.array(AgentId).min(1).max(6),
+      /** One sentence is enough; the room shows the first 300 characters. */
+      reason: Text(1_000),
+    }),
+  },
   propose_plan: {
     description: 'Planner only: propose the plan for the room. Nothing runs until the owner approves it.',
     args: z.strictObject({

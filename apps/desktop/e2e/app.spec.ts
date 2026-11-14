@@ -129,6 +129,7 @@ test('M5: creates a room from a git repo, shows its timeline, sends messages, an
   expect(await own.last().locator('b').count()).toBe(0);
   // The stand-in claude answers in chat mode.
   await expect(page.locator('[data-testid="message-group"][data-from="claude"]')).toContainText('small todo app', { timeout: 30_000 });
+  await page.getByTestId('composer-mode-ask').click();
   await page.getByTestId('composer-to').selectOption('claude');
   await page.getByTestId('composer-body').fill('Claude, one more thing.');
   await page.getByTestId('composer-send').click();
@@ -182,6 +183,7 @@ test('chat mode: an agent answers read-only, asks for a command on a card, and t
   await expect(page.getByTestId('agent-codex')).toHaveAttribute('data-state', 'not_installed');
 
   // A question: Claude reads the README (allowed, read-only) and answers.
+  await page.getByTestId('composer-mode-ask').click();
   await page.getByTestId('composer-to').selectOption('claude');
   await page.getByTestId('composer-body').fill('What does this repo do?\nAnd where would login go?');
   await page.getByTestId('composer-body').press('Enter');

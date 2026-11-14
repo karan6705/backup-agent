@@ -103,6 +103,12 @@ export class BoardConnection {
   }
 }
 
+/**
+ * Board tools that change nothing the agent works on: reading, and naming who
+ * answers (route_reply only tells the coordinator; it changes no file or task).
+ */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['read_inbox', 'list_tasks', 'route_reply']);
+
 export interface ShimOptions {
   connection: BoardConnection;
   /** Lists propose_plan. The daemon refuses it from a non-planner whatever this says. */
@@ -116,7 +122,9 @@ export async function startShim(options: ShimOptions, transport: Transport): Pro
     if (tool === 'propose_plan' && !options.planner) continue;
     const def = BOARD_TOOLS[tool];
     // The strict schema itself, not its shape: an unknown field is refused, not silently dropped.
-    server.registerTool(tool, { description: def.description, inputSchema: def.args }, async (args: unknown) => {
+    // Read-only for the agent's own client (Claude's plan mode runs only read-only tools): these change no file and no work.
+    const annotations = READ_ONLY_TOOLS.has(tool) ? { annotations: { readOnlyHint: true } } : {};
+    server.registerTool(tool, { description: def.description, inputSchema: def.args, ...annotations }, async (args: unknown) => {
       const response = await options.connection.call(tool, args);
       const text = response.ok
         ? typeof response.result === 'string'

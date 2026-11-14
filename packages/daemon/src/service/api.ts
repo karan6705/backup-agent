@@ -32,6 +32,7 @@ import type { ApprovalCard, Notice } from '../policy/approvals.js';
 import { scrubText } from '../security/scrub.js';
 import type { ChatService } from '../chat/chat-service.js';
 import type { Readiness } from '../chat/start.js';
+import { profileOf } from '../chat/settings.js';
 
 export interface DaemonApiOptions {
   version: string;
@@ -171,13 +172,19 @@ export class DaemonApi {
         return this.roomAgents(req.params.roomId);
       case 'chat.activity':
         return this.options.chat?.activity(req.params.roomId) ?? [];
+      case 'chat.stop':
+        if (!this.daemon.store.rooms().some((r) => r.roomId === req.params.roomId)) throw new ApiFailure('not_found', 'no such room');
+        await this.options.chat?.stopRoom(req.params.roomId);
+        return { stopped: true };
+      case 'room.settings':
+        return this.roomSettings(req.params);
     }
   }
 
   private roomsList(): RoomSummary[] {
-    return this.daemon.store.rooms().map(({ roomId, firstPin, lastSeq }) => {
+    return this.daemon.store.rooms().map(({ roomId, firstPin, lastSeq, settings }) => {
       const p = firstPin.type === 'repo' ? firstPin.payload : undefined;
-      return { roomId, repo: p?.repo ?? '', ...(p?.room ? { room: p.room } : {}), createdAt: firstPin.ts, lastSeq };
+      return { roomId, repo: p?.repo ?? '', ...(settings ? { room: settings } : {}), createdAt: firstPin.ts, lastSeq };
     });
   }
 
@@ -210,10 +217,28 @@ export class DaemonApi {
     if (!this.daemon.store.rooms().some((r) => r.roomId === params.roomId)) throw new ApiFailure('not_found', 'no such room');
     if (!this.options.chat) return { messageId: this.daemon.board.ownerMessage(params.roomId, params.to, params.body).id };
     try {
-      return { messageId: this.options.chat.message(params.roomId, params.to, params.body).id };
+      return {
+        messageId: this.options.chat.message(params.roomId, params.to, params.body, {
+          ...(params.mode ? { mode: params.mode } : {}),
+          ...(params.rounds !== undefined ? { rounds: params.rounds } : {}),
+        }).id,
+      };
     } catch (err) {
       throw new ApiFailure('refused', (err as Error).message);
     }
+  }
+
+  /** New chat settings for a room: profiles only for its agents; recorded as a settings change. */
+  private roomSettings(params: ApiParams<'room.settings'>): { saved: true } {
+    const room = this.roomsList().find((r) => r.roomId === params.roomId);
+    if (!room) throw new ApiFailure('not_found', 'no such room');
+    if (!room.room) throw new ApiFailure('refused', 'this room has no settings to change');
+    const agents = room.room.agents.map((a) => a.agent);
+    const strangers = Object.keys(params.chat.profiles ?? {}).filter((a) => !agents.includes(a));
+    if (strangers.length > 0) throw new ApiFailure('invalid_request', `not in this room: ${strangers.join(', ')}`);
+    const chat = { ...room.room.chat, ...params.chat, profiles: { ...room.room.chat?.profiles, ...params.chat.profiles } };
+    this.daemon.worktrees.changeSettings(params.roomId, { ...room.room, chat });
+    return { saved: true };
   }
 
   private async roomAgents(roomId: string): Promise<RoomAgent[]> {
@@ -222,14 +247,15 @@ export class DaemonApi {
     const check = this.options.readiness;
     return Promise.all(
       (room.room?.agents ?? []).map(async ({ agent, vendor }): Promise<RoomAgent> => {
-        if (!check) return { agent, vendor, readiness: 'ready' };
+        const profile = profileOf(room.room!, agent);
+        if (!check) return { agent, vendor, readiness: 'ready', profile };
         let cached = this.readinessCache.get(vendor);
         if (!cached || Date.now() - cached.at > READINESS_TTL_MS) {
           cached = { at: Date.now(), value: check(vendor).catch((err: unknown) => ({ state: 'unavailable' as const, problem: (err as Error).message })) };
           this.readinessCache.set(vendor, cached);
         }
         const r = await cached.value;
-        return r.state === 'ready' ? { agent, vendor, readiness: 'ready' } : { agent, vendor, readiness: r.state, problem: scrubText(r.problem).text.slice(0, 500) };
+        return r.state === 'ready' ? { agent, vendor, readiness: 'ready', profile } : { agent, vendor, readiness: r.state, problem: scrubText(r.problem).text.slice(0, 500), profile };
       }),
     );
   }

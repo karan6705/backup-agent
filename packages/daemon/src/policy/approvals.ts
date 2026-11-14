@@ -100,8 +100,9 @@ export class ApprovalService {
    * message to the owner (so it survives a restart and reaches every
    * screen), then shown by the notifier.
    */
-  notify(notice: Notice): void {
-    this.store.append({
+  /** Record a notice in the room and pass it on. `record: false` when the caller's own event already records it (one notice, not two). */
+  notify(notice: Notice, options: { record?: boolean } = {}): void {
+    if (options.record !== false) this.store.append({
       room_id: notice.roomId,
       type: 'message',
       ...COORDINATOR,

@@ -15,6 +15,7 @@ describe('board tools', () => {
       'ask_human',
       'report_done',
       'request_install',
+      'route_reply',
       'propose_plan',
     ]);
     for (const name of BOARD_TOOL_NAMES) expect(name).not.toMatch(/approve|grant|merge|assign|complete|mark|admin/);

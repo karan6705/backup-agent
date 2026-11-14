@@ -28,6 +28,12 @@ const devServer = process.env.ELECTRON_RENDERER_URL;
 const rendererFile = path.join(here, '../renderer/index.html');
 const log = (line: string) => process.stdout.write(`[main] ${line}\n`);
 
+// One app per data folder: a separate AR_DATA_DIR (a second profile, the end-to-end tests) gets its own
+// Electron profile, so its own single-instance lock, beside the app running on the default folder.
+if (process.env.AR_DATA_DIR && path.resolve(process.env.AR_DATA_DIR) !== path.join(os.homedir(), '.agent-rooms')) {
+  app.setPath('userData', path.join(path.resolve(process.env.AR_DATA_DIR), 'electron'));
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

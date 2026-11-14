@@ -61,6 +61,11 @@ export interface AgentSpec {
   boardRole?: 'planner' | 'worker';
   /** Chat mode: the policy engine denies every change and install (no install requests either). */
   readOnly?: boolean;
+  /**
+   * false: board messages are not injected into this agent's turns here; the
+   * chat service schedules its turns (within the room's limits) instead.
+   */
+  boardDelivery?: boolean;
   /** The vendor sandbox this launch turns on; recorded for the policy engine. */
   sandbox: (paths: { worktree: string; tempDir: string }) => SessionLaunch['sandbox'];
 }
@@ -222,7 +227,7 @@ export async function launchAgent<A extends AgentAdapter>(
   });
 
   // Board messages arrive at the next turn boundary, as envelopes.
-  cleanups.push(
+  if (spec.boardDelivery !== false) cleanups.push(
     daemon.board.onDeliver((d) => {
       if (d.roomId !== spec.roomId || d.to !== spec.agent) return false;
       chain = [...new Set([...chain, ...d.eventIds])].slice(-64);

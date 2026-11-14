@@ -125,7 +125,13 @@ async function handle(m) {
         await new Promise((r) => { interrupted = r; });
         return send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'interrupted' } } });
       } else {
-        send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: `echo: ${text}` } });
+        // Like codex 0.165: a commentary message, then the answer streamed in pieces, each completed with its whole text.
+        send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'c1', delta: 'Looking.' } });
+        send({ method: 'item/completed', params: { threadId, turnId, completedAtMs: 0, item: { type: 'agentMessage', id: 'c1', text: 'Looking.', phase: 'commentary', memoryCitation: null, delivery: null, questions: null } } });
+        const answer = `echo: ${text}`;
+        send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: answer.slice(0, 6) } });
+        send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: answer.slice(6) } });
+        send({ method: 'item/completed', params: { threadId, turnId, completedAtMs: 0, item: { type: 'agentMessage', id: 'm1', text: answer, phase: 'final_answer', memoryCitation: null, delivery: null, questions: null } } });
       }
       return send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } });
     }

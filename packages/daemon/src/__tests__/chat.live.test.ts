@@ -73,3 +73,69 @@ describe('chat mode with the real agents', () => {
     console.log('replies:', replies().map((e) => (e.type === 'message' ? `${e.payload.from}: ${e.payload.body.slice(0, 300)}` : '')));
   }, 200_000);
 });
+
+describe('agent conversation with the real agents', () => {
+  it('routes "Claude, propose a structure; Codex, review it" and prints the transcript', async () => {
+    const repo = path.join(tempDir('ar-convo-live-'), 'repo');
+    fs.mkdirSync(repo);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# todo\n\nAn empty project for a todo app.\n');
+    const git = createGit();
+    await gitOk(git, repo, ['init', '-q', '-b', 'main']);
+    await gitOk(git, repo, ['add', '-A']);
+    await gitOk(git, repo, ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '-m', 'start']);
+    const daemon: Daemon = await startDaemon({ dataDir: path.join(tempDir('ar-convo-live-data-'), 'data'), logger: silent, codexHome: codexHomeDir(defaultDataDir()) });
+    const chat = new ChatService(daemon);
+    cleanups.push(async () => {
+      await chat.stop();
+      await daemon.stop();
+    });
+    const roomId = uuidv7();
+    await daemon.worktrees.openRoom(roomId, repo, {
+      name: 'Todo',
+      agents: [
+        { agent: 'claude', vendor: 'claude' },
+        { agent: 'codex', vendor: 'codex' },
+      ],
+      planner: 'claude',
+      trust: 'own',
+      owner: 'owner',
+    });
+    // No one answers cards in a test: deny each at once, so a turn never waits.
+    daemon.approvals.setPrompt(async (card) => {
+      console.log(`  (card for ${card.agent}, denied by the test: ${card.action.slice(0, 120)})`);
+      return { granted: false, approver: { kind: 'cli', id: 'live-test' } };
+    });
+    // Log every route_reply and its answer, refusals included (other board calls show as tool requests).
+    const board = daemon.board as unknown as { routeReply: (m: { identity: { agent: string } }, args: unknown) => unknown };
+    const routeReply = board.routeReply.bind(daemon.board);
+    board.routeReply = (m, args) => {
+      try {
+        const r = routeReply(m, args);
+        console.log(`  (route_reply from ${m.identity.agent} ${JSON.stringify(args).slice(0, 400)} -> ${JSON.stringify(r).slice(0, 200)})`);
+        return r;
+      } catch (err) {
+        console.log(`  (route_reply from ${m.identity.agent} ${JSON.stringify(args).slice(0, 400)} -> REFUSED ${(err as Error).message})`);
+        throw err;
+      }
+    };
+    chat.message(roomId, 'all', 'Claude, propose a structure for a todo app; Codex, review it.');
+    const said = () => daemon.store.events(roomId).filter((e) => e.type === 'message' && e.payload.from === 'codex');
+    try {
+      await vi.waitFor(() => expect(said().length).toBeGreaterThan(0), { timeout: 280_000, interval: 1_000 });
+      // Let any follow-up (a mention back) finish.
+      await vi.waitFor(() => expect(chat.activity(roomId).every((a) => a.state !== 'working' && a.state !== 'starting')).toBe(true), { timeout: 120_000, interval: 1_000 });
+    } finally {
+      console.log('\n===== TRANSCRIPT =====');
+      for (const e of daemon.store.events(roomId)) {
+        if (e.type === 'message') console.log(`\n[${e.ts.slice(11, 19)}] ${e.payload.from}${e.payload.kind === 'system' ? ' (note)' : ''}:\n${e.payload.body}`);
+        else if (e.type === 'tool_request') console.log(`  (${e.payload.agent} asks: ${e.payload.tool} ${e.payload.display.slice(0, 160)}${e.payload.tool.includes('route_reply') ? ` RAW ${e.payload.raw_truncated.slice(0, 600)}` : ''})`);
+        else if (e.type === 'decision') console.log(`  (${e.payload.outcome}: ${e.payload.rule_id})`);
+        else if (e.type === 'agent' && (e.payload.action === 'error' || e.payload.action === 'turn_completed'))
+          console.log(`  (${e.payload.agent} ${e.payload.action}${e.payload.error ? `: ${e.payload.error}` : ''}${e.payload.usage ? `, ${e.payload.usage.input} in / ${e.payload.usage.output} out` : ''})`);
+      }
+      console.log('===== END =====');
+    }
+    const routed = daemon.store.events(roomId).find((e) => e.type === 'message' && e.payload.body.startsWith('Routed to'));
+    expect(routed).toBeDefined();
+  }, 420_000);
+});

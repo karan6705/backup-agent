@@ -24,13 +24,33 @@ export function RichText({ text, max = 32_000 }: { text: string; max?: number })
   );
 }
 
+const MENTION = /(^|[^A-Za-z0-9_@.-])(@[a-z0-9][a-z0-9-]{0,62})(?![A-Za-z0-9_-])/gi;
+
+/** Text with each @mention set off (a styled span; still only text). */
+export function withMentions(text: string, className = 'font-semibold text-primary'): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(MENTION)) {
+    const start = m.index + m[1]!.length;
+    if (start > last) out.push(text.slice(last, start));
+    out.push(
+      <span key={start} data-mention={m[2]!.slice(1).toLowerCase()} className={className}>
+        {m[2]}
+      </span>,
+    );
+    last = start + m[2]!.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m.index > last) out.push(...withMentions(text.slice(last, m.index)));
     out.push(
       m[1] !== undefined ? (
         <code key={m.index} className="rounded-sm bg-background/60 px-1 py-px font-mono text-[0.88em]">
@@ -44,6 +64,6 @@ function inline(text: string): ReactNode[] {
     );
     last = re.lastIndex;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(...withMentions(text.slice(last)));
   return out;
 }

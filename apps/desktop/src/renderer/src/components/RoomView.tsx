@@ -6,7 +6,7 @@ import { useRoomEvents } from '../hooks';
 import { useLive } from '../live';
 import { safeLine } from '../text';
 import { ApprovalCard } from './ApprovalCard';
-import { AgentsPanel, Composer, CostPanel, SectionTitle } from './RoomParts';
+import { AgentsPanel, Composer, CostPanel, LimitsPanel, SectionTitle } from './RoomParts';
 import { Timeline } from './Timeline';
 import { Button } from './ui/button';
 import { Tooltip } from './ui/tooltip';
@@ -92,7 +92,7 @@ export function RoomView({ room }: { room: RoomSummary }) {
           </ol>
         </div>
         {error && <p className="px-6 text-xs text-destructive">{safeLine(error, 300)}</p>}
-        <Composer roomId={room.roomId} agents={agents} events={events} />
+        <Composer roomId={room.roomId} agents={agents} events={events} busy={working.length > 0} {...(room.room ? { planner: room.room.planner } : {})} />
       </div>
 
       <aside className="flex min-h-0 flex-col gap-6 overflow-y-auto border-l border-border bg-sidebar/50 px-4 py-4">
@@ -110,6 +110,7 @@ export function RoomView({ room }: { room: RoomSummary }) {
         </section>
         <AgentsPanel roomId={room.roomId} activity={activity} />
         <CostPanel roomId={room.roomId} />
+        {room.room && <LimitsPanel key={room.roomId} roomId={room.roomId} room={room.room} />}
       </aside>
     </div>
   );

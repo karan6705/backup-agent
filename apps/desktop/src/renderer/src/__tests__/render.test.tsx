@@ -155,6 +155,16 @@ describe('approval cards', () => {
     expect((screen.getByTestId('card-deny') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('show a long command cut, and the whole of it once expanded', () => {
+    const long = Array.from({ length: 30 }, (_, i) => `echo line-${i}`).join(' &&\n');
+    render(<ApprovalCard card={card({ action: long, typedCode: undefined, remote: false })} onAnswer={async () => undefined} />);
+    const action = () => screen.getByTestId('card-action').querySelector('[data-untrusted]')!.textContent!;
+    expect(action()).not.toContain('line-29');
+    fireEvent.click(screen.getByTestId('card-expand'));
+    expect(action()).toBe(long);
+    expect(screen.getByTestId('card-expand').textContent).toBe('Show less');
+  });
+
   it('show the install facts the daemon established', () => {
     render(
       <ApprovalCard
@@ -168,6 +178,19 @@ describe('approval cards', () => {
 });
 
 describe('the chat timeline', () => {
+  it('sets off @mentions in agent text, as text only', () => {
+    const { container } = render(<Chat events={[event('message', { kind: 'chat', from: 'claude', to: 'all', body: '@codex please review; mail a@b.dev' }, { kind: 'agent', id: 'claude' })]} />);
+    expect([...container.querySelectorAll('[data-mention]')].map((m) => m.textContent)).toEqual(['@codex']);
+    expect(container.querySelector('[data-untrusted="claude"]')!.textContent).toBe('@codex please review; mail a@b.dev');
+  });
+
+  it('shows the router\u2019s choice and a stop as chips', () => {
+    const { container } = render(
+      <Chat events={[event('message', { kind: 'system', from: 'coordinator', to: 'owner', body: 'Routed to codex by claude: \u201ca bug\u201d' }), event('message', { kind: 'system', from: 'coordinator', to: 'owner', body: 'Stopped by you.' })]} />,
+    );
+    expect([...container.querySelectorAll('[data-kind="chip"]')].map((c) => c.textContent)).toEqual(['Routed to codex by claude: \u201ca bug\u201d', 'Stopped by you.']);
+  });
+
   it('groups one sender\u2019s messages, puts the owner on the right, and keeps the owner\u2019s line breaks', () => {
     const { container } = render(
       <Chat
@@ -243,7 +266,36 @@ describe('the composer', () => {
     expect(request).not.toHaveBeenCalled();
     fireEvent.change(box, { target: { value: 'line one\nline two' } });
     await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
-    expect(request).toHaveBeenCalledWith('owner.message', { roomId: ROOM, to: 'all', body: 'line one\nline two' });
+    expect(request).toHaveBeenCalledWith('owner.message', { roomId: ROOM, to: 'all', body: 'line one\nline two', mode: 'auto' });
     expect(box.value).toBe('');
+  });
+
+  it('suggests room agents after @ and inserts the one picked', () => {
+    render(<Composer roomId={ROOM} agents={['claude', 'codex']} events={[]} />);
+    const box = screen.getByTestId('composer-body') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'hey @co', selectionStart: 7 } });
+    const listed = screen.getByTestId('mention-list').textContent!;
+    expect(listed).toContain('codex');
+    expect(listed).not.toContain('claude');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(box.value).toBe('hey @codex ');
+  });
+
+  it('sends Ask to one agent, Discuss with its rounds, and shows Stop while agents work', async () => {
+    render(<Composer roomId={ROOM} agents={['claude', 'codex']} events={[]} busy />);
+    const request = (window as unknown as { agentRooms: { request: ReturnType<typeof vi.fn> } }).agentRooms.request;
+    const box = screen.getByTestId('composer-body') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByTestId('composer-mode-ask'));
+    fireEvent.change(screen.getByTestId('composer-to'), { target: { value: 'codex' } });
+    fireEvent.change(box, { target: { value: 'review this' } });
+    await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+    expect(request).toHaveBeenLastCalledWith('owner.message', { roomId: ROOM, to: 'codex', body: 'review this', mode: 'ask' });
+    fireEvent.click(screen.getByTestId('composer-mode-discuss'));
+    fireEvent.change(screen.getByTestId('composer-rounds'), { target: { value: '3' } });
+    fireEvent.change(box, { target: { value: 'tabs?' } });
+    await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+    expect(request).toHaveBeenLastCalledWith('owner.message', { roomId: ROOM, to: 'all', body: 'tabs?', mode: 'discuss', rounds: 3 });
+    await act(async () => fireEvent.click(screen.getByTestId('composer-stop')));
+    expect(request).toHaveBeenLastCalledWith('chat.stop', { roomId: ROOM });
   });
 });

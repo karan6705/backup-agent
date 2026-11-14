@@ -47,6 +47,9 @@ export interface Delivery {
   text: string;
 }
 
+/** Decides a route_reply call: returns what the router is told, or throws BoardError. */
+export type RouteHandler = (caller: { roomId: string; agent: string }, agents: string[], reason: string) => unknown;
+
 export interface DoneReport {
   roomId: string;
   taskId: string;
@@ -73,6 +76,7 @@ export class BoardService {
   /** Each returns true when it handed the delivery to the recipient's adapter. */
   private readonly deliveryListeners = new Set<(d: Delivery) => boolean | void>();
   private readonly doneListeners = new Set<(r: DoneReport) => void>();
+  private router: RouteHandler | undefined;
   private readonly now: () => Date;
 
   constructor(
@@ -101,6 +105,14 @@ export class BoardService {
   onDeliver(listener: (d: Delivery) => boolean | void): () => void {
     this.deliveryListeners.add(listener);
     return () => this.deliveryListeners.delete(listener);
+  }
+
+  /**
+   * Who decides route_reply calls (the chat service). Without one, every
+   * route_reply is refused. The handler throws BoardError to refuse.
+   */
+  setRouter(router: RouteHandler | undefined): void {
+    this.router = router;
   }
 
   /** Called when an agent reports a task done; verification starts here. */
@@ -139,6 +151,8 @@ export class BoardService {
         return this.reportDone(member, args);
       case 'request_install':
         return this.requestInstall(member, args);
+      case 'route_reply':
+        return this.routeReply(member, args);
       case 'propose_plan':
         return this.proposePlan(member, args, raw);
     }
@@ -184,6 +198,11 @@ export class BoardService {
     const events = rows.map((r) => this.deps.store.event(r.eventId)).filter((e): e is StoredEvent => e?.type === 'message');
     if (events.length > 0) this.deliver(roomId, agent, events);
     return events.length;
+  }
+
+  private routeReply(m: Member, args: BoardArgs<'route_reply'>) {
+    if (!this.router) throw new BoardError('nothing asked you to route a message');
+    return this.router({ roomId: m.identity.roomId, agent: m.identity.agent }, args.agents, args.reason);
   }
 
   private requestInstall(m: Member, args: BoardArgs<'request_install'>) {

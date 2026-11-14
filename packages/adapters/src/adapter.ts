@@ -10,8 +10,13 @@ import type { ToolAction } from '@agent-rooms/protocol';
 
 export type AdapterEvent =
   | { type: 'ready' }
-  /** Streamed assistant text. Untrusted. */
-  | { type: 'text'; text: string }
+  /** Streamed assistant text. Untrusted. `itemId`: the message it belongs to, when the vendor says. */
+  | { type: 'text'; text: string; itemId?: string }
+  /**
+   * One assistant message, complete: replaces what was streamed for `itemId`.
+   * `final`: the vendor marked it as the turn's answer (codex final_answer).
+   */
+  | { type: 'message'; itemId: string; text: string; final: boolean }
   | { type: 'tool_use'; tool: string; id: string }
   /** A turn ended. `interrupted` when it was stopped by interrupt(). */
   | {

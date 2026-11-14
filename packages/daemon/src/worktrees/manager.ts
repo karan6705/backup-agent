@@ -236,6 +236,23 @@ export class WorktreeManager {
     return true;
   }
 
+  /**
+   * Record new room settings (the owner changed them). The pin itself (repo,
+   * fingerprint, config) is copied unchanged from the current one, so every
+   * config check still compares against what the owner accepted.
+   */
+  changeSettings(roomId: string, settings: RoomSettings): void {
+    const pin = this.pinOf(roomId);
+    if (!pin) throw new Error(`room ${roomId} has no pin`);
+    this.store.append({
+      room_id: roomId,
+      type: 'repo',
+      ...COORDINATOR,
+      causal_chain: [],
+      payload: { action: 'settings_changed', repo: pin.repo, fingerprint: pin.fingerprint, config: pin.config, room: settings },
+    });
+  }
+
   /** Forget a room's fingerprint, e.g. when the room ends. */
   closeRoom(roomId: string): void {
     this.rooms.delete(roomId);

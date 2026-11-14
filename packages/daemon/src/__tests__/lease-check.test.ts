@@ -82,8 +82,8 @@ describe('the post-turn lease check', () => {
     await ended;
     expect(flagged(r.daemon)).toEqual([['debug.log', 'docs/x.md']].map((p) => expect.arrayContaining(p)));
     expect(flagged(r.daemon)[0]).toHaveLength(2);
-    const notice = r.daemon.store.events(ROOM).find((e) => e.type === 'message' && e.payload.body.startsWith('Changes outside the lease'));
-    expect(notice?.payload).toMatchObject({ to: 'owner' });
+    // One record of it in the room: the event, not a second message.
+    expect(r.daemon.store.events(ROOM).some((e) => e.type === 'message' && e.payload.body.startsWith('Changes outside the lease'))).toBe(false);
 
     // The next turn flags only what is new.
     ended = turnEnd(agent);
@@ -95,6 +95,31 @@ describe('the post-turn lease check', () => {
     // Real token usage on the turn events.
     const turns = r.daemon.store.events(ROOM).flatMap((e) => (e.type === 'agent' && e.payload.action === 'turn_completed' ? [e.payload.usage] : []));
     expect(turns[0]).toEqual({ input: 1200, output: 40, cost_usd: 0.01, cached_input: 1000 });
+  });
+
+  it('ignores the vendor’s own state (.claude/.cc-writes), and flags a path once across sessions', async () => {
+    const r = await room('claude', ['README.md']);
+    const launch = () => launchAgent(r.daemon, { roomId: ROOM, agent: 'claude', taskId: r.taskId, engine: 'claude', worktree: r.worktree, sandbox: () => ({ kind: 'none' }) }, ({ worktree }) => new Writer(worktree));
+    let agent = await launch();
+    let ended = turnEnd(agent);
+    agent.inject('.claude/.cc-writes/settings.json.tmp,notes.txt');
+    await ended;
+    expect(flagged(r.daemon)).toEqual([['notes.txt']]);
+    await agent.stop();
+    // A new session of the same agent in the room: notes.txt is not flagged again.
+    agent = await launch();
+    stops.push(() => agent.stop());
+    ended = turnEnd(agent);
+    agent.inject('other.txt');
+    await ended;
+    expect(flagged(r.daemon)).toEqual([['notes.txt'], ['other.txt']]);
+    // But a real settings file next to the staging folder is flagged.
+    ended = turnEnd(agent);
+    agent.inject('.claude/settings.local.json');
+    await ended;
+    // (git may also list the .claude folder, which now holds more than vendor state)
+    expect(flagged(r.daemon).at(-1)).toEqual(expect.arrayContaining(['.claude/settings.local.json']));
+    expect(flagged(r.daemon).at(-1)!.every((p) => !p.includes('.cc-writes'))).toBe(true);
   });
 
   it('does not count files the daemon installed as the agent’s change', async () => {

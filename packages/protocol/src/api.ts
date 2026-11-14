@@ -12,13 +12,16 @@
 
 import { z } from 'zod';
 import { StoredEvent } from './events.js';
-import { AgentId, AgentVendor, RoomSettings, Uuid } from './payloads.js';
+import { AgentId, AgentVendor, ChatSettings, RoomSettings, Uuid } from './payloads.js';
 
 export const API_VERSION = 1;
 
 const V = z.literal(API_VERSION);
 const RequestId = z.number().int().nonnegative();
 const LocalPath = z.string().min(1).max(4096);
+
+export const ChatMode = z.enum(['auto', 'ask', 'compare', 'discuss']);
+export type ChatMode = z.infer<typeof ChatMode>;
 
 /** What the owner chooses when creating a room; the daemon adds trust and owner. */
 export const NewRoom = RoomSettings.omit({ trust: true, owner: true });
@@ -36,8 +39,22 @@ export const ApiRequest = z.discriminatedUnion('method', [
   req('approvals.waiting', { roomId: Uuid.optional() }),
   /** The owner's answer to a card. A typed confirmation must carry the exact `CONFIRM <code>`. */
   req('approval.answer', { requestId: Uuid, granted: z.boolean(), typed: z.string().max(64).optional() }),
-  /** The owner writes to an agent (or all of them). Delivered at the agent's next turn boundary. */
-  req('owner.message', { roomId: Uuid, to: z.union([AgentId, z.literal('all')]), body: z.string().min(1).max(16_000) }),
+  /**
+   * The owner writes to the room. Chat modes: `auto` (mentioned agents answer, or
+   * the planner routes), `ask` (only `to` answers), `compare` (everyone answers,
+   * then a summary), `discuss` (agents answer each other for `rounds`, then a summary).
+   */
+  req('owner.message', {
+    roomId: Uuid,
+    to: z.union([AgentId, z.literal('all')]),
+    body: z.string().min(1).max(16_000),
+    mode: ChatMode.optional(),
+    rounds: z.number().int().min(1).max(4).optional(),
+  }),
+  /** Interrupt every agent in the room and drop what was queued. */
+  req('chat.stop', { roomId: Uuid }),
+  /** Change the room's chat settings (profiles, turn limit, cost cap). */
+  req('room.settings', { roomId: Uuid, chat: ChatSettings }),
   req('budgets', { roomId: Uuid }),
   /** Which vendor CLIs are installed and at which version (onboarding grows this in M4). */
   req('agents.status', {}),
@@ -74,6 +91,7 @@ export interface RoomSummary {
   roomId: string;
   repo: string;
   /** Absent for a room made before rooms had settings (the CLI demo). */
+  /** The room's current settings (the latest change, else the first pin's). */
   room?: RoomSettings;
   createdAt: string;
   lastSeq: number;
@@ -109,6 +127,8 @@ export interface RoomAgent {
   vendor: z.infer<typeof AgentVendor>;
   readiness: 'ready' | 'needs_login' | 'not_installed' | 'unavailable';
   problem?: string;
+  /** What the agent is good at in this room (the router reads it). */
+  profile: string;
 }
 
 /** A chat agent's state. `failed`: it could not start (see `error`). */
@@ -121,6 +141,8 @@ export const ChatActivity = z.strictObject({
   agent: AgentId,
   vendor: AgentVendor,
   state: ChatState,
+  /** What the current turn is for: an answer, choosing who answers, or a summary. */
+  task: z.enum(['answer', 'route', 'summary']).optional(),
   draft: z.string().max(8_192).optional(),
   error: z.string().max(1_000).optional(),
 });

@@ -293,3 +293,40 @@ export function mergeFlags(changes: ChangedFile[]): MergeFlag[] {
   }
   return flags;
 }
+
+/**
+ * Files a vendor CLI writes in the worktree for itself, not as the agent's
+ * work. Claude Code 2.1.321 stages its settings writes in a `.cc-writes`
+ * folder beside the settings file it writes (`.claude/.cc-writes` for project
+ * settings); the folder follows the settings file, so no setting or variable
+ * moves it. The lease check ignores these, the integrator never merges them
+ * (M8), and they go with the worktree when it is removed.
+ */
+export const VENDOR_STATE_PATHS = ['.claude/.cc-writes'] as const;
+
+/**
+ * Whether a worktree-relative path is vendor state: one of VENDOR_STATE_PATHS
+ * or inside one, or a folder that holds nothing else (git lists the
+ * untracked `.claude` folder itself when only the staging folder is in it).
+ */
+export function isVendorState(worktree: string, relative: string): boolean {
+  const p = relative.replace(/\/+$/, '');
+  if (VENDOR_STATE_PATHS.some((v) => p === v || p.startsWith(`${v}/`))) return true;
+  const inside = VENDOR_STATE_PATHS.filter((v) => v.startsWith(`${p}/`));
+  if (inside.length === 0) return false;
+  // Every entry under the folder must be vendor state (or a folder leading to it).
+  const walk = (rel: string): boolean => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(worktree, rel), { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    return entries.every((e) => {
+      const child = `${rel}/${e.name}`;
+      if (VENDOR_STATE_PATHS.some((v) => child === v || child.startsWith(`${v}/`))) return true;
+      return e.isDirectory() && !e.isSymbolicLink() && VENDOR_STATE_PATHS.some((v) => v.startsWith(`${child}/`)) && walk(child);
+    });
+  };
+  return walk(p);
+}

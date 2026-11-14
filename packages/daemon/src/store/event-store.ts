@@ -20,6 +20,7 @@ import {
   StoredEvent,
   canonicalJson,
   uuidv7,
+  type RoomSettings,
   type Taint,
 } from '@agent-rooms/protocol';
 import { createHash } from 'node:crypto';
@@ -146,14 +147,20 @@ export class EventStore {
   }
 
   /** Every room with a pin, oldest first: its first pin (repo, settings, time) and its last seq. */
-  rooms(): Array<{ roomId: string; firstPin: StoredEvent; lastSeq: number }> {
+  rooms(): Array<{ roomId: string; firstPin: StoredEvent; lastSeq: number; settings?: RoomSettings }> {
     const last = new Map(this.stmts.lastSeq.all().map((r) => [r.room_id, r.seq]));
     const seen = new Map<string, StoredEvent>();
+    // The room's current settings: the latest repo event that carries them.
+    const settings = new Map<string, RoomSettings>();
     for (const row of this.stmts.pins.all()) {
       const e = StoredEvent.parse(rowToEvent(row));
       if (!seen.has(e.room_id)) seen.set(e.room_id, e);
+      if (e.type === 'repo' && e.payload.room) settings.set(e.room_id, e.payload.room);
     }
-    return [...seen.values()].map((firstPin) => ({ roomId: firstPin.room_id, firstPin, lastSeq: last.get(firstPin.room_id) ?? 0 }));
+    return [...seen.values()].map((firstPin) => {
+      const s = settings.get(firstPin.room_id);
+      return { roomId: firstPin.room_id, firstPin, lastSeq: last.get(firstPin.room_id) ?? 0, ...(s ? { settings: s } : {}) };
+    });
   }
 
   /**

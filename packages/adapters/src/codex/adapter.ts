@@ -75,6 +75,9 @@ export interface CodexAdapterOptions {
 
 type Approval = { tool: string; ref: string; actions: ToolAction[]; raw: unknown };
 
+/** Thread items that are not tool calls. */
+const NOT_TOOLS: ReadonlySet<string> = new Set(['agentMessage', 'reasoning', 'userMessage']);
+
 export class CodexAdapter implements AgentAdapter {
   private proc: ChildProcess | undefined;
   private peer: JsonRpcPeer | undefined;
@@ -281,12 +284,21 @@ export class CodexAdapter implements AgentAdapter {
         if (p.name !== TEAM_BOARD_SERVER) this.refuse(`codex started an MCP server the daemon did not give it: ${String(p.name)}`);
         return;
       case 'item/agentMessage/delta':
-        if (typeof p.delta === 'string') this.emit({ type: 'text', text: p.delta });
+        if (typeof p.delta === 'string') this.emit({ type: 'text', text: p.delta, ...(typeof p.itemId === 'string' ? { itemId: p.itemId } : {}) });
         return;
       case 'item/started': {
         const item = p.item as ThreadItem | undefined;
         if (item?.type === 'fileChange') this.fileChanges.set(item.id, item.changes.map((c) => c.path));
-        if (item && 'type' in item) this.emit({ type: 'tool_use', tool: item.type, id: item.id });
+        // Messages and reasoning are not tool calls.
+        if (item && 'type' in item && !NOT_TOOLS.has(item.type)) this.emit({ type: 'tool_use', tool: item.type, id: item.id });
+        return;
+      }
+      case 'item/completed': {
+        // The whole message: it replaces the streamed deltas, so nothing is shown twice.
+        const item = p.item as ThreadItem | undefined;
+        if (item?.type === 'agentMessage' && typeof item.text === 'string') {
+          this.emit({ type: 'message', itemId: item.id, text: item.text, final: item.phase === 'final_answer' });
+        }
         return;
       }
       case 'thread/tokenUsage/updated': {

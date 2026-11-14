@@ -71,6 +71,30 @@ function ChainItem({ event: e }: { event: StoredEvent }) {
   );
 }
 
+/** Shown before the owner expands a long command. */
+const PREVIEW_LINES = 6;
+const PREVIEW_CHARS = 400;
+
+/** The command, cut when long, with a button to read all of it before deciding. */
+function CardAction({ action }: { action: string }) {
+  const [open, setOpen] = useState(false);
+  const lines = action.split('\n');
+  const long = lines.length > PREVIEW_LINES || action.length > PREVIEW_CHARS;
+  const preview = long ? lines.slice(0, PREVIEW_LINES).join('\n').slice(0, PREVIEW_CHARS) : action;
+  return (
+    <div data-testid="card-action">
+      <div className={cn(open && 'max-h-[50vh] overflow-y-auto rounded-md')}>
+        <Untrusted text={open ? action : preview} max={open ? 65_536 : PREVIEW_CHARS} variant="code" />
+      </div>
+      {long && (
+        <button data-testid="card-expand" type="button" onClick={() => setOpen((o) => !o)} className="mt-1 text-xs font-medium text-primary hover:underline">
+          {open ? 'Show less' : `Show the full command (${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, ${action.length.toLocaleString()} characters)`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Countdown({ seconds }: { seconds: number }) {
   return (
     <Badge data-testid="card-expiry" variant={seconds === 0 ? 'secondary' : seconds < 60 ? 'destructive' : 'warning'} className="tabular-nums">
@@ -126,9 +150,7 @@ export function ApprovalCard({ card, onAnswer, compact = false, vendor }: { card
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />A remote user or agent is in the chain that led here.
           </p>
         )}
-        <div data-testid="card-action">
-          <Untrusted text={card.action} max={2_000} variant="code" />
-        </div>
+        <CardAction action={card.action} />
         <dl className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs">
           <dt className="text-muted-foreground">Why</dt>
           <dd>

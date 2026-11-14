@@ -29,7 +29,7 @@ describe('the MCP shim over stdio', () => {
     cleanup.push(() => client.close());
 
     const tools = (await client.listTools()).tools.map((t: { name: string }) => t.name);
-    expect(tools.sort()).toEqual(['ask_human', 'claim_task', 'handoff', 'list_tasks', 'post_message', 'read_inbox', 'release_lease', 'report_done', 'request_install', 'request_lease']);
+    expect(tools.sort()).toEqual(['ask_human', 'claim_task', 'handoff', 'list_tasks', 'post_message', 'read_inbox', 'release_lease', 'report_done', 'request_install', 'request_lease', 'route_reply']);
     await client.callTool({ name: 'post_message', arguments: { to: 'claude', body: 'hello from codex' } });
     const sent = daemon.store.events(ROOM).filter((e) => e.type === 'message');
     expect(sent.at(-1)).toMatchObject({ actor: { id: 'codex' }, payload: { from: 'codex', to: 'claude', body: 'hello from codex' } });

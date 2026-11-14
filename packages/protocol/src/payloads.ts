@@ -176,6 +176,17 @@ export const WorktreePayload = z.strictObject({
 export const AGENT_VENDORS = ['claude', 'codex', 'grok', 'opencode', 'gemini', 'agy'] as const;
 export const AgentVendor = z.enum(AGENT_VENDORS);
 
+/** Room chat settings. Defaults live in the daemon (chat/settings.ts). */
+export const ChatSettings = z.strictObject({
+  /** Strengths per agent, in the owner's words; the router reads them. */
+  profiles: z.record(AgentId, z.string().max(300)).optional(),
+  /** Agent turns one owner message may cause, routing and summaries included. */
+  maxTurns: z.number().int().min(1).max(20).optional(),
+  /** Stop starting turns once the room's reported cost reaches this (USD). */
+  costCapUsd: z.number().min(0).max(1_000).optional(),
+});
+export type ChatSettings = z.infer<typeof ChatSettings>;
+
 /**
  * A room's settings, recorded with its first pin (the room's first event):
  * its name, the agents in it and which plans, its trust level and its owner.
@@ -191,11 +202,14 @@ export const RoomSettings = z.strictObject({
   planner: AgentId,
   trust: z.enum(['own', 'collab', 'delegate']),
   owner: z.string().min(1).max(128),
+  /** Chat mode: what each agent is good at (for routing), and the limits per message. */
+  chat: ChatSettings.optional(),
 });
 
 export const RepoPayload = z
   .strictObject({
-    action: z.enum(['pinned', 'repinned']),
+    /** `settings_changed`: the owner changed the room's settings; the pin itself (repo, fingerprint, config) is copied unchanged. */
+    action: z.enum(['pinned', 'repinned', 'settings_changed']),
     repo: LocalPath,
     /** sha256 of the raw local config listing, included files expanded. */
     fingerprint: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest'),
@@ -204,7 +218,8 @@ export const RepoPayload = z
     /** On the first pin of a room created by the app: the room's settings. */
     room: RoomSettings.optional(),
   })
-  .refine((r) => !r.room || r.room.agents.some((a) => a.agent === r.room!.planner), { message: 'the planner must be one of the room agents' });
+  .refine((r) => !r.room || r.room.agents.some((a) => a.agent === r.room!.planner), { message: 'the planner must be one of the room agents' })
+  .refine((r) => r.action !== 'settings_changed' || r.room !== undefined, { message: 'a settings change carries the settings' });
 
 // ─── tool_request / decision / approval ─────────────────────────────────────
 

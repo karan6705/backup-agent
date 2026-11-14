@@ -48,6 +48,8 @@ export interface AcpAgentOptions {
   trust?: Trust;
   /** Chat mode: read-only (launch.ts). */
   readOnly?: boolean;
+  /** Chat mode: false, the chat service schedules turns (launch.ts). */
+  boardDelivery?: boolean;
   instructions?: string;
   /** An explicit binary instead of the PATH lookup (still checked). */
   bin?: string;
@@ -100,6 +102,7 @@ export async function startAcpAgent(daemon: Daemon, options: AcpAgentOptions): P
       ...(options.trust ? { trust: options.trust } : {}),
       ...(options.boardRole ? { boardRole: options.boardRole } : {}),
       ...(options.readOnly ? { readOnly: true } : {}),
+      ...(options.boardDelivery === false ? { boardDelivery: false } : {}),
       sandbox: ({ worktree, tempDir }) =>
         options.testBin ? { kind: 'none' } : { kind: 'agent-rooms-seatbelt', writableRoots: [worktree, tempDir], networkAccess: true },
     },

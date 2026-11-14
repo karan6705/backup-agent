@@ -124,6 +124,14 @@ M1 tests add:
 - **Design system:** tokens for light and dark (`renderer/src/styles.css`), Inter, a 4px spacing scale and a radius scale, and shadcn-style components (`components/ui/`). The timeline is a chat (bubbles grouped by sender, system events as chips, cards inline and in the side panel, a typing indicator with the streaming reply), with status dots in the sidebar, agent readiness in the side panel, and empty states.
 - Live checks: Claude, Codex and agy each answered in chat mode with the edit refused. Finding: agy sometimes runs a shell command without asking (TODO.md, beta blocker).
 
+### M5c. Agent conversation (added 2026-11-13, done)
+- Every chat turn gets the recent room conversation (`daemon/src/chat/context.ts`: last 30 messages within about 6,000 tokens); the owner's messages as `<owner_message>`, every agent's text in escaped `<untrusted_message>` envelopes.
+- Who answers: @mentions (the owner's, and agents' replies); else the planner routes with the board tool `route_reply(agents, reason)` (coordinator checks room agents only; a "Routed to" chip), falling back to the planner. Agent strengths per room (defaults: Claude architecture, planning and writing; Codex implementation and debugging; agy research and large-context reading), editable in the app. Modes: Auto, Ask, Compare (all, then a planner summary), Discuss (N rounds, then a summary).
+- Limits: 6 agent turns per owner message (per room), a room cost cap ($5 default), loop detection (two agents mentioning each other more than twice, or one repeating itself), and Stop (interrupts every agent in the room). Chat stays read-only.
+- Rule 6 note: an agent's @mention starts another agent's turn. It is the one thing agent text can trigger, and it only ever starts a read-only chat turn inside those limits.
+- Fixes: one message per Codex turn (its final text replaces the streamed one); Claude's `.claude/.cc-writes` (its settings writer's staging folder, which follows the settings file and cannot be moved) is vendor state the lease check ignores (`policy/paths.ts` VENDOR_STATE_PATHS, never merged in M8); each out-of-lease change shows once; long commands on cards can be expanded.
+- Finding: Claude's plan mode runs only MCP tools marked read-only; `read_inbox`, `list_tasks` and `route_reply` carry `readOnlyHint` (they change no file or work).
+
 ### M6. Planner and plan board (5 to 7 days)
 - The planner runs read-only:
   - Claude: `--permission-mode plan`;

@@ -1,10 +1,11 @@
 import type { ApprovalCardWire, ChatActivity, StoredEvent } from '@agent-rooms/protocol';
-import { Check, CircleAlert, FolderGit2, Info, Lock, X } from 'lucide-react';
+import { Check, CircleAlert, FolderGit2, Info, Lock, OctagonX, Route, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '../lib/utils';
 import { safeLine, safeText } from '../text';
 import { ApprovalCard, type CardAnswer } from './ApprovalCard';
 import { AgentAvatar, agentColor, OwnerAvatar } from './ui/avatar';
+import { withMentions } from './RichText';
 import { Untrusted } from './Untrusted';
 
 const time = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -35,7 +36,11 @@ export function toItems(events: StoredEvent[], cards: Record<string, ApprovalCar
     switch (e.type) {
       case 'message': {
         const p = e.payload;
-        if (p.from === 'coordinator') chip(e, 'muted', safeLine(p.body, 300), <Info />);
+        if (p.from === 'coordinator') {
+          const routed = p.body.startsWith('Routed to ');
+          const stopped = p.body.startsWith('Stopped');
+          chip(e, stopped ? 'warning' : 'muted', safeLine(p.body, 300), routed ? <Route /> : stopped ? <OctagonX /> : <Info />);
+        }
         else items.push({ kind: 'bubble', key: e.id, from: p.from, to: p.to, body: p.body, ts: e.ts, board: p.kind === 'board' });
         break;
       }
@@ -168,7 +173,7 @@ function Group({ from, bubbles, vendors }: { from: string; bubbles: Bubble[]; ve
                 </div>
               )}
               {own ? (
-                <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{safeText(b.body, 16_000)}</span>
+                <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(safeText(b.body, 16_000), 'font-semibold underline decoration-bubble-own-foreground/40 underline-offset-2')}</span>
               ) : (
                 <Untrusted text={b.body} from={from} variant="rich" />
               )}
@@ -194,7 +199,9 @@ function Typing({ activity, vendor }: { activity: ChatActivity; vendor?: string 
           <span className="font-semibold" style={{ color: agentColor(activity.agent, vendor) }}>
             {name}
           </span>
-          <span className="text-subtle-foreground">{activity.state === 'starting' ? 'starting, read-only' : 'is writing'}</span>
+          <span className="text-subtle-foreground">
+            {activity.state === 'starting' ? 'starting, read-only' : activity.task === 'route' ? 'is choosing who answers' : activity.task === 'summary' ? 'is summarizing' : 'is writing'}
+          </span>
         </div>
         <div className="rounded-lg rounded-tl-sm bg-bubble px-3 py-2 text-[14px] leading-relaxed">
           {activity.draft && <Untrusted text={activity.draft} from={activity.agent} variant="rich" />}
