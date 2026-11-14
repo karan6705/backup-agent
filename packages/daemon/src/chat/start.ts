@@ -23,6 +23,8 @@ export interface ChatLaunch {
   vendor: AgentVendor;
   worktree: string;
   instructions: string;
+  /** The room's planner joins the board as planner (it alone may propose a plan). */
+  boardRole?: 'planner' | 'worker';
 }
 
 export type ChatStarter = (daemon: Daemon, launch: ChatLaunch) => Promise<LaunchedAgent<AgentAdapter>>;
@@ -75,7 +77,7 @@ export async function chatReadiness(daemon: Daemon, vendor: AgentVendor): Promis
 
 /** The real starter: read-only launches, each vendor in its most restricted working mode. */
 export const startChatAgent: ChatStarter = async (daemon, l) => {
-  const base = { roomId: l.roomId, agent: l.agent, worktree: l.worktree, instructions: l.instructions, readOnly: true, boardDelivery: false };
+  const base = { roomId: l.roomId, agent: l.agent, worktree: l.worktree, instructions: l.instructions, readOnly: true, boardDelivery: false, ...(l.boardRole ? { boardRole: l.boardRole } : {}) };
   switch (l.vendor) {
     case 'claude':
       // Claude's own plan mode refuses edits; our policy refuses them too.

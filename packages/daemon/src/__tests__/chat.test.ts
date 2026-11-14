@@ -13,6 +13,7 @@ import type { AdapterEvent, AgentAdapter, PermissionAnswer, PermissionHandler } 
 import { runHost, type Host, type HostOutbound } from '../service/host.js';
 import { launchAgent } from '../agents/launch.js';
 import { parseMentions } from '../chat/context.js';
+import { planProblems } from '../coordinator/plan.js';
 import type { ChatStarter } from '../chat/start.js';
 import { startDaemon } from '../daemon.js';
 import { createGit, gitOk } from '../worktrees/git.js';
@@ -103,7 +104,11 @@ function starter(scripts: Record<string, Script>, made: Made[], fail?: (agent: s
     if (problem) throw new Error(problem);
     const fake = new FakeAgent(l.agent, scripts[l.agent] ?? scripts['*'] ?? say('ok'));
     made.push({ agent: l.agent, worktree: l.worktree, fake, instructions: l.instructions });
-    return launchAgent(daemon, { roomId: l.roomId, agent: l.agent, engine: 'claude', worktree: l.worktree, readOnly: true, boardDelivery: false, sandbox: () => ({ kind: 'none' }) }, () => fake);
+    return launchAgent(
+      daemon,
+      { roomId: l.roomId, agent: l.agent, engine: 'claude', worktree: l.worktree, readOnly: true, boardDelivery: false, ...(l.boardRole ? { boardRole: l.boardRole } : {}), sandbox: () => ({ kind: 'none' }) },
+      () => fake,
+    );
   };
 }
 
@@ -415,5 +420,95 @@ describe('agent conversation', () => {
     // And the mention inside it starts one turn at most (claude was already asked by the owner).
     expect(s.made.filter((m) => m.agent === 'claude')).toHaveLength(1);
     expect(s.fake('claude').received).toHaveLength(1);
+  });
+});
+
+const check = { spec: { type: 'command', cmd: 'npm', args: ['test'] } };
+const task = (key: string, owner: string, globs: string[], deps: string[] = []) => ({ key, title: `do ${key}`, owner_agent: owner, allowed_globs: globs, depends_on: deps, acceptance_checks: [check] });
+
+describe('plans', () => {
+  it('checks a plan: owners in the room, real dependencies, no cycles, no shared files between tasks that can run together', () => {
+    const agents = ['claude', 'codex'];
+    expect(planProblems([task('a', 'claude', ['src/**']), task('b', 'codex', ['test/**'], ['a'])], agents)).toEqual([]);
+    expect(planProblems([task('a', 'grok', ['src/**'])], agents)).toEqual(['task a: grok is not an agent in this room (agents: claude, codex)']);
+    expect(planProblems([task('a', 'claude', ['x'], ['z'])], agents)).toEqual(['task a depends on z, which is not in the plan']);
+    expect(planProblems([task('a', 'claude', ['x'], ['b']), task('b', 'codex', ['y'], ['a'])], agents)).toEqual(['the dependencies form a cycle: a -> b -> a']);
+    // Two tasks at the same time on overlapping files: refused. With a dependency between them: fine.
+    expect(planProblems([task('a', 'claude', ['src/**']), task('b', 'codex', ['src/api/*.ts'])], agents)[0]).toMatch(/tasks a and b can run at the same time but both change src\/\*\* and src\/api\/\*\.ts/);
+    expect(planProblems([task('a', 'claude', ['src/**']), task('b', 'codex', ['src/api/*.ts'], ['a'])], agents)).toEqual([]);
+    expect(planProblems([task('a', 'claude', ['src/**']), task('m', 'codex', ['x'], ['a']), task('b', 'codex', ['src/x.ts'], ['m'])], agents)).toEqual([]);
+  });
+
+  it('runs a planning turn: only the planner proposes, a bad plan is refused with reasons, nothing runs before approval', async () => {
+    const results: string[] = [];
+    const propose = async (agent: string, role: 'planner' | 'worker', tasks: unknown[]) => {
+      try {
+        const r = (await s.host.daemon.board.handle({ roomId: s.roomId, agent, role }, 'propose_plan', { summary: 'Two steps.', tasks })) as { plan_id: string };
+        results.push(`ok ${r.plan_id ? 'plan' : ''}`);
+      } catch (err) {
+        results.push(`refused: ${(err as Error).message.split('\n')[0]}`);
+      }
+    };
+    const s = await start({
+      claude: async (prompt, a) => {
+        if (!prompt.includes('You are the planner')) return say('ok')(prompt, a);
+        await propose('claude', 'planner', [task('api', 'claude', ['src/**']), task('tests', 'codex', ['src/**'])]);
+        await propose('claude', 'planner', [task('api', 'claude', ['src/**']), task('tests', 'codex', ['test/**'], ['api'])]);
+        return say('Two tasks: the API, then its tests.')(prompt, a);
+      },
+    });
+    await s.call('plan.start', { roomId: s.roomId, goal: 'add a todo API with tests' });
+    await vi.waitFor(() => expect(results).toHaveLength(2));
+    expect(results[0]).toBe('refused: the plan was not accepted; fix these and propose it again:');
+    expect(results[1]).toBe('ok plan');
+    // The planner (and only it) was given propose_plan, in plan mode prompt.
+    expect(s.fake('claude').received[0]).toContain('Plan: add a todo API with tests');
+    await expect(s.host.daemon.board.handle({ roomId: s.roomId, agent: 'codex', role: 'worker' }, 'propose_plan', { tasks: [task('x', 'codex', ['y'])] })).rejects.toThrow(/not on the board|only the planner/);
+
+    const plans = await s.call<Array<{ planId: string; version: number; status: string; summary: string; tasks: Array<{ title: string; depends_on: string[] }> }>>('plans', { roomId: s.roomId });
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({ version: 1, status: 'proposed', proposedBy: 'claude', summary: 'Two steps.' });
+    expect(plans[0]!.tasks.map((t) => t.title)).toEqual(['do api', 'do tests']);
+    // Nothing runs before approval: no tasks, no leases, no task worktrees.
+    expect(s.host.daemon.store.read.tasksInRoom(s.roomId)).toEqual([]);
+    expect(s.host.daemon.leases.active(s.roomId)).toEqual([]);
+
+    await s.call('plan.decide', { roomId: s.roomId, planId: plans[0]!.planId, approve: true });
+    const approved = s.events().find((e) => e.type === 'plan' && e.payload.action === 'approved')!;
+    expect(approved).toMatchObject({ origin: 'owner', actor: { kind: 'human', id: 'owner' } });
+    expect(s.host.daemon.store.read.tasksInRoom(s.roomId).map((t) => t.status)).toEqual(['planned', 'planned']);
+    await expect(s.call('plan.decide', { roomId: s.roomId, planId: plans[0]!.planId, approve: false })).rejects.toThrow(/already approved/);
+  });
+
+  it('sends a rejection\u2019s reason to the planner, whose new version supersedes; an old version cannot be approved', async () => {
+    const s = await start({
+      claude: async (prompt, a) => {
+        const revise = prompt.includes('rejected plan version 1');
+        await s.host.daemon.board.handle({ roomId: s.roomId, agent: 'claude', role: 'planner' }, 'propose_plan', { tasks: [task(revise ? 'small' : 'big', 'claude', ['src/**'])] });
+        return say(revise ? 'Smaller now.' : 'One big task.')(prompt, a);
+      },
+    });
+    await s.call('plan.start', { roomId: s.roomId, goal: 'refactor' });
+    await vi.waitFor(async () => expect(await s.call<unknown[]>('plans', { roomId: s.roomId })).toHaveLength(1));
+    const [v1] = await s.call<Array<{ planId: string }>>('plans', { roomId: s.roomId });
+    await s.call('plan.decide', { roomId: s.roomId, planId: v1!.planId, approve: false, note: 'too big, split it' });
+    await vi.waitFor(async () => expect(await s.call<unknown[]>('plans', { roomId: s.roomId })).toHaveLength(2));
+    const plans = await s.call<Array<{ planId: string; version: number; status: string; note?: string }>>('plans', { roomId: s.roomId });
+    expect(plans.map((p) => [p.version, p.status])).toEqual([
+      [1, 'rejected'],
+      [2, 'proposed'],
+    ]);
+    expect(plans[0]!.note).toBe('too big, split it');
+    expect(s.fake('claude').received[1]).toContain('Plan version 1 rejected: too big, split it');
+    // A newer proposal supersedes one still waiting; only the latest can be approved.
+    await s.host.daemon.board.handle({ roomId: s.roomId, agent: 'claude', role: 'planner' }, 'propose_plan', { tasks: [task('v3', 'claude', ['src/**'])] });
+    await expect(s.call('plan.decide', { roomId: s.roomId, planId: plans[1]!.planId, approve: true })).rejects.toThrow(/already superseded/);
+  });
+
+  it('says so when the planner proposes nothing', async () => {
+    const s = await start({ claude: say('I need more detail first.') });
+    await s.call('plan.start', { roomId: s.roomId, goal: 'make it better' });
+    await vi.waitFor(() => expect(s.notes()).toContain('claude did not propose a plan. Ask again, or say what to change.'));
+    expect(s.replies()).toEqual(['claude: I need more detail first.']);
   });
 });

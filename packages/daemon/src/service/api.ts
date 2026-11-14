@@ -22,6 +22,7 @@ import {
   type ApiStream,
   type ApprovalCardWire,
   type BudgetRow,
+  type PlanWire,
   type RoomAgent,
   type RoomSummary,
   type StatusResult,
@@ -33,6 +34,7 @@ import { scrubText } from '../security/scrub.js';
 import type { ChatService } from '../chat/chat-service.js';
 import type { Readiness } from '../chat/start.js';
 import { profileOf } from '../chat/settings.js';
+import { decidePlan, roomPlans } from '../coordinator/plan.js';
 
 export interface DaemonApiOptions {
   version: string;
@@ -178,13 +180,21 @@ export class DaemonApi {
         return { stopped: true };
       case 'room.settings':
         return this.roomSettings(req.params);
+      case 'plan.start':
+        return this.planStart(req.params);
+      case 'plans':
+        if (!this.daemon.store.rooms().some((r) => r.roomId === req.params.roomId)) throw new ApiFailure('not_found', 'no such room');
+        return roomPlans(this.daemon.store, req.params.roomId).map(({ eventId: _e, ...p }): PlanWire => p);
+      case 'plan.decide':
+        return this.planDecide(req.params);
     }
   }
 
   private roomsList(): RoomSummary[] {
     return this.daemon.store.rooms().map(({ roomId, firstPin, lastSeq, settings }) => {
       const p = firstPin.type === 'repo' ? firstPin.payload : undefined;
-      return { roomId, repo: p?.repo ?? '', ...(settings ? { room: settings } : {}), createdAt: firstPin.ts, lastSeq };
+      const planWaiting = roomPlans(this.daemon.store, roomId).some((x) => x.status === 'proposed');
+      return { roomId, repo: p?.repo ?? '', ...(settings ? { room: settings } : {}), createdAt: firstPin.ts, lastSeq, ...(planWaiting ? { planWaiting } : {}) };
     });
   }
 
@@ -226,6 +236,30 @@ export class DaemonApi {
     } catch (err) {
       throw new ApiFailure('refused', (err as Error).message);
     }
+  }
+
+  private planStart(params: ApiParams<'plan.start'>): { messageId: string } {
+    if (!this.daemon.store.rooms().some((r) => r.roomId === params.roomId)) throw new ApiFailure('not_found', 'no such room');
+    if (!this.options.chat) throw new ApiFailure('refused', 'planning needs chat mode');
+    try {
+      return { messageId: this.options.chat.plan(params.roomId, params.goal).id };
+    } catch (err) {
+      throw new ApiFailure('refused', (err as Error).message);
+    }
+  }
+
+  /** The owner's decision on a plan. A rejection with a note asks the planner for a revised version. */
+  private planDecide(params: ApiParams<'plan.decide'>): { status: string } {
+    let decided: ReturnType<typeof decidePlan>;
+    try {
+      decided = decidePlan(this.daemon.store, params.roomId, params.planId, params.approve, params.note);
+    } catch (err) {
+      throw new ApiFailure('refused', (err as Error).message);
+    }
+    if (!params.approve && params.note?.trim() && this.options.chat) {
+      this.options.chat.plan(params.roomId, '', { version: decided.plan.version, note: params.note.trim() });
+    }
+    return { status: decided.plan.status };
   }
 
   /** New chat settings for a room: profiles only for its agents; recorded as a settings change. */

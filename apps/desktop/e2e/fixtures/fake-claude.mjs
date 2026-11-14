@@ -9,7 +9,7 @@
 //   read-only list, so a card the owner answers), then reports the result.
 // - Anything else reads README.md (allowed: read-only), then answers.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +31,8 @@ const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : und
 const settings = JSON.parse(flag('--settings') ?? '{}');
 const hooks = (settings.hooks?.PreToolUse ?? []).flatMap((m) => m.hooks ?? []);
 const mcp = flag('--mcp-config');
-const servers = mcp ? Object.keys(JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers ?? {}) : [];
+const mcpServers = mcp ? (JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers ?? {}) : {};
+const servers = Object.keys(mcpServers);
 const sessionId = randomUUID();
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,6 +74,41 @@ function tool(name, input) {
   return ok;
 }
 
+/** Call one Team Board tool the way the real CLI does: through the MCP server in --mcp-config, after the hook allows it. */
+async function boardTool(name, args) {
+  if (!allowed(`mcp__team-board__${name}`, args, `toolu_${randomUUID().slice(0, 8)}`)) return { error: 'denied by the hook' };
+  const server = mcpServers['team-board'];
+  const child = spawn(server.command, server.args, { stdio: ['pipe', 'pipe', 'inherit'], env: process.env });
+  const lines = readline.createInterface({ input: child.stdout });
+  const waiting = new Map();
+  lines.on('line', (l) => {
+    const m = JSON.parse(l);
+    if (m.id !== undefined && waiting.has(m.id)) waiting.get(m.id)(m);
+  });
+  let id = 0;
+  const rpc = (method, params) =>
+    new Promise((r) => {
+      const n = ++id;
+      waiting.set(n, r);
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+    });
+  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0' } });
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  const result = await rpc('tools/call', { name, arguments: args });
+  child.kill();
+  return result;
+}
+
+const PLAN = {
+  summary: 'Four tasks: the login API and the login screen in parallel, then tests for the API, then the README.',
+  tasks: [
+    { key: 'auth-api', title: 'Add a session login API (POST /login, POST /logout)', owner_agent: 'codex', allowed_globs: ['src/auth/**', 'src/server.js'], depends_on: [], acceptance_checks: [{ spec: { type: 'command', cmd: 'npm', args: ['test', '--', 'auth'] } }] },
+    { key: 'login-ui', title: 'Add the login screen and the signed-out state', owner_agent: 'claude', allowed_globs: ['src/ui/login/**'], depends_on: [], acceptance_checks: [{ spec: { type: 'command', cmd: 'npm', args: ['run', 'build'] } }] },
+    { key: 'auth-tests', title: 'Test login, logout and a wrong password', owner_agent: 'codex', allowed_globs: ['test/auth/**'], depends_on: ['auth-api'], acceptance_checks: [{ spec: { type: 'command', cmd: 'npm', args: ['test'] } }] },
+    { key: 'docs', title: 'Document how to sign in in the README', owner_agent: 'claude', allowed_globs: ['README.md'], depends_on: ['auth-api', 'login-ui'], acceptance_checks: [] },
+  ],
+};
+
 let queue = Promise.resolve();
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
@@ -80,7 +116,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   queue = queue.then(async () => {
     init();
     const text = msg.message.content.map((c) => c.text ?? '').join('');
-    if (/\bbuild/i.test(text)) {
+    if (text.includes('You are the planner')) {
+      await say('Reading the code to plan this.');
+      const r = await boardTool('propose_plan', PLAN);
+      await say(r.result && !r.result.isError ? '\n\nI proposed a plan with four tasks; it is on the plan board for your approval.' : '\n\nThe plan was refused.');
+    } else if (/\bbuild/i.test(text)) {
       await say("Sure. I'll run the build to see where things stand.");
       const ran = tool('Bash', { command: 'npm run build', description: 'Build the app' });
       await say(ran ? '\n\nThe build finished cleanly, with no warnings. The output is in `dist/`.' : "\n\nOkay, I won't run it.");

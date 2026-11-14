@@ -1,5 +1,6 @@
 import type { ApprovalCardWire, ChatActivity, StoredEvent } from '@agent-rooms/protocol';
-import { Check, CircleAlert, FolderGit2, Info, Lock, OctagonX, Route, X } from 'lucide-react';
+import { Check, CircleAlert, ClipboardList, FolderGit2, Info, Lock, OctagonX, Route, X } from 'lucide-react';
+import { useRoomTab } from '../lib/room-tab';
 import type { ReactNode } from 'react';
 import { cn } from '../lib/utils';
 import { safeLine, safeText } from '../text';
@@ -94,9 +95,20 @@ export function toItems(events: StoredEvent[], cards: Record<string, ApprovalCar
         else if (p.action === 'install_failed') chip(e, 'danger', `Install failed: ${safeLine(p.error ?? '', 200)}`, <X />);
         break;
       }
-      case 'plan':
-        chip(e, 'muted', `Plan ${e.payload.action}: ${e.payload.tasks.length} tasks`);
+      case 'plan': {
+        const p = e.payload;
+        const n = `${p.tasks.length} ${p.tasks.length === 1 ? 'task' : 'tasks'}`;
+        const text =
+          p.action === 'proposed'
+            ? `${safeLine(e.actor.id, 32)} proposed plan v${p.version} (${n})`
+            : p.action === 'approved'
+              ? `You approved plan v${p.version}`
+              : p.action === 'rejected'
+                ? `You rejected plan v${p.version}`
+                : `Plan v${p.version} ${p.action}`;
+        chip(e, p.action === 'approved' ? 'success' : p.action === 'rejected' ? 'danger' : 'muted', <PlanChip text={text} />, <ClipboardList />);
         break;
+      }
       case 'task':
         chip(e, 'muted', `Task ${safeLine(e.payload.action.replace(/_/g, ' '), 40)}${e.payload.agent ? ` by ${safeLine(e.payload.agent, 32)}` : ''}`);
         break;
@@ -111,6 +123,19 @@ export function toItems(events: StoredEvent[], cards: Record<string, ApprovalCar
     }
   }
   return items;
+}
+
+/** A plan chip with a link to the board. */
+function PlanChip({ text }: { text: string }) {
+  const setTab = useRoomTab((s) => s.set);
+  return (
+    <>
+      {text}{' '}
+      <button type="button" data-testid="plan-chip-open" onClick={() => setTab('plan')} className="font-medium text-primary hover:underline">
+        Open the plan
+      </button>
+    </>
+  );
 }
 
 /** Consecutive bubbles from one sender within a few minutes share a header. */

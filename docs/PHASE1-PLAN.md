@@ -133,6 +133,7 @@ M1 tests add:
 - Finding: Claude's plan mode runs only MCP tools marked read-only; `read_inbox`, `list_tasks` and `route_reply` carry `readOnlyHint` (they change no file or work).
 
 ### M6. Planner and plan board (5 to 7 days)
+**Done 2026-11-13.** "Start planning" asks the room's planner (read-only chat session, board role planner) for a plan toward a goal; it must call `propose_plan`. The coordinator (`daemon/src/coordinator/plan.ts`) refuses a plan with an owner not in the room, a missing or circular dependency, or two tasks that can run at the same time and change overlapping files, and tells the planner why so it can fix it. Plans are versioned per room; a newer proposal supersedes one still waiting. The plan board shows tasks in steps (dependency order), each with owner, files it may change, what it waits for and its acceptance checks, and warns when a task's owner cannot start. Approve or reject only (the scope lever); a rejection's reason goes to the planner for the next version. Approval is a `plan` event by the owner; the tasks projection gets `planned` rows; nothing else runs (the dispatcher is M7). Claude's plan mode needs `propose_plan` marked read-only (it only records a proposal). Live: Claude and Codex as planners each proposed an accepted two-task plan (implement plus tests, then README, with the dependency). Not done here: editing a plan on the board (after the beta), a dependency graph drawing (steps instead).
 - The planner runs read-only:
   - Claude: `--permission-mode plan`;
   - Codex: a read-only profile with no write entries;

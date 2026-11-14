@@ -12,7 +12,7 @@
 
 import { z } from 'zod';
 import { StoredEvent } from './events.js';
-import { AgentId, AgentVendor, ChatSettings, RoomSettings, Uuid } from './payloads.js';
+import { AgentId, AgentVendor, ChatSettings, PlanTask, RoomSettings, Uuid } from './payloads.js';
 
 export const API_VERSION = 1;
 
@@ -53,6 +53,12 @@ export const ApiRequest = z.discriminatedUnion('method', [
   }),
   /** Interrupt every agent in the room and drop what was queued. */
   req('chat.stop', { roomId: Uuid }),
+  /** Ask the room's planner for a plan toward `goal` (read-only; it calls propose_plan). */
+  req('plan.start', { roomId: Uuid, goal: z.string().min(1).max(4_000) }),
+  /** The room's plans, oldest first, with their status. */
+  req('plans', { roomId: Uuid }),
+  /** Approve or reject the latest proposed plan. A rejection's note goes to the planner for a revised version. */
+  req('plan.decide', { roomId: Uuid, planId: Uuid, approve: z.boolean(), note: z.string().max(2_000).optional() }),
   /** Change the room's chat settings (profiles, turn limit, cost cap). */
   req('room.settings', { roomId: Uuid, chat: ChatSettings }),
   req('budgets', { roomId: Uuid }),
@@ -95,6 +101,8 @@ export interface RoomSummary {
   room?: RoomSettings;
   createdAt: string;
   lastSeq: number;
+  /** A proposed plan is waiting for the owner. */
+  planWaiting?: boolean;
 }
 
 export interface TimelinePage {
@@ -142,11 +150,24 @@ export const ChatActivity = z.strictObject({
   vendor: AgentVendor,
   state: ChatState,
   /** What the current turn is for: an answer, choosing who answers, or a summary. */
-  task: z.enum(['answer', 'route', 'summary']).optional(),
+  task: z.enum(['answer', 'route', 'summary', 'plan']).optional(),
   draft: z.string().max(8_192).optional(),
   error: z.string().max(1_000).optional(),
 });
 export type ChatActivity = z.infer<typeof ChatActivity>;
+
+/** A plan as the app shows it. Titles, globs, checks and the summary are the planner's (untrusted). */
+export interface PlanWire {
+  planId: string;
+  version: number;
+  status: 'proposed' | 'approved' | 'rejected' | 'superseded';
+  proposedBy: string;
+  proposedAt: string;
+  decidedAt?: string;
+  note?: string;
+  summary?: string;
+  tasks: Array<z.infer<typeof PlanTask>>;
+}
 
 // ─── Stream ─────────────────────────────────────────────────────────────────
 

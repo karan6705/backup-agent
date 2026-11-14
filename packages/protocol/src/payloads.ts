@@ -81,6 +81,10 @@ export const PlanPayload = z.strictObject({
   plan_id: Uuid,
   version: z.number().int().positive(),
   tasks: z.array(PlanTask).max(100),
+  /** proposed: the planner's short summary (agent text, untrusted). */
+  summary: z.string().max(2_000).optional(),
+  /** rejected: the owner's reason, which the planner gets for its next version. */
+  note: z.string().max(2_000).optional(),
 });
 
 // ─── task ───────────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ import {
   type BoardTool,
 } from '@agent-rooms/team-board-mcp';
 import { COORDINATOR } from '../coordinator/actor.js';
+import { nextPlanVersion, planProblems } from '../coordinator/plan.js';
 import type { ApprovalService } from '../policy/approvals.js';
 import type { EventStore } from '../store/event-store.js';
 import type { LeaseManager } from '../worktrees/leases.js';
@@ -436,25 +437,17 @@ export class BoardService {
     if (Buffer.byteLength(JSON.stringify(raw)) > BOARD_LIMITS.maxPlanBytes) {
       throw new BoardError(`the plan is larger than ${BOARD_LIMITS.maxPlanBytes} bytes`);
     }
-    const keys = new Map<string, string>();
-    for (const t of args.tasks) {
-      if (keys.has(t.key)) throw new BoardError(`task key ${t.key} is used twice`);
-      keys.set(t.key, uuidv7(this.now().getTime()));
-    }
-    for (const t of args.tasks) {
-      for (const d of t.depends_on) {
-        if (!keys.has(d)) throw new BoardError(`task ${t.key} depends on ${d}, which is not in the plan`);
-        if (d === t.key) throw new BoardError(`task ${t.key} depends on itself`);
-      }
-    }
-    const cycle = findCycle(args.tasks);
-    if (cycle) throw new BoardError(`the dependencies form a cycle: ${cycle.join(' -> ')}`);
-
+    const room = this.deps.store.rooms().find((r) => r.roomId === m.identity.roomId)?.settings;
+    const agents = room ? room.agents.map((a) => a.agent) : [...this.members.values()].filter((x) => x.identity.roomId === m.identity.roomId).map((x) => x.identity.agent);
+    const problems = planProblems(args.tasks, agents);
+    if (problems.length > 0) throw new BoardError(`the plan was not accepted; fix these and propose it again:\n- ${problems.slice(0, 20).join('\n- ')}`);
+    const keys = new Map(args.tasks.map((t) => [t.key, uuidv7(this.now().getTime())]));
     const planId = uuidv7(this.now().getTime());
     const payload = PlanPayload.parse({
       action: 'proposed',
       plan_id: planId,
-      version: 1,
+      version: nextPlanVersion(this.deps.store, m.identity.roomId),
+      ...(args.summary ? { summary: args.summary } : {}),
       tasks: args.tasks.map((t) => ({
         id: keys.get(t.key)!,
         title: t.title,
@@ -478,26 +471,3 @@ function envelopeOf(e: StoredEvent): string {
   return envelope({ from: e.payload.from, id: e.id, seq: e.seq, ts: e.ts, body: e.payload.body });
 }
 
-function findCycle(tasks: Array<{ key: string; depends_on: string[] }>): string[] | undefined {
-  const deps = new Map(tasks.map((t) => [t.key, t.depends_on]));
-  const state = new Map<string, 'visiting' | 'done'>();
-  const stack: string[] = [];
-  const visit = (k: string): string[] | undefined => {
-    if (state.get(k) === 'done') return undefined;
-    if (state.get(k) === 'visiting') return [...stack.slice(stack.indexOf(k)), k];
-    state.set(k, 'visiting');
-    stack.push(k);
-    for (const d of deps.get(k) ?? []) {
-      const c = visit(d);
-      if (c) return c;
-    }
-    stack.pop();
-    state.set(k, 'done');
-    return undefined;
-  };
-  for (const t of tasks) {
-    const c = visit(t.key);
-    if (c) return c;
-  }
-  return undefined;
-}

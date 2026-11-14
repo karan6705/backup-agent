@@ -9,6 +9,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalCardWire, ChatActivity, StoredEvent } from '@agent-rooms/protocol';
 import { ApprovalCard } from '../components/ApprovalCard';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { checkText, PlanBoard, planSteps } from '../components/PlanBoard';
 import { Composer } from '../components/RoomParts';
 import { Timeline } from '../components/Timeline';
 import { MARKER, safeLine, safeText } from '../text';
@@ -297,5 +299,50 @@ describe('the composer', () => {
     expect(request).toHaveBeenLastCalledWith('owner.message', { roomId: ROOM, to: 'all', body: 'tabs?', mode: 'discuss', rounds: 3 });
     await act(async () => fireEvent.click(screen.getByTestId('composer-stop')));
     expect(request).toHaveBeenLastCalledWith('chat.stop', { roomId: ROOM });
+  });
+});
+
+describe('the plan board', () => {
+  const id = (n: number) => `01a1d138-5bb3-7507-81c0-${String(n).padStart(12, '0')}`;
+  const t = (n: number, deps: number[] = [], owner = 'claude', title = `task ${n}`) => ({ id: id(n), title, owner_agent: owner, allowed_globs: [`src/t${n}/**`], depends_on: deps.map(id), acceptance_checks: [{ spec: { type: 'command' as const, cmd: 'npm', args: ['test'] } }] });
+
+  it('says each kind of acceptance check in words', () => {
+    expect(checkText({ spec: { type: 'command', cmd: 'npm', args: ['test'] } })).toBe('npm test');
+    expect(checkText({ spec: { type: 'file', path: 'src/todo.js', matches: 'toggleTodo' } })).toBe('src/todo.js matches toggleTodo');
+    expect(checkText({ spec: { type: 'diff_policy', maxFiles: 3, forbidPaths: ['package.json'] } })).toBe('at most 3 files change; leaves package.json alone');
+  });
+
+  it('puts tasks in steps after what they wait for', () => {
+    const steps = planSteps([t(1), t(2), t(3, [1]), t(4, [1, 2]), t(5, [4])]);
+    expect(steps.map((s) => s.map((x) => x.title))).toEqual([['task 1', 'task 2'], ['task 3', 'task 4'], ['task 5']]);
+  });
+
+  it('shows a waiting plan with planner text as text, warns about owners that cannot start, and approves or rejects with a reason', async () => {
+    const plan = { planId: id(99), version: 2, status: 'proposed', proposedBy: 'claude', proposedAt: '2026-11-13T12:00:00.000Z', summary: '<img src=x onerror=alert(1)>Plan', tasks: [t(1, [], 'codex', '<b>api</b>'), t(2, [1])] };
+    const request = vi.fn(async (method: string) => {
+      const result =
+        method === 'plans' ? [plan] : method === 'room.agents' ? [{ agent: 'claude', vendor: 'claude', readiness: 'ready', profile: 'x' }, { agent: 'codex', vendor: 'codex', readiness: 'not_installed', profile: 'y' }] : { status: 'approved' };
+      return { v: 1, id: 1, ok: true, result };
+    });
+    (window as unknown as { agentRooms: unknown }).agentRooms = { request, onStream: () => () => undefined };
+    const client = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <PlanBoard roomId={ROOM} vendors={{}} onStartPlanning={() => undefined} />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('plan-board');
+    expect(screen.getByTestId('plan-title').textContent).toBe('Plan v2');
+    expect(container.querySelector('img, b')).toBeNull();
+    await screen.findByTestId('plan-task-problem');
+    expect(screen.getAllByTestId('plan-task-problem').map((p) => p.textContent)).toEqual(['codex is not installed, so this task cannot start yet.']);
+    expect(screen.getAllByTestId('plan-step')).toHaveLength(2);
+
+    fireEvent.click(screen.getByTestId('plan-reject'));
+    fireEvent.change(screen.getByTestId('plan-reject-note'), { target: { value: 'split the API' } });
+    await act(async () => fireEvent.click(screen.getByTestId('plan-reject-confirm')));
+    expect(request).toHaveBeenCalledWith('plan.decide', { roomId: ROOM, planId: id(99), approve: false, note: 'split the API' });
+    await act(async () => fireEvent.click(screen.getByTestId('plan-approve')));
+    expect(request).toHaveBeenCalledWith('plan.decide', { roomId: ROOM, planId: id(99), approve: true });
   });
 });

@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { uuidv7 } from '@agent-rooms/protocol';
 import { ChatService } from '../chat/chat-service.js';
+import { roomPlans } from '../coordinator/plan.js';
 import { codexHomeDir, defaultDataDir, startDaemon, type Daemon } from '../daemon.js';
 import { createGit, gitOk } from '../worktrees/git.js';
 import { memorySecrets } from './claude-harness.js';
@@ -138,4 +139,51 @@ describe('agent conversation with the real agents', () => {
     const routed = daemon.store.events(roomId).find((e) => e.type === 'message' && e.payload.body.startsWith('Routed to'));
     expect(routed).toBeDefined();
   }, 420_000);
+});
+
+describe('planning with the real agents', () => {
+  it.each(['claude', 'codex'] as const)('%s as planner proposes a plan the coordinator accepts', async (planner) => {
+    const repo = path.join(tempDir('ar-plan-live-'), 'repo');
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'todo', type: 'module', scripts: { test: 'node --test' } }, null, 2));
+    fs.writeFileSync(path.join(repo, 'src', 'todo.js'), 'export function addTodo(list, title) {\n  return [...list, { title, done: false }];\n}\n');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# todo\n\nA tiny todo list module.\n');
+    const git = createGit();
+    await gitOk(git, repo, ['init', '-q', '-b', 'main']);
+    await gitOk(git, repo, ['add', '-A']);
+    await gitOk(git, repo, ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '-m', 'start']);
+    const daemon: Daemon = await startDaemon({ dataDir: path.join(tempDir('ar-plan-live-data-'), 'data'), logger: silent, codexHome: codexHomeDir(defaultDataDir()) });
+    const chat = new ChatService(daemon);
+    cleanups.push(async () => {
+      await chat.stop();
+      await daemon.stop();
+    });
+    daemon.approvals.setPrompt(async (card) => {
+      console.log(`  (card for ${card.agent}, denied by the test: ${card.action.slice(0, 120)})`);
+      return { granted: false, approver: { kind: 'cli', id: 'live-test' } };
+    });
+    const roomId = uuidv7();
+    await daemon.worktrees.openRoom(roomId, repo, { name: 'Todo', agents: [{ agent: 'claude', vendor: 'claude' }, { agent: 'codex', vendor: 'codex' }], planner, trust: 'own', owner: 'owner' });
+    chat.plan(roomId, 'Add a toggleTodo(list, index) function to src/todo.js, with tests, and mention it in the README.');
+    const done = () => daemon.store.events(roomId).some((e) => (e.type === 'plan' && e.payload.action === 'proposed') || (e.type === 'message' && e.payload.body.includes('did not propose a plan')));
+    try {
+      await vi.waitFor(() => expect(done()).toBe(true), { timeout: 280_000, interval: 1_000 });
+      await vi.waitFor(() => expect(chat.activity(roomId).every((a) => a.state !== 'working' && a.state !== 'starting')).toBe(true), { timeout: 60_000, interval: 1_000 });
+    } finally {
+      console.log(`\n===== ${planner.toUpperCase()} AS PLANNER =====`);
+      for (const e of daemon.store.events(roomId)) {
+        if (e.type === 'message') console.log(`[${e.payload.from}${e.payload.kind === 'system' ? ' note' : ''}] ${e.payload.body.slice(0, 600)}`);
+        else if (e.type === 'tool_request') console.log(`  (${e.payload.agent} asks: ${e.payload.tool} ${e.payload.display.slice(0, 120)})`);
+        else if (e.type === 'decision') console.log(`  (${e.payload.outcome}: ${e.payload.rule_id})`);
+        else if (e.type === 'plan') console.log(`  PLAN v${e.payload.version} ${e.payload.action}: ${JSON.stringify(e.payload.tasks.map((t) => ({ title: t.title, owner: t.owner_agent, globs: t.allowed_globs, deps: t.depends_on.length, checks: t.acceptance_checks.map((c) => (c.spec.type === 'command' ? [c.spec.cmd, ...c.spec.args].join(' ') : c.spec.type)) })), null, 1)}`);
+        else if (e.type === 'agent' && e.payload.action === 'error') console.log(`  (error: ${e.payload.error})`);
+      }
+      console.log('===== END =====');
+    }
+    const plans = roomPlans(daemon.store, roomId);
+    expect(plans).toHaveLength(1);
+    expect(plans[0]!.tasks.length).toBeGreaterThan(0);
+    // Nothing runs before approval.
+    expect(daemon.store.read.tasksInRoom(roomId)).toEqual([]);
+  }, 400_000);
 });

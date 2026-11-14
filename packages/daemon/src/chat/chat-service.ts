@@ -57,6 +57,8 @@ interface TurnReq {
   why: string;
   causes: string[];
   mentionable: boolean;
+  /** The log position when the turn started (to see what it proposed). */
+  since?: number;
 }
 
 /** Everything one owner message set off. */
@@ -206,6 +208,37 @@ export class ChatService {
     return event;
   }
 
+  /**
+   * Ask the room's planner for a plan: the goal is recorded as the owner's
+   * message, then one planning turn (read-only, propose_plan available to
+   * the planner only). A rejection's note starts a revision the same way.
+   */
+  plan(roomId: string, goal: string, revise?: { version: number; note: string }): StoredEvent {
+    if (this.stopped) throw new Error('the daemon is stopping');
+    const room = this.settings(roomId);
+    const body = revise ? `Plan version ${revise.version} rejected: ${revise.note}` : `Plan: ${goal}`;
+    const event = this.daemon.store.append({
+      room_id: roomId,
+      type: 'message',
+      origin: 'owner',
+      actor: { kind: 'human', id: 'owner' },
+      causal_chain: [],
+      payload: { kind: 'chat', from: 'owner', to: room.planner, body },
+    }).event;
+    const ex: Exchange = { id: uuidv7(), roomId, mode: 'ask', room, batches: [], running: new Set(), turns: 0, ...chatLimits(room), done: false, pairs: new Map(), replies: new Set() };
+    const why = revise
+      ? `the owner rejected plan version ${revise.version} (their reason is in their latest message above). Propose a revised plan that addresses it.`
+      : 'the owner asked you for a plan (their latest message above, after "Plan:").';
+    ex.batches = [[{ exchange: ex, agent: room.planner, kind: 'plan', why, causes: [event.id], mentionable: false }]];
+    this.exchanges.add(ex);
+    this.advance(ex);
+    return event;
+  }
+
+  private proposedSince(roomId: string, seq: number): boolean {
+    return this.daemon.store.events(roomId).some((e) => e.seq > seq && e.type === 'plan' && e.payload.action === 'proposed');
+  }
+
   /** Stop: interrupt every agent in the room and drop everything queued. */
   async stopRoom(roomId: string): Promise<void> {
     let any = false;
@@ -302,6 +335,7 @@ export class ChatService {
         continue;
       }
       s.current = req;
+      req.since = this.daemon.store.events(s.roomId).at(-1)?.seq ?? 0;
       s.segments = [];
       delete s.finalText;
       s.anon = 0;
@@ -336,6 +370,9 @@ export class ChatService {
           this.note(ex.roomId, `${s.agent} did not pick who answers, so ${s.agent} answers.`, req.causes);
           ex.batches.unshift([{ ...req, kind: 'answer', why: 'the owner wrote to the room; answer their latest message.', mentionable: true }]);
         }
+      } else if (req.kind === 'plan' && !this.proposedSince(s.roomId, req.since ?? 0)) {
+        if (text.length > 0) this.reply(s, text, req.causes);
+        if (!interrupted) this.note(ex.roomId, `${s.agent} did not propose a plan. Ask again, or say what to change.`, req.causes);
       } else if (text.length > 0) {
         const reply = this.reply(s, text + (interrupted && ex.stopped ? '\n[stopped]' : ''), req.causes);
         if (reply) this.followUp(ex, s.agent, text, reply, req);
@@ -455,7 +492,14 @@ export class ChatService {
         await this.daemon.worktrees.openRoom(roomId, room.repo);
         s.worktree ??= await this.daemon.worktrees.createChat(roomId, agent);
         const others = room.agents.map((a) => a.agent).filter((a) => a !== agent);
-        const launched = await this.start(this.daemon, { roomId, agent, vendor, worktree: s.worktree.path, instructions: chatInstructions(agent, others) });
+        const launched = await this.start(this.daemon, {
+          roomId,
+          agent,
+          vendor,
+          worktree: s.worktree.path,
+          instructions: chatInstructions(agent, others),
+          boardRole: agent === room.planner ? 'planner' : 'worker',
+        });
         if (this.stopped) {
           await launched.stop();
           throw new Error('the daemon is stopping');

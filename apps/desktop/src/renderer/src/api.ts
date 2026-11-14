@@ -13,6 +13,7 @@ import type {
   ChatActivity,
   ChatMode,
   ChatSettings,
+  PlanWire,
   RoomAgent,
   RoomSummary,
   StatusResult,
@@ -51,6 +52,10 @@ export const api = {
   message: (roomId: string, to: string, body: string, mode?: ChatMode, rounds?: number) =>
     call<{ messageId: string }>('owner.message', { roomId, to, body, ...(mode ? { mode } : {}), ...(rounds !== undefined ? { rounds } : {}) }),
   stop: (roomId: string) => call<{ stopped: true }>('chat.stop', { roomId }),
+  planStart: (roomId: string, goal: string) => call<{ messageId: string }>('plan.start', { roomId, goal }),
+  plans: (roomId: string) => call<PlanWire[]>('plans', { roomId }),
+  planDecide: (roomId: string, planId: string, approve: boolean, note?: string) =>
+    call<{ status: string }>('plan.decide', { roomId, planId, approve, ...(note ? { note } : {}) }),
   roomSettings: (roomId: string, chat: ChatSettings) => call<{ saved: true }>('room.settings', { roomId, chat }),
   budgets: (roomId: string) => call<BudgetRow[]>('budgets', { roomId }),
   roomAgents: (roomId: string) => call<RoomAgent[]>('room.agents', { roomId }),

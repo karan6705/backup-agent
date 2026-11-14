@@ -225,3 +225,59 @@ test('chat mode: an agent answers read-only, asks for a command on a card, and t
   await exited;
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+test('M6: the planner proposes a plan, the board shows it in steps, and the owner approves it', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ar-e2e-plan-'));
+  const repo = path.join(base, 'todo-app');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'README.md'), '# todo-app\n');
+  fs.writeFileSync(path.join(repo, 'src', 'server.js'), 'export {};\n');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo });
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '-m', 'start');
+  const shots = path.join(appDir, 'test-results');
+
+  const app = await electron.launch({ args: [appDir], cwd: appDir, env: launchEnv(path.join(base, 'data')) });
+  const page = await app.firstWindow();
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId('daemon-status')).toHaveText(/^Daemon /, { timeout: 30_000 });
+  await page.evaluate(
+    (r) => (window as unknown as { agentRooms: { request(m: string, p: unknown): Promise<unknown> } }).agentRooms.request('room.create', { repo: r, room: { name: 'Todo app', agents: [{ agent: 'claude', vendor: 'claude' }, { agent: 'codex', vendor: 'codex' }], planner: 'claude' } }),
+    fs.realpathSync(repo),
+  );
+  await page.getByTestId('room-item').first().click();
+  await page.getByTestId('tab-plan').click();
+  await expect(page.getByTestId('plan-empty')).toBeVisible();
+
+  await page.getByTestId('start-planning').click();
+  await page.getByTestId('plan-goal').fill('Add login with email and password');
+  await page.getByTestId('plan-goal-start').click();
+  // The proposal opens the board: four tasks in two steps, waiting for the owner.
+  await expect(page.getByTestId('plan-board')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('plan-status')).toHaveText('Waiting for you');
+  await expect(page.getByTestId('plan-task')).toHaveCount(4);
+  await expect(page.getByTestId('plan-step')).toHaveCount(2);
+  await expect(page.getByTestId('room-item').first()).toHaveAttribute('data-status', 'waiting');
+  await page.mouse.move(0, 0);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(shots, 'plan-light.png') });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(shots, 'plan-dark.png') });
+
+  await page.getByTestId('plan-approve').click();
+  await expect(page.getByTestId('plan-status')).toHaveText('Approved');
+  await expect(page.getByTestId('plan-approved-note')).toBeVisible();
+  await page.getByTestId('tab-chat').click();
+  await expect(page.getByTestId('timeline').getByTestId('event-plan').last()).toContainText('You approved plan v1');
+  expect(pageErrors).toEqual([]);
+
+  const exited = new Promise((r) => app.process().once('exit', r));
+  await app.evaluate(({ app: a }) => a.quit());
+  await exited;
+  fs.rmSync(base, { recursive: true, force: true });
+});

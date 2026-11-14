@@ -105,9 +105,10 @@ export class BoardConnection {
 
 /**
  * Board tools that change nothing the agent works on: reading, and naming who
- * answers (route_reply only tells the coordinator; it changes no file or task).
+ * answers (route_reply only tells the coordinator), and proposing a plan
+ * (propose_plan only records a proposal for the owner to approve).
  */
-export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['read_inbox', 'list_tasks', 'route_reply']);
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['read_inbox', 'list_tasks', 'route_reply', 'propose_plan']);
 
 export interface ShimOptions {
   connection: BoardConnection;
