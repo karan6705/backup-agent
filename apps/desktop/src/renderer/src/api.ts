@@ -10,6 +10,8 @@ import type {
   ApiStream,
   ApprovalCardWire,
   BudgetRow,
+  ChatActivity,
+  RoomAgent,
   RoomSummary,
   StatusResult,
   TimelinePage,
@@ -42,10 +44,12 @@ export const api = {
   agents: () => call<AgentStatus[]>('agents.status'),
   createRoom: (repo: string, room: NewRoomInput) => call<{ roomId: string; repo: string }>('room.create', { repo, room }),
   timeline: (roomId: string, afterSeq: number, limit = 200) => call<TimelinePage>('timeline.page', { roomId, afterSeq, limit }),
-  waiting: (roomId: string) => call<ApprovalCardWire[]>('approvals.waiting', { roomId }),
+  waiting: (roomId?: string) => call<ApprovalCardWire[]>('approvals.waiting', roomId ? { roomId } : {}),
   answer: (requestId: string, granted: boolean, typed?: string) => call<{ answered: true }>('approval.answer', { requestId, granted, ...(typed !== undefined ? { typed } : {}) }),
   message: (roomId: string, to: string, body: string) => call<{ messageId: string }>('owner.message', { roomId, to, body }),
   budgets: (roomId: string) => call<BudgetRow[]>('budgets', { roomId }),
+  roomAgents: (roomId: string) => call<RoomAgent[]>('room.agents', { roomId }),
+  chatActivity: () => call<ChatActivity[]>('chat.activity', {}),
 };
 
 export function onStream(listener: (m: ApiStream) => void): () => void {

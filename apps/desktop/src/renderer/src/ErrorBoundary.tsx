@@ -11,9 +11,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error?: 
     if (!this.state.error) return this.props.children;
     return (
       <div role="alert" data-testid="render-error" className="p-6 text-sm">
-        <h1 className="mb-2 text-lg font-semibold text-red-300">Something in this window broke.</h1>
-        <p className="mb-2 text-neutral-300">Your rooms keep running. Reload the window (Command+R) to try again.</p>
-        <pre className="whitespace-pre-wrap text-xs text-neutral-400">{safeText(this.state.error.message, 1_000)}</pre>
+        <h1 className="mb-2 text-lg font-semibold text-destructive">Something in this window broke.</h1>
+        <p className="mb-2 text-foreground">Your rooms keep running. Reload the window (Command+R) to try again.</p>
+        <pre className="whitespace-pre-wrap text-xs text-muted-foreground">{safeText(this.state.error.message, 1_000)}</pre>
       </div>
     );
   }

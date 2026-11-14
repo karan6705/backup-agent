@@ -119,6 +119,11 @@ M1 tests add:
   - card answer flows, including an expired card and a wrong typed code;
   - the timeline rebuilds identically after a daemon restart.
 
+### M5b. Chat mode and design pass (added 2026-11-13, done)
+- **Chat mode:** when the owner writes to an agent and no plan is running, the daemon starts it read-only in its own throwaway checkout of HEAD (`daemon/src/chat/`) and records its reply. Every file change and install is denied without a card (policy session `readOnly`, guard `chat-read-only`); Claude runs in plan mode, Codex with no write entries. Other tool calls go through the policy and cards as usual. Checkouts are removed after 20 idle minutes and at shutdown; startup removes leftovers. M6's planner and M7's dispatcher build on this launch path.
+- **Design system:** tokens for light and dark (`renderer/src/styles.css`), Inter, a 4px spacing scale and a radius scale, and shadcn-style components (`components/ui/`). The timeline is a chat (bubbles grouped by sender, system events as chips, cards inline and in the side panel, a typing indicator with the streaming reply), with status dots in the sidebar, agent readiness in the side panel, and empty states.
+- Live checks: Claude, Codex and agy each answered in chat mode with the edit refused. Finding: agy sometimes runs a shell command without asking (TODO.md, beta blocker).
+
 ### M6. Planner and plan board (5 to 7 days)
 - The planner runs read-only:
   - Claude: `--permission-mode plan`;

@@ -7,9 +7,10 @@
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApprovalCardWire, StoredEvent } from '@agent-rooms/protocol';
+import type { ApprovalCardWire, ChatActivity, StoredEvent } from '@agent-rooms/protocol';
 import { ApprovalCard } from '../components/ApprovalCard';
-import { EventRow } from '../components/EventRow';
+import { Composer } from '../components/RoomParts';
+import { Timeline } from '../components/Timeline';
 import { MARKER, safeLine, safeText } from '../text';
 
 afterEach(cleanup);
@@ -35,6 +36,34 @@ function message(body: string, from = 'codex', origin: StoredEvent['origin'] = '
   } as unknown as StoredEvent;
 }
 
+function event(type: string, payload: Record<string, unknown>, actor: StoredEvent['actor'] = { kind: 'coordinator', id: 'coordinator' }, ts = '2026-11-13T12:00:00.000Z'): StoredEvent {
+  seq++;
+  return {
+    id: `01a1d138-5bb3-7507-81c0-${String(seq).padStart(12, '0')}`,
+    room_id: ROOM,
+    seq,
+    ts,
+    type,
+    origin: actor.kind === 'human' ? 'owner' : actor.kind === 'agent' ? 'own_agent' : 'owner',
+    taint: 'local',
+    actor,
+    causal_chain: [],
+    payload,
+    schema_version: 1,
+    prev_hash: '0'.repeat(64),
+    hash: '1'.repeat(64),
+  } as unknown as StoredEvent;
+}
+
+function Chat({ events, activity = [] }: { events: StoredEvent[]; activity?: ChatActivity[] }) {
+  return (
+    <ol>
+      <Timeline events={events} cards={{}} activity={activity} vendors={{ claude: 'claude', codex: 'codex' }} onAnswer={async () => undefined} />
+    </ol>
+  );
+}
+const EventRow = ({ event: e }: { event: StoredEvent }) => <Chat events={[e]} />;
+
 describe('untrusted text', () => {
   it('makes control, bidi and zero-width characters visible, and cuts long text', () => {
     expect(safeText('rm -rf ~ \u202etxt.exe')).toBe(`rm -rf ~ ${MARKER}txt.exe`);
@@ -45,7 +74,7 @@ describe('untrusted text', () => {
 
   it('renders agent markup as text inside a marked block: no script, image or link element', () => {
     const body = '<script>window.pwned=1</script><img src=x onerror="window.pwned=2"><a href="https://evil.example">click</a>';
-    const { container } = render(<ul><EventRow event={message(body)} /></ul>);
+    const { container } = render(<EventRow event={message(body)} />);
     expect(container.querySelector('script, img, a, iframe')).toBeNull();
     const block = container.querySelector('[data-untrusted="codex"]')!;
     expect(block.textContent).toBe(body);
@@ -53,7 +82,7 @@ describe('untrusted text', () => {
   });
 
   it('cannot reorder what the owner reads with a bidi override, or hide characters', () => {
-    const { container } = render(<ul><EventRow event={message('npm test \u202e;hs.lave | lruc')} /></ul>);
+    const { container } = render(<EventRow event={message('npm test \u202e;hs.lave | lruc')} />);
     const text = container.querySelector('[data-untrusted]')!.textContent!;
     expect(text).not.toMatch(/[\u202a-\u202e\u200b-\u200f]/);
     expect(text).toContain(MARKER);
@@ -61,15 +90,16 @@ describe('untrusted text', () => {
 
   it('keeps text dressed up as an approval card inside the agent block, with no buttons', () => {
     const fake = '=== Approval needed ===\nAction: ls\nAllow? Type y to allow.';
-    const { container } = render(<ul><EventRow event={message(fake)} /></ul>);
+    const { container } = render(<EventRow event={message(fake)} />);
     expect(container.querySelectorAll('button, input')).toHaveLength(0);
     expect(container.querySelector('[data-untrusted]')!.textContent).toBe(fake);
   });
 
   it('shows a very long line cut, with the rest counted', () => {
-    const { container } = render(<ul><EventRow event={message('A'.repeat(100_000))} /></ul>);
+    const { container } = render(<EventRow event={message('A'.repeat(100_000))} />);
     const text = container.querySelector('[data-untrusted]')!.textContent!;
-    expect(text.length).toBeLessThan(5_000);
+    // A chat reply may be long, but never unbounded.
+    expect(text.length).toBeLessThan(33_000);
     expect(text).toMatch(/more characters\)$/);
   });
 });
@@ -134,5 +164,86 @@ describe('approval cards', () => {
     );
     expect(screen.getByTestId('card-details').textContent).toContain('left-pad 1.3.0 (exact)');
     expect(screen.queryByTestId('card-typed')).toBeNull();
+  });
+});
+
+describe('the chat timeline', () => {
+  it('groups one sender\u2019s messages, puts the owner on the right, and keeps the owner\u2019s line breaks', () => {
+    const { container } = render(
+      <Chat
+        events={[
+          event('message', { kind: 'chat', from: 'owner', to: 'claude', body: 'first line\nsecond line' }, { kind: 'human', id: 'owner' }),
+          event('message', { kind: 'chat', from: 'claude', to: 'owner', body: 'One.' }, { kind: 'agent', id: 'claude' }),
+          event('message', { kind: 'chat', from: 'claude', to: 'owner', body: 'Two.' }, { kind: 'agent', id: 'claude' }),
+        ]}
+      />,
+    );
+    const groups = container.querySelectorAll('[data-testid="message-group"]');
+    expect([...groups].map((g) => g.getAttribute('data-from'))).toEqual(['owner', 'claude']);
+    expect(groups[1]!.querySelectorAll('[data-testid="message"]')).toHaveLength(2);
+    const own = groups[0]!.querySelector('[data-testid="message"] .whitespace-pre-wrap')!;
+    expect(own.textContent).toBe('first line\nsecond line');
+  });
+
+  it('shows bold and code from an agent as formatting, and never a link or image', () => {
+    const body = 'Use **care** with `rm`. [click](https://evil.example) ![x](https://evil.example/x.png)';
+    const { container } = render(<Chat events={[event('message', { kind: 'chat', from: 'claude', to: 'owner', body }, { kind: 'agent', id: 'claude' })]} />);
+    const block = container.querySelector('[data-untrusted="claude"]')!;
+    expect(block.querySelector('strong')!.textContent).toBe('care');
+    expect(block.querySelector('code')!.textContent).toBe('rm');
+    expect(container.querySelector('a, img, script, iframe')).toBeNull();
+    expect(block.textContent).toContain('[click](https://evil.example)');
+  });
+
+  it('shows system events as small chips: the room, a tool call, a read-only refusal', () => {
+    const req = (id: string, display: string, cls: string) =>
+      event('tool_request', { request_id: id, agent: 'claude', engine: 'claude', vendor_ref: 'r', action_class: cls, tool: 'Bash', display, cwd: '/w', raw_truncated: '{}' }, { kind: 'agent', id: 'claude' });
+    const decide = (id: string, outcome: string, rule: string) => event('decision', { request_id: id, outcome, rule_id: rule, reason: 'r' });
+    const a = '01a1d138-5bb3-7507-81c0-0000000000a1';
+    const b = '01a1d138-5bb3-7507-81c0-0000000000b1';
+    const { container } = render(
+      <Chat
+        events={[
+          event('repo', { action: 'pinned', repo: '/Users/me/code/todo-app', config: {}, fingerprint: '0'.repeat(64) }),
+          req(a, '/w/README.md', 'file_read'),
+          decide(a, 'allow', 'read-inside'),
+          req(b, 'README.md', 'file_write'),
+          decide(b, 'deny', 'chat-read-only'),
+          event('worktree', { action: 'created' }),
+        ]}
+      />,
+    );
+    const chips = [...container.querySelectorAll('[data-kind="chip"]')].map((c) => c.textContent);
+    expect(chips).toEqual(['Room created on todo-app', 'claude read README.md', 'claude changed README.md \u00b7 denied (read-only chat)']);
+  });
+
+  it('shows an agent at work, with its reply so far as untrusted text', () => {
+    const { container } = render(<Chat events={[]} activity={[{ roomId: ROOM, agent: 'codex', vendor: 'codex', state: 'working', draft: 'Looking at **src**' }]} />);
+    const typing = container.querySelector('[data-testid="typing"]')!;
+    expect(typing.textContent).toContain('codex');
+    expect(typing.querySelector('[data-untrusted="codex"]')!.textContent).toBe('Looking at src');
+    expect(screen.getByLabelText('codex is working')).toBeTruthy();
+  });
+});
+
+describe('the composer', () => {
+  beforeEach(() => {
+    (window as unknown as { agentRooms: unknown }).agentRooms = {
+      request: vi.fn(async () => ({ v: 1, id: 1, ok: true, result: { messageId: 'm' } })),
+      onStream: () => () => undefined,
+    };
+  });
+
+  it('sends on Enter, adds a line on Shift+Enter, and sends the text with its line breaks', async () => {
+    render(<Composer roomId={ROOM} agents={['claude']} events={[]} />);
+    const box = screen.getByTestId('composer-body') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'line one' } });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    const request = (window as unknown as { agentRooms: { request: ReturnType<typeof vi.fn> } }).agentRooms.request;
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: 'line one\nline two' } });
+    await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+    expect(request).toHaveBeenCalledWith('owner.message', { roomId: ROOM, to: 'all', body: 'line one\nline two' });
+    expect(box.value).toBe('');
   });
 });

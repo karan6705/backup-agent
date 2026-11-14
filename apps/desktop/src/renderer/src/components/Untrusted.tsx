@@ -1,17 +1,38 @@
+import { cn } from '../lib/utils';
 import { safeLine, safeText } from '../text';
+import { RichText } from './RichText';
 
 /**
- * Text an agent (or a vendor, or a remote user) wrote. Shown as plain text in
- * a marked block, with hidden characters made visible. Never HTML, never a link.
+ * Text an agent (or a vendor, or a remote user) wrote. Always text nodes,
+ * with hidden characters made visible; never HTML, never a link. `code`
+ * shows it as a command; `rich` allows the small formatting set of RichText.
  */
-export function Untrusted({ text, from, line = false, max }: { text: string; from?: string; line?: boolean; max?: number }) {
+export function Untrusted({
+  text,
+  from,
+  line = false,
+  max,
+  variant = 'plain',
+  className,
+}: {
+  text: string;
+  from?: string;
+  line?: boolean;
+  max?: number;
+  variant?: 'plain' | 'code' | 'rich';
+  className?: string;
+}) {
   return (
     <span
       data-untrusted={from ?? 'agent'}
-      title={from ? `Written by ${safeLine(from, 64)}` : 'Agent text'}
-      className="whitespace-pre-wrap break-words rounded border border-dashed border-neutral-700 bg-neutral-900/60 px-1 font-mono text-[0.85em] text-neutral-200"
+      title={from ? `Written by ${safeLine(from, 64)}` : 'Written by an agent'}
+      className={cn(
+        'whitespace-pre-wrap [overflow-wrap:anywhere]',
+        variant === 'code' && 'block rounded-md bg-muted px-2.5 py-1.5 font-mono text-[12px] leading-relaxed text-foreground',
+        className,
+      )}
     >
-      {line ? safeLine(text, max) : safeText(text, max)}
+      {variant === 'rich' ? <RichText text={text} {...(max ? { max } : {})} /> : line ? safeLine(text, max) : safeText(text, max)}
     </span>
   );
 }

@@ -1,10 +1,10 @@
 /**
- * Live room state for the page: the timeline (every event, paged in, then
- * followed on the stream) and the approval cards waiting for the owner.
- * The daemon's event log is the only source; this only mirrors it.
+ * A room's timeline for the page: every event, paged in, then followed on
+ * the stream. The daemon's event log is the only source; this only mirrors
+ * it. Cards and agent activity live in ../live.ts.
  */
 
-import type { ApprovalCardWire, StoredEvent } from '@agent-rooms/protocol';
+import type { StoredEvent } from '@agent-rooms/protocol';
 import { useEffect, useState } from 'react';
 import { api, onStream } from './api';
 
@@ -44,35 +44,6 @@ export function useRoomEvents(roomId: string): { events: StoredEvent[]; error?: 
     };
   }, [roomId]);
   return { events, ...(error ? { error } : {}) };
-}
-
-const SETTLED = new Set(['granted', 'denied', 'expired']);
-
-/** Cards waiting in a room: the ones already waiting, new ones from the stream, gone once settled. */
-export function useCards(roomId: string): ApprovalCardWire[] {
-  const [cards, setCards] = useState<ApprovalCardWire[]>([]);
-  useEffect(() => {
-    let live = true;
-    const byId = new Map<string, ApprovalCardWire>();
-    const settled = new Set<string>();
-    const publish = () => live && setCards([...byId.values()].filter((c) => !settled.has(c.requestId)).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)));
-    const off = onStream((m) => {
-      if (m.stream === 'card' && m.card.roomId === roomId) byId.set(m.card.requestId, m.card);
-      else if (m.stream === 'event' && m.event.room_id === roomId && m.event.type === 'approval' && SETTLED.has(m.event.payload.action)) {
-        settled.add(m.event.payload.request_id);
-      } else return;
-      publish();
-    });
-    void api.waiting(roomId).then((waiting) => {
-      for (const c of waiting) byId.set(c.requestId, c);
-      publish();
-    });
-    return () => {
-      live = false;
-      off();
-    };
-  }, [roomId]);
-  return cards;
 }
 
 /** Seconds until an ISO time, updated every second; never below 0. */

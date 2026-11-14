@@ -11,11 +11,28 @@ import { fileURLToPath } from 'node:url';
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('starts the daemon, keeps the page away from Node, and quits through the ordered stop', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ar-e2e-'));
+/**
+ * A PATH with only the stand-in claude (e2e/fixtures/fake-claude.mjs) and
+ * node, plus the system folders: the app never finds, version-checks or
+ * starts the owner's real agent CLIs in these tests.
+ */
+function fakeBin(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ar-e2e-bin-'));
+  fs.copyFileSync(path.join(appDir, 'e2e', 'fixtures', 'fake-claude.mjs'), path.join(dir, 'claude'));
+  fs.chmodSync(path.join(dir, 'claude'), 0o755);
+  fs.symlinkSync(process.execPath, path.join(dir, 'node'));
+  return dir;
+}
+
+function launchEnv(dataDir: string, bin = fakeBin()): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE') env[k] = v;
-  const app = await electron.launch({ args: [appDir], cwd: appDir, env: { ...env, AR_DATA_DIR: path.join(dataDir, 'data') } });
+  return { ...env, PATH: `${bin}:/usr/bin:/bin`, AR_DATA_DIR: dataDir };
+}
+
+test('starts the daemon, keeps the page away from Node, and quits through the ordered stop', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ar-e2e-'));
+  const app = await electron.launch({ args: [appDir], cwd: appDir, env: launchEnv(path.join(dataDir, 'data')) });
   const lines: string[] = [];
   app.process().stdout?.on('data', (d: Buffer) => lines.push(...String(d).split('\n')));
 
@@ -24,7 +41,12 @@ test('starts the daemon, keeps the page away from Node, and quits through the or
   await expect(page.getByTestId('daemon-status')).toHaveText(/^Daemon \S+ \((development|release)\)$/, { timeout: 30_000 });
   // Stage A: the open-network warning is up until the egress proxy enforces agent network (M1).
   await expect(page.getByTestId('open-network-banner')).toHaveText('Agents have open network access. Use this build only on your own Mac.');
+  await expect(page.getByTestId('open-network-badge')).toBeVisible();
   await expect(page.getByTestId('agent-list')).toContainText('claude');
+  // The strip can be hidden for the session; the sidebar badge stays.
+  await page.getByTestId('dismiss-banner').click();
+  await expect(page.getByTestId('open-network-banner')).toHaveCount(0);
+  await expect(page.getByTestId('open-network-badge')).toBeVisible();
 
   // No Node in the page; the bridge is exactly the typed API.
   const surface = await page.evaluate(() => ({
@@ -65,12 +87,6 @@ test('starts the daemon, keeps the page away from Node, and quits through the or
 });
 
 
-function launchEnv(dataDir: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE') env[k] = v;
-  return { ...env, AR_DATA_DIR: dataDir };
-}
-
 async function quit(app: ElectronApplication) {
   const exited = new Promise((r) => app.process().once('exit', r));
   await app.evaluate(({ app: a }) => a.quit());
@@ -100,20 +116,23 @@ test('M5: creates a room from a git repo, shows its timeline, sends messages, an
   await page.getByTestId('room-create').click();
 
   await expect(page.getByTestId('room-title')).toHaveText('Todo app');
-  await expect(page.getByTestId('timeline').locator('li[data-type="repo"]')).toContainText('repository pinned');
+  await expect(page.getByTestId('timeline').getByTestId('event-repo')).toHaveText('Room created on todo-app');
   await expect(page.getByTestId('cost-panel')).toContainText('No turns yet.');
-  await expect(page.getByTestId('cards')).toContainText('Waiting for you (0)');
+  await expect(page.getByTestId('cards')).toContainText('Nothing needs you right now.');
+  await expect(page.getByTestId('room-empty')).toBeVisible();
 
-  // The owner writes to the agents; it lands in the timeline at once (from the stream).
+  // The owner writes; it lands in the timeline at once (from the stream), markup as text.
   await page.getByTestId('composer-body').fill('Hello agents. <b>not bold</b>');
+  await page.getByTestId('composer-body').press('Enter');
+  const own = page.locator('[data-testid="message-group"][data-from="owner"] [data-testid="message"]');
+  await expect(own.last()).toContainText('Hello agents. <b>not bold</b>');
+  expect(await own.last().locator('b').count()).toBe(0);
+  // The stand-in claude answers in chat mode.
+  await expect(page.locator('[data-testid="message-group"][data-from="claude"]')).toContainText('small todo app', { timeout: 30_000 });
+  await page.getByTestId('composer-to').selectOption('claude');
+  await page.getByTestId('composer-body').fill('Claude, one more thing.');
   await page.getByTestId('composer-send').click();
-  const sent = page.getByTestId('timeline').locator('li[data-type="message"]').last();
-  await expect(sent).toContainText('to all: Hello agents. <b>not bold</b>');
-  expect(await sent.locator('b').count()).toBe(0);
-  await page.getByTestId('composer-to').selectOption('codex');
-  await page.getByTestId('composer-body').fill('Codex, you take the backend.');
-  await page.getByTestId('composer-send').click();
-  await expect(page.getByTestId('timeline').locator('li[data-type="message"]').last()).toContainText('to codex: Codex, you take the backend.');
+  await expect(own.last()).toContainText('to claude');
   await page.screenshot({ path: path.join(appDir, 'test-results', 'room-window.png') });
   expect(pageErrors).toEqual([]);
   await quit(app);
@@ -122,7 +141,85 @@ test('M5: creates a room from a git repo, shows its timeline, sends messages, an
   app = await electron.launch({ args: [appDir], cwd: appDir, env: launchEnv(dataDir) });
   page = await app.firstWindow();
   await page.getByTestId('room-list').getByText('Todo app').click();
-  await expect(page.getByTestId('timeline').locator('li[data-type="message"]')).toHaveCount(2);
+  await expect(page.locator('[data-testid="message-group"][data-from="owner"] [data-testid="message"]')).toHaveCount(2);
   await quit(app);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('chat mode: an agent answers read-only, asks for a command on a card, and the room looks right in light and dark', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ar-e2e-chat-'));
+  const repo = path.join(base, 'todo-app');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'README.md'), '# todo-app\n\nA small todo app.\n');
+  fs.writeFileSync(path.join(repo, 'src', 'todo.js'), 'export const todos = [];\n');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo });
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '-m', 'start');
+  const shots = path.join(appDir, 'test-results');
+
+  const app = await electron.launch({ args: [appDir], cwd: appDir, env: launchEnv(path.join(base, 'data')) });
+  const page = await app.firstWindow();
+  const pageErrors: string[] = [];
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId('daemon-status')).toHaveText(/^Daemon /, { timeout: 30_000 });
+
+  // The empty home screen says what to do first.
+  await expect(page.getByTestId('home')).toContainText('Create your first room');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(shots, 'home-dark.png') });
+
+  // A room with Claude (the stand-in) and Codex (not installed on this PATH).
+  const created = await page.evaluate(
+    (r) => (window as unknown as { agentRooms: { request(m: string, p: unknown): Promise<{ ok: boolean; result: { roomId: string } }> } }).agentRooms.request('room.create', { repo: r, room: { name: 'Todo app', agents: [{ agent: 'claude', vendor: 'claude' }, { agent: 'codex', vendor: 'codex' }], planner: 'claude' } }),
+    fs.realpathSync(repo),
+  );
+  expect(created.ok).toBe(true);
+  await page.getByTestId('room-item').first().click();
+  await expect(page.getByTestId('agent-claude')).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('agent-codex')).toHaveAttribute('data-state', 'not_installed');
+
+  // A question: Claude reads the README (allowed, read-only) and answers.
+  await page.getByTestId('composer-to').selectOption('claude');
+  await page.getByTestId('composer-body').fill('What does this repo do?\nAnd where would login go?');
+  await page.getByTestId('composer-body').press('Enter');
+  const claude = page.locator('[data-testid="message-group"][data-from="claude"]');
+  await expect(claude).toContainText('Login would fit best', { timeout: 30_000 });
+  await expect(page.getByTestId('timeline').getByTestId('event-decision').first()).toContainText('claude read');
+  // The owner's line break is kept.
+  expect(await page.locator('[data-testid="message-group"][data-from="owner"] [data-testid="message"] .whitespace-pre-wrap').first().innerText()).toBe('What does this repo do?\nAnd where would login go?');
+
+  // A command: the card shows inline and in the panel; Claude waits, writing.
+  await page.getByTestId('composer-body').fill('Can you check that it builds?');
+  await page.getByTestId('composer-body').press('Enter');
+  await expect(page.getByTestId('inline-card')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('cards').getByTestId('approval-card')).toContainText('npm run build');
+  await expect(page.getByTestId('typing')).toContainText('run the build');
+  await expect(page.getByTestId('room-item').first()).toHaveAttribute('data-status', 'waiting');
+  await expect(page.getByTestId('room-status')).toHaveText('1 request is waiting for you');
+
+  await page.mouse.move(0, 0);
+  // Colors fade on a theme change; let them settle before each picture.
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(shots, 'room-light.png') });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: path.join(shots, 'room-dark.png') });
+
+  // Allow it from the chat; Claude reports back and the card is gone.
+  await page.getByTestId('inline-card').getByTestId('card-allow').click();
+  await expect(claude.last()).toContainText('The build finished cleanly', { timeout: 30_000 });
+  await expect(page.getByTestId('approval-card')).toHaveCount(0);
+  await expect(page.getByTestId('timeline').getByTestId('event-approval')).toContainText('You allowed npm run build');
+  await expect(page.getByTestId('cost-claude')).toBeVisible();
+  await page.screenshot({ path: path.join(shots, 'room-dark-after.png') });
+  expect(pageErrors).toEqual([]);
+
+  const exited = new Promise((r) => app.process().once('exit', r));
+  await app.evaluate(({ app: a }) => a.quit());
+  await exited;
   fs.rmSync(base, { recursive: true, force: true });
 });

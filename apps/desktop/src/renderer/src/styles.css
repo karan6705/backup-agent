@@ -1,4 +1,175 @@
 @import "tailwindcss";
 
-html, body, #root { height: 100%; }
-body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+/*
+ * Agent Rooms design tokens. One source for color, type, radius and motion,
+ * in light and dark. Components use the semantic names (bg-background,
+ * text-muted-foreground, border-border...), never raw palette colors.
+ *
+ * Spacing: Tailwind's 4px scale; the app uses 1, 1.5, 2, 3, 4, 6, 8 (4 to 32px).
+ * Radius:  sm 6px (chips, inputs), md 8px (buttons), lg 12px (cards, bubbles), xl 16px (panels).
+ * Type:    Inter; 12px meta, 13px UI, 14px body, 16px titles. Mono for paths and commands.
+ */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: oklch(0.992 0.002 265);
+  --foreground: oklch(0.22 0.012 265);
+  --sidebar: oklch(0.973 0.004 265);
+  --sidebar-accent: oklch(0.935 0.007 265);
+  --card: oklch(1 0 0);
+  --popover: oklch(0.22 0.012 265);
+  --popover-foreground: oklch(0.98 0.003 265);
+  --muted: oklch(0.962 0.004 265);
+  --muted-foreground: oklch(0.53 0.014 265);
+  --subtle-foreground: oklch(0.66 0.012 265);
+  --border: oklch(0.918 0.006 265);
+  --input: oklch(0.885 0.008 265);
+  --ring: oklch(0.62 0.16 268);
+
+  --primary: oklch(0.53 0.19 268);
+  --primary-foreground: oklch(0.99 0 0);
+  --primary-soft: oklch(0.955 0.03 268);
+
+  --bubble: oklch(0.965 0.004 265);
+  --bubble-own: oklch(0.53 0.19 268);
+  --bubble-own-foreground: oklch(0.99 0 0);
+
+  --success: oklch(0.6 0.14 156);
+  --success-soft: oklch(0.96 0.035 156);
+  --warning: oklch(0.7 0.15 70);
+  --warning-foreground: oklch(0.45 0.1 60);
+  --warning-soft: oklch(0.975 0.035 85);
+  --warning-border: oklch(0.86 0.09 80);
+  --destructive: oklch(0.58 0.21 25);
+  --destructive-soft: oklch(0.965 0.025 25);
+
+  /* One hue per agent, used for avatars and names. */
+  --agent-claude: oklch(0.64 0.15 45);
+  --agent-codex: oklch(0.58 0.13 165);
+  --agent-agy: oklch(0.58 0.15 245);
+  --agent-grok: oklch(0.52 0.16 300);
+  --agent-gemini: oklch(0.56 0.17 275);
+  --agent-opencode: oklch(0.58 0.17 350);
+  --agent-other: oklch(0.55 0.03 265);
+
+  --shadow-card: 0 1px 2px oklch(0.2 0.02 265 / 0.06), 0 2px 8px oklch(0.2 0.02 265 / 0.04);
+}
+
+.dark {
+  --background: oklch(0.175 0.006 265);
+  --foreground: oklch(0.93 0.005 265);
+  --sidebar: oklch(0.155 0.006 265);
+  --sidebar-accent: oklch(0.235 0.008 265);
+  --card: oklch(0.205 0.007 265);
+  --popover: oklch(0.96 0.003 265);
+  --popover-foreground: oklch(0.2 0.01 265);
+  --muted: oklch(0.225 0.007 265);
+  --muted-foreground: oklch(0.68 0.012 265);
+  --subtle-foreground: oklch(0.55 0.012 265);
+  --border: oklch(0.265 0.008 265);
+  --input: oklch(0.31 0.01 265);
+  --ring: oklch(0.66 0.15 268);
+
+  --primary: oklch(0.62 0.17 268);
+  --primary-foreground: oklch(0.99 0 0);
+  --primary-soft: oklch(0.27 0.05 268);
+
+  --bubble: oklch(0.235 0.008 265);
+  --bubble-own: oklch(0.5 0.16 268);
+  --bubble-own-foreground: oklch(0.98 0 0);
+
+  --success: oklch(0.7 0.14 156);
+  --success-soft: oklch(0.26 0.04 156);
+  --warning: oklch(0.78 0.14 75);
+  --warning-foreground: oklch(0.85 0.11 80);
+  --warning-soft: oklch(0.25 0.035 75);
+  --warning-border: oklch(0.42 0.07 75);
+  --destructive: oklch(0.68 0.18 25);
+  --destructive-soft: oklch(0.26 0.04 25);
+
+  --agent-claude: oklch(0.72 0.14 50);
+  --agent-codex: oklch(0.7 0.12 165);
+  --agent-agy: oklch(0.7 0.13 245);
+  --agent-grok: oklch(0.68 0.14 300);
+  --agent-gemini: oklch(0.7 0.14 275);
+  --agent-opencode: oklch(0.7 0.15 350);
+  --agent-other: oklch(0.65 0.03 265);
+
+  --shadow-card: 0 1px 2px oklch(0 0 0 / 0.3), 0 4px 12px oklch(0 0 0 / 0.2);
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-bubble: var(--bubble);
+  --color-bubble-own: var(--bubble-own);
+  --color-bubble-own-foreground: var(--bubble-own-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-border: var(--warning-border);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --shadow-card: var(--shadow-card);
+
+  --animate-typing: typing 1.2s ease-in-out infinite;
+  --animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes typing {
+  0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  html { color-scheme: light; }
+  html.dark { color-scheme: dark; }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  * { border-color: var(--border); }
+  ::selection { background: color-mix(in oklch, var(--primary) 25%, transparent); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
