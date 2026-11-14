@@ -79,13 +79,18 @@ describe('process launches in the daemon', () => {
     walk(src);
     // agents/codex-home.ts runs only /usr/bin/tmutil isexcluded and addexclusion <home>: a fixed binary, an argument array, no shell.
     // cli/agent-login.ts runs only the checked vendor binary's own sign-in (`grok login`, `gemini`), argument arrays, shell: false.
+    // chat/start.ts runs only the resolved claude binary's own `auth status --json` (reads only loggedIn), an argument array, no shell.
     // installs/npm.ts runs only sandbox-exec with the daemon's profile, then node and npm's own entry point, argument arrays, shell: false.
     expect(offenders.sort()).toEqual([
       path.join('agents', 'codex-home.ts'),
+      path.join('chat', 'start.ts'),
       path.join('cli', 'agent-login.ts'),
       path.join('installs', 'npm.ts'),
       path.join('worktrees', 'git.ts'),
     ]);
+    const chat = fs.readFileSync(path.join(src, 'chat', 'start.ts'), 'utf8');
+    expect(chat.match(/run\(/g)).toHaveLength(1);
+    expect(chat).toContain("run(bin, ['auth', 'status', '--json'],");
     const npm = fs.readFileSync(path.join(src, 'installs', 'npm.ts'), 'utf8');
     expect(npm.match(/execFile\(/g)).toHaveLength(1);
     expect(npm).toContain("SANDBOX_EXEC,\n        ['-f', profile, cli.node, cli.cli, ...run.args, ...npmFlags(run)],");

@@ -24,7 +24,8 @@ async function start(daemonOptions: Record<string, unknown> = {}) {
   let toHost: (m: unknown) => void = () => undefined;
   const host = await runHost(
     { post: (m) => void out.push(structuredClone(m)), onMessage: (l) => (toHost = l) },
-    { daemon: { dataDir: path.join(tempDir('ar-svc-'), 'data'), logger: silent, tmutil: null, secrets: memorySecrets(), ...daemonOptions }, agentStatus: async () => [] },
+    // Chat mode has its own tests (chat.test.ts); here owner messages only go to the board.
+    { daemon: { dataDir: path.join(tempDir('ar-svc-'), 'data'), logger: silent, tmutil: null, secrets: memorySecrets(), ...daemonOptions }, agentStatus: async () => [], chat: false },
   );
   hosts.push(host);
   let nextId = 1;
@@ -210,6 +211,6 @@ describe('the daemon API', () => {
 
   it('has a schema for every method the daemon serves', () => {
     const methods = ApiRequest.options.map((o) => o.shape.method.value).sort();
-    expect(methods).toEqual(['agents.status', 'approval.answer', 'approvals.waiting', 'budgets', 'owner.message', 'room.create', 'rooms.list', 'status', 'timeline.page']);
+    expect(methods).toEqual(['agents.status', 'approval.answer', 'approvals.waiting', 'budgets', 'chat.activity', 'owner.message', 'room.agents', 'room.create', 'rooms.list', 'status', 'timeline.page']);
   });
 });

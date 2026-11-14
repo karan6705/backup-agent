@@ -22,6 +22,7 @@ import {
   type ApiStream,
   type ApprovalCardWire,
   type BudgetRow,
+  type RoomAgent,
   type RoomSummary,
   type StatusResult,
   type TimelinePage,
@@ -29,6 +30,8 @@ import {
 import type { Daemon } from '../daemon.js';
 import type { ApprovalCard, Notice } from '../policy/approvals.js';
 import { scrubText } from '../security/scrub.js';
+import type { ChatService } from '../chat/chat-service.js';
+import type { Readiness } from '../chat/start.js';
 
 export interface DaemonApiOptions {
   version: string;
@@ -36,7 +39,14 @@ export interface DaemonApiOptions {
   /** Whether the egress proxy enforces agent network (false until M1). */
   egressEnforced: () => boolean;
   agentStatus: () => Promise<AgentStatus[]>;
+  /** Chat mode. Without it, owner messages only go through the board. */
+  chat?: ChatService;
+  /** Whether a vendor can start now (chat/start.ts chatReadiness). */
+  readiness?: (vendor: RoomAgent['vendor']) => Promise<Readiness>;
 }
+
+/** How long a readiness answer is reused (each check may run the vendor's status command). */
+const READINESS_TTL_MS = 60_000;
 
 class ApiFailure extends Error {
   constructor(
@@ -71,12 +81,15 @@ export function cardToWire(card: ApprovalCard): ApprovalCardWire {
 export class DaemonApi {
   private readonly listeners = new Set<(m: ApiStream) => void>();
   private readonly offAppend: () => void;
+  private readonly offActivity: () => void;
+  private readonly readinessCache = new Map<string, { at: number; value: Promise<Readiness> }>();
 
   constructor(
     private readonly daemon: Daemon,
     private readonly options: DaemonApiOptions,
   ) {
     this.offAppend = daemon.store.onAppend((event) => this.emit({ v: API_VERSION, stream: 'event', event }));
+    this.offActivity = options.chat?.onActivity((activity) => this.emit({ v: API_VERSION, stream: 'activity', activity })) ?? (() => undefined);
   }
 
   /** Stream messages to one listener. Returns an unsubscribe function. */
@@ -88,6 +101,7 @@ export class DaemonApi {
   /** Stop streaming (before the daemon stops). */
   close(): void {
     this.offAppend();
+    this.offActivity();
     this.listeners.clear();
   }
 
@@ -153,6 +167,10 @@ export class DaemonApi {
         );
       case 'agents.status':
         return this.options.agentStatus();
+      case 'room.agents':
+        return this.roomAgents(req.params.roomId);
+      case 'chat.activity':
+        return this.options.chat?.activity(req.params.roomId) ?? [];
     }
   }
 
@@ -190,6 +208,29 @@ export class DaemonApi {
 
   private ownerMessage(params: ApiParams<'owner.message'>): { messageId: string } {
     if (!this.daemon.store.rooms().some((r) => r.roomId === params.roomId)) throw new ApiFailure('not_found', 'no such room');
-    return { messageId: this.daemon.board.ownerMessage(params.roomId, params.to, params.body).id };
+    if (!this.options.chat) return { messageId: this.daemon.board.ownerMessage(params.roomId, params.to, params.body).id };
+    try {
+      return { messageId: this.options.chat.message(params.roomId, params.to, params.body).id };
+    } catch (err) {
+      throw new ApiFailure('refused', (err as Error).message);
+    }
+  }
+
+  private async roomAgents(roomId: string): Promise<RoomAgent[]> {
+    const room = this.roomsList().find((r) => r.roomId === roomId);
+    if (!room) throw new ApiFailure('not_found', 'no such room');
+    const check = this.options.readiness;
+    return Promise.all(
+      (room.room?.agents ?? []).map(async ({ agent, vendor }): Promise<RoomAgent> => {
+        if (!check) return { agent, vendor, readiness: 'ready' };
+        let cached = this.readinessCache.get(vendor);
+        if (!cached || Date.now() - cached.at > READINESS_TTL_MS) {
+          cached = { at: Date.now(), value: check(vendor).catch((err: unknown) => ({ state: 'unavailable' as const, problem: (err as Error).message })) };
+          this.readinessCache.set(vendor, cached);
+        }
+        const r = await cached.value;
+        return r.state === 'ready' ? { agent, vendor, readiness: 'ready' } : { agent, vendor, readiness: r.state, problem: scrubText(r.problem).text.slice(0, 500) };
+      }),
+    );
   }
 }

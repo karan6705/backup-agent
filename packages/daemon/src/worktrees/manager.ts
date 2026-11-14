@@ -243,13 +243,39 @@ export class WorktreeManager {
 
   async create(input: CreateWorktree): Promise<Worktree> {
     const { roomId, agent, taskId } = input;
+    // Throws on any id outside the allowlist, before the store, git or the disk is touched.
+    const branch = branchName(roomId, agent, taskId);
+    if (!isDaemonBranchName(branch)) throw new Error(`refusing branch name ${JSON.stringify(branch)}`);
+    const task = this.store.read.task(taskId);
+    if (!task || task.roomId !== roomId) throw new Error(`task ${taskId} is not in room ${roomId}`);
+    if (FINISHED.has(task.status)) throw new Error(`task ${taskId} is ${task.status}`);
+    return this.make(input);
+  }
+
+  /**
+   * A chat checkout: a throwaway worktree of the repository's HEAD for one
+   * agent's read-only chat session. Its id takes the task's place in the
+   * branch and the folder; no task row owns it, so startup cleanup removes
+   * it if the daemon stops before removeChat() does.
+   */
+  async createChat(roomId: string, agent: string): Promise<Worktree> {
+    return this.make({ roomId, agent, taskId: uuidv7() });
+  }
+
+  /** Remove a chat checkout (its folder, git's record and its branch). */
+  async removeChat(wt: Worktree, reason = 'chat session ended'): Promise<void> {
+    if (this.store.read.task(wt.taskId)) throw new Error(`${wt.path} belongs to a task, not a chat`);
+    const report = emptyReport();
+    await this.removeRecorded(wt, reason, [], report);
+    if (report.failed.length > 0) throw new Error(report.failed[0]!.error);
+  }
+
+  private async make(input: CreateWorktree): Promise<Worktree> {
+    const { roomId, agent, taskId } = input;
     // Throws on any id outside the allowlist, before git or the disk is touched.
     const branch = branchName(roomId, agent, taskId);
     if (!isDaemonBranchName(branch)) throw new Error(`refusing branch name ${JSON.stringify(branch)}`);
 
-    const task = this.store.read.task(taskId);
-    if (!task || task.roomId !== roomId) throw new Error(`task ${taskId} is not in room ${roomId}`);
-    if (FINISHED.has(task.status)) throw new Error(`task ${taskId} is ${task.status}`);
     const prior = this.store.read.worktrees({ roomId, taskId }).find((w) => w.agent === agent);
     if (prior && prior.status !== 'removed') throw new Error(`${agent} already has a worktree for task ${taskId}`);
 
@@ -314,9 +340,11 @@ export class WorktreeManager {
       const orphan =
         row.status === 'allocated'
           ? 'creation never finished'
-          : this.store.read.task(row.taskId)?.status === 'cancelled'
-            ? 'its task was cancelled'
-            : undefined;
+          : this.store.read.task(row.taskId) === undefined
+            ? 'a chat checkout from an earlier run'
+            : this.store.read.task(row.taskId)?.status === 'cancelled'
+              ? 'its task was cancelled'
+              : undefined;
       if (orphan) await this.removeRecorded(row, `orphan: ${orphan}`, [], report);
       else live.add(row.path);
     }

@@ -156,7 +156,8 @@ export class BoardService {
   /**
    * The owner writes to one agent or to every agent in the room (`chat`,
    * origin owner). Recorded first; an agent that is running gets it at its
-   * next turn boundary, one that is not finds it in read_inbox.
+   * next turn boundary (as the owner's own words, not an envelope), one that
+   * is not gets it from deliverUnread() when it starts.
    */
   ownerMessage(roomId: string, to: string, body: string): StoredEvent {
     const event = this.deps.store.append({
@@ -171,6 +172,18 @@ export class BoardService {
       to === 'all' ? [...this.members.values()].filter((x) => x.identity.roomId === roomId).map((x) => x.identity.agent) : this.members.has(key(roomId, to)) ? [to] : [];
     for (const r of recipients) this.deliver(roomId, r, [event]);
     return event;
+  }
+
+  /**
+   * Hand an agent that just joined every message it has not been given yet
+   * (owner and board messages since its inbox position), in one delivery.
+   */
+  deliverUnread(roomId: string, agent: string): number {
+    if (!this.members.has(key(roomId, agent))) return 0;
+    const rows = this.deps.store.read.inbox(roomId, agent, this.deps.store.read.inboxReadSeq(roomId, agent), BOARD_LIMITS.maxInboxBatch);
+    const events = rows.map((r) => this.deps.store.event(r.eventId)).filter((e): e is StoredEvent => e?.type === 'message');
+    if (events.length > 0) this.deliver(roomId, agent, events);
+    return events.length;
   }
 
   private requestInstall(m: Member, args: BoardArgs<'request_install'>) {
@@ -232,7 +245,14 @@ export class BoardService {
   }
 
   private deliver(roomId: string, to: string, events: StoredEvent[]): void {
-    const text = [ENVELOPE_PREAMBLE, ...events.map(envelopeOf)].join('\n');
+    // The owner is the person the agent works for: their words arrive as their own turn.
+    // Everyone else's arrive as untrusted envelopes.
+    const fromOwner = events.filter((e) => e.type === 'message' && e.payload.from === 'owner');
+    const others = events.filter((e) => !fromOwner.includes(e));
+    const text = [
+      ...fromOwner.map((e) => `Message from the owner:\n\n${e.type === 'message' ? e.payload.body : ''}`),
+      ...(others.length > 0 ? [ENVELOPE_PREAMBLE, ...others.map(envelopeOf)] : []),
+    ].join('\n\n');
     let taken = false;
     for (const l of this.deliveryListeners) if (l({ roomId, to, eventIds: events.map((e) => e.id), text }) === true) taken = true;
     // Handed to the agent: read_inbox will not return these again, after a restart too.

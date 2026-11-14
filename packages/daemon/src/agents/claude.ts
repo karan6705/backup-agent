@@ -31,6 +31,8 @@ export interface ClaudeAgentOptions {
   /** The agent's role on the Team Board. Default worker; only a planner may propose a plan. */
   boardRole?: 'planner' | 'worker';
   trust?: Trust;
+  /** Chat mode: read-only (launch.ts). */
+  readOnly?: boolean;
   /** Claude Code's bash sandbox (worktree-only writes, no network). Default on. */
   sandbox?: boolean;
   /** The daemon's instructions for the agent, passed with --append-system-prompt. */
@@ -59,6 +61,7 @@ export async function startClaudeAgent(daemon: Daemon, options: ClaudeAgentOptio
       worktree: options.worktree,
       ...(options.trust ? { trust: options.trust } : {}),
       ...(options.boardRole ? { boardRole: options.boardRole } : {}),
+      ...(options.readOnly ? { readOnly: true } : {}),
       sandbox: ({ worktree, tempDir }) =>
         sandboxed ? { kind: 'claude-bash-sandbox', writableRoots: [worktree, tempDir], networkAccess: false } : { kind: 'none' },
     },

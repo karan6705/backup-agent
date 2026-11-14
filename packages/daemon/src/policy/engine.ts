@@ -89,6 +89,32 @@ export function evaluate(loaded: LoadedPolicy, action: NormalizedAction, trust: 
   return result;
 }
 
+/** What chat mode (a read-only session) refuses outright: changes and installs. */
+const READ_ONLY_REFUSED: ReadonlySet<string> = new Set(['write_in_lease', 'write_outside_lease', 'package_install']);
+
+/**
+ * Chat mode turns every change into a denial with its own guard, so the
+ * timeline says why. Symlinks count as changes; Claude's ExitPlanMode is
+ * refused too (chat answers in text and never leaves plan mode).
+ */
+export function readOnlyGuard(action: NormalizedAction, input: unknown): NormalizedAction {
+  const kind = (input as { kind?: unknown } | null)?.kind;
+  const tool = (input as { tool?: unknown } | null)?.tool;
+  const change =
+    READ_ONLY_REFUSED.has(action.category) ||
+    kind === 'file_write' ||
+    kind === 'symlink' ||
+    kind === 'package_install' ||
+    (kind === 'other_tool' && tool === 'ExitPlanMode');
+  if (!change || action.category === 'forbidden') return action;
+  return {
+    ...action,
+    category: 'forbidden',
+    guard: 'chat-read-only',
+    reason: 'chat mode is read-only: no file changes or installs until the owner approves a plan',
+  };
+}
+
 /**
  * How the daemon launched an agent's session. Only the daemon registers
  * this, from its own launch config, before the agent runs; nothing an agent
@@ -105,6 +131,12 @@ export interface SessionLaunch {
   /** The session's own temp folder, created and removed by the daemon. */
   tempDir?: string;
   trust: Trust;
+  /**
+   * Chat mode: the agent may read and ask, never change anything. File
+   * writes (anywhere), symlinks and package installs are denied without a
+   * card; everything else goes through the rules as usual.
+   */
+  readOnly?: boolean;
   sandbox:
     | { kind: 'none' }
     | { kind: 'codex-workspace-write'; writableRoots: string[]; networkAccess: boolean }
@@ -243,6 +275,7 @@ export class PolicyEngine {
           cwd: ctx.worktree,
         };
       }
+      if (launch.readOnly) action = readOnlyGuard(action, req.action);
 
       const toolRequest = store.append({
         room_id: ctx.roomId,

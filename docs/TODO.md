@@ -277,6 +277,17 @@ that will fail or must be un-skipped when it is done.
   file we could set. Until a model turn shows each web call arrives as a
   permission request (the model-turn live test asserts this), agy's web
   access is unverified. The egress proxy above closes it either way.
+- **agy sometimes runs a shell command without asking.** In chat-mode live
+  runs on 2026-11-13, agy 1.5.6 ran `cat README.md` (its `run_command` tool)
+  with no `session/request_permission` in 2 of 3 runs; in the third it asked
+  and our policy allowed it. So agy has its own auto-run rule for commands
+  it thinks are safe, and those never reach our policy engine. Still inside
+  our Seatbelt profile (writes only to its worktree, session temp and its
+  home), but network stays open until M1. Beta blocker: find the agy setting
+  or session mode that makes every command ask (`agy --mode`, `--sandbox`,
+  `--settings` keys, ACP session modes), verify it in a model turn, and
+  refuse to start agy without it. Until then, chat-mode agy is read-only by
+  our policy only for what it asks about.
 - **grok's web-tool switches are verified as accepted settings, not in a
   model turn.** Gemini's are verified from its outgoing request (the tools
   it offers the model). The model-turn live test checks no web tool runs

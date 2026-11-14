@@ -59,6 +59,8 @@ export interface AgentSpec {
   trust?: Trust;
   /** The agent's role on the Team Board. Default worker; only a planner may propose a plan. */
   boardRole?: 'planner' | 'worker';
+  /** Chat mode: the policy engine denies every change and install (no install requests either). */
+  readOnly?: boolean;
   /** The vendor sandbox this launch turns on; recorded for the policy engine. */
   sandbox: (paths: { worktree: string; tempDir: string }) => SessionLaunch['sandbox'];
 }
@@ -111,6 +113,7 @@ export async function launchAgent<A extends AgentAdapter>(
     worktree,
     tempDir,
     trust: spec.trust ?? 'own',
+    ...(spec.readOnly ? { readOnly: true } : {}),
     sandbox: spec.sandbox({ worktree, tempDir }),
   });
   cleanups.push(() => daemon.policy.endSession(policySession));
@@ -127,17 +130,22 @@ export async function launchAgent<A extends AgentAdapter>(
     daemon.board.join(identity, {
       engine: spec.engine,
       chain: () => chain,
-      install: (args, causalChain) =>
-        void daemon.installs.request({
-          ...(args.name !== undefined ? { name: args.name } : {}),
-          ...(args.version !== undefined ? { version: args.version } : {}),
-          session: policySession,
-          roomId: spec.roomId,
-          agent: spec.agent,
-          engine: spec.engine,
-          worktree,
-          causalChain,
-        }),
+      // Chat mode offers no installs: request_install answers that it is not available.
+      ...(spec.readOnly
+        ? {}
+        : {
+            install: (args: { name?: string; version?: string }, causalChain: string[]) =>
+              void daemon.installs.request({
+                ...(args.name !== undefined ? { name: args.name } : {}),
+                ...(args.version !== undefined ? { version: args.version } : {}),
+                session: policySession,
+                roomId: spec.roomId,
+                agent: spec.agent,
+                engine: spec.engine,
+                worktree,
+                causalChain,
+              }),
+          }),
     }),
   );
   const secretFile = (name: string, content: string) => {

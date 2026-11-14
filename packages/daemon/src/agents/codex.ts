@@ -37,6 +37,8 @@ export interface CodexAgentOptions {
   model?: string;
   boardRole?: 'planner' | 'worker';
   trust?: Trust;
+  /** Chat mode: read-only (launch.ts). */
+  readOnly?: boolean;
   /** The daemon's instructions for the agent (codex developerInstructions). */
   instructions?: string;
   /** Tests: a stand-in codex. */
@@ -104,6 +106,7 @@ export async function startCodexAgent(daemon: Daemon, options: CodexAgentOptions
       worktree: options.worktree,
       ...(options.trust ? { trust: options.trust } : {}),
       ...(options.boardRole ? { boardRole: options.boardRole } : {}),
+      ...(options.readOnly ? { readOnly: true } : {}),
       // Codex's own sandbox, exactly as the adapter checks it on thread/start.
       sandbox: ({ worktree, tempDir }) => ({ kind: 'codex-workspace-write', writableRoots: [worktree, tempDir], networkAccess: false }),
     },

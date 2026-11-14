@@ -23,6 +23,8 @@ import { startDaemon, type Daemon, type DaemonOptions } from '../daemon.js';
 import { buildKind } from '../features.js';
 import { agentStatus } from './agents.js';
 import { DaemonApi } from './api.js';
+import { ChatService, type ChatServiceOptions } from '../chat/chat-service.js';
+import { chatReadiness, type Readiness } from '../chat/start.js';
 import { createUiNotifier, createUiPrompt } from './ui-prompt.js';
 
 export type HostInbound = { type: 'request'; request: unknown } | { type: 'shutdown' };
@@ -42,6 +44,10 @@ export interface HostOptions {
   daemon?: Partial<DaemonOptions>;
   /** Tests: the agent status check. */
   agentStatus?: () => Promise<AgentStatus[]>;
+  /** Tests: chat mode with stand-in agents; false turns chat mode off. */
+  chat?: ChatServiceOptions | false;
+  /** Tests: the readiness check. */
+  readiness?: (vendor: AgentStatus['vendor']) => Promise<Readiness>;
 }
 
 /** The daemon's own package version. */
@@ -53,6 +59,7 @@ export function daemonVersion(): string {
 export interface Host {
   daemon: Daemon;
   api: DaemonApi;
+  chat?: ChatService;
   /** Resolves after the ordered stop. */
   stopped: Promise<void>;
 }
@@ -67,7 +74,10 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
     throw err;
   }
   const build = buildKind();
+  const chat = options.chat === false ? undefined : new ChatService(daemon, options.chat ?? {});
   const api = new DaemonApi(daemon, {
+    ...(chat ? { chat } : {}),
+    readiness: options.readiness ?? ((vendor) => chatReadiness(daemon, vendor)),
     version: daemonVersion(),
     build,
     // M1 turns this on when the proxy enforces every agent's network.
@@ -87,13 +97,18 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
       void api.handle((m as { request: unknown }).request).then((response) => port.post({ type: 'response', response }));
     } else if (m.type === 'shutdown' && !stopping) {
       stopping = true;
-      api.close();
-      void daemon.stop().then(() => {
+      // Chat agents and their checkouts first, while the event log is open; then the ordered stop.
+      void (chat?.stop() ?? Promise.resolve())
+        .then(() => {
+          api.close();
+          return daemon.stop();
+        })
+        .then(() => {
         port.post({ type: 'stopped' });
         resolveStopped();
       });
     }
   });
   port.post({ type: 'ready', status: { version: daemonVersion(), build, egressEnforced: false } });
-  return { daemon, api, stopped };
+  return { daemon, api, ...(chat ? { chat } : {}), stopped };
 }

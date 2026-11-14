@@ -41,6 +41,10 @@ export const ApiRequest = z.discriminatedUnion('method', [
   req('budgets', { roomId: Uuid }),
   /** Which vendor CLIs are installed and at which version (onboarding grows this in M4). */
   req('agents.status', {}),
+  /** The room's agents and whether each can start now (installed, signed in or has a key). */
+  req('room.agents', { roomId: Uuid }),
+  /** Chat agents' current state (working, idle...), for one room or all. */
+  req('chat.activity', { roomId: Uuid.optional() }),
 ]);
 export type ApiRequest = z.infer<typeof ApiRequest>;
 export type ApiMethod = ApiRequest['method'];
@@ -100,6 +104,28 @@ export interface AgentStatus {
   problem?: string;
 }
 
+export interface RoomAgent {
+  agent: string;
+  vendor: z.infer<typeof AgentVendor>;
+  readiness: 'ready' | 'needs_login' | 'not_installed' | 'unavailable';
+  problem?: string;
+}
+
+/** A chat agent's state. `failed`: it could not start (see `error`). */
+export const ChatState = z.enum(['starting', 'working', 'idle', 'stopped', 'failed']);
+export type ChatState = z.infer<typeof ChatState>;
+
+/** One chat agent now. `draft` is the reply so far (agent-written, scrubbed, untrusted). */
+export const ChatActivity = z.strictObject({
+  roomId: Uuid,
+  agent: AgentId,
+  vendor: AgentVendor,
+  state: ChatState,
+  draft: z.string().max(8_192).optional(),
+  error: z.string().max(1_000).optional(),
+});
+export type ChatActivity = z.infer<typeof ChatActivity>;
+
 // ─── Stream ─────────────────────────────────────────────────────────────────
 
 /** An approval card as the UI shows it. Agent-written fields are untrusted. */
@@ -125,6 +151,7 @@ export const ApiStream = z.discriminatedUnion('stream', [
   /** Every event the daemon commits, after the commit. */
   z.strictObject({ v: V, stream: z.literal('event'), event: StoredEvent }),
   z.strictObject({ v: V, stream: z.literal('card'), card: ApprovalCardWire }),
+  z.strictObject({ v: V, stream: z.literal('activity'), activity: ChatActivity }),
   z.strictObject({ v: V, stream: z.literal('notice'), notice: z.strictObject({ roomId: Uuid, agent: z.string().max(64), title: z.string().max(200), body: z.string().max(8_000) }) }),
 ]);
 export type ApiStream = z.infer<typeof ApiStream>;
