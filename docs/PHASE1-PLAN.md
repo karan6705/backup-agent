@@ -247,6 +247,7 @@ M1 tests add:
 - Events serialize canonically (they already do for hashing); the relay can ship them end-to-end encrypted.
 - No Mac-only assumptions in the daemon API or protocol. Mac-only code stays in sandbox and packaging modules behind interfaces (`seatbeltAvailable`, the proxy enforcement choice).
 - Remote flags read through one module (`flags/remote.ts`) that the cloud API can later serve.
+- **Remote @mentions must not drive the owner's agents.** In chat, an agent's @mention (or board message) starts another agent's turn (`daemon/src/chat/chat-service.ts`). In a shared room, a mention that comes from a remote user's agent, or from anything with a remote origin in its causal chain, must not start the owner's agents' turns unless the owner approves it on a card, or a separate per-connection limit allows it (its own turn and cost budget per friend connection, apart from the owner's per-message limits). The check uses `origin` and `taint`, never the text. Add a test that a remote agent's mention starts nothing without approval.
 
 ## Verification, per milestone
 
