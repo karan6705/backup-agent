@@ -43,6 +43,21 @@ describe('data from every version', () => {
   });
 });
 
+describe('tasks', () => {
+  it('shows each task\'s state, why it stopped, Retry, and the saved patch with its warning and Delete now', async () => {
+    const { errors } = await renderEveryScreen(VERSIONS.m7!.rec);
+    expect(errors).toEqual([]);
+    // The harness ends on the plan tab of the last room.
+    const states = screen.getAllByTestId('task-state');
+    expect(states.map((s) => s.getAttribute('data-status'))).toEqual(['stopped', 'stopped']);
+    expect(states[0]!.textContent).toContain('Stopped by you.');
+    expect(screen.getAllByTestId('task-retry')).toHaveLength(2);
+    expect(screen.getByTestId('saved-work').textContent).toContain('Delete now');
+    expect(screen.getByTestId('patch-secret-warning').textContent).toContain('looks like a secret');
+    expect(screen.queryByTestId('plan-run')).toBeNull();
+  });
+});
+
 describe('build stamps', () => {
   it('a service from another build shows "Rebuild needed" instead of the rooms', async () => {
     const rec = { ...VERSIONS.m6!.rec, status: { version: '0.0.0', build: 'development', egressEnforced: false, stamp: 'abc123+1234' } };

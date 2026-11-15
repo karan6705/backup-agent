@@ -102,3 +102,38 @@ export const startChatAgent: ChatStarter = async (daemon, l) => {
       throw new Error('OpenCode chat needs a provider setting, which comes with onboarding');
   }
 };
+
+/** A task agent: writes allowed inside its task's write leases, board messages delivered at turn boundaries. */
+export interface WorkLaunch extends ChatLaunch {
+  taskId: string;
+}
+
+export type WorkStarter = (daemon: Daemon, launch: WorkLaunch) => Promise<LaunchedAgent<AgentAdapter>>;
+
+/**
+ * The real task starter (the dispatcher's). Each vendor in its working mode
+ * that still asks: Claude in `default` (our PreToolUse hook decides every
+ * call), Codex with write entries only for the task's leases (granted before
+ * this runs), ACP agents in their default mode. Never a bypass mode.
+ */
+export const startWorkAgent: WorkStarter = async (daemon, l) => {
+  const disabled = disabledReason(l.vendor);
+  if (disabled) throw new Error(`${l.agent}: ${disabled}`);
+  const base = { roomId: l.roomId, agent: l.agent, taskId: l.taskId, worktree: l.worktree, instructions: l.instructions, boardRole: 'worker' as const };
+  switch (l.vendor) {
+    case 'claude':
+      return startClaudeAgent(daemon, { ...base, mode: 'manual' });
+    case 'codex': {
+      const signedIn = await codexSignedIn(daemon);
+      if (!signedIn && !hasKey(daemon, 'openai')) throw new Error('Codex needs a ChatGPT sign-in or an OpenAI key');
+      return startCodexAgent(daemon, { ...base, auth: signedIn ? 'subscription' : 'apiKey' });
+    }
+    case 'agy':
+    case 'gemini':
+      return startAcpAgent(daemon, { ...base, vendor: l.vendor, auth: 'apiKey' });
+    case 'grok':
+      return startAcpAgent(daemon, { ...base, vendor: 'grok', auth: hasKey(daemon, 'xai') ? 'apiKey' : 'subscription' });
+    case 'opencode':
+      throw new Error('OpenCode needs a provider setting, which comes with onboarding');
+  }
+};

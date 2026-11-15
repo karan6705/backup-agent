@@ -154,6 +154,7 @@ M1 tests add:
 - **Budgets:** stop or ask when a room or agent passes a cost or turn cap.
 - Tests: dispatch order with dependencies, renewal limits, restart on lease change (stand-in Codex), missed-message delivery, sparse checkout content, budget stop.
 - Live check: a two-task plan with a dependency (Codex writes the function, agy writes the test from the merged code, no hint in the prompt).
+- **Done (2026-11-15).** `coordinator/dispatcher.ts`, `task-view.ts`, `patches.ts`; `LeaseManager.renew`; `WorktreeManager.ensureIntegration`, `commitWork`, `workPatch`; the plan board shows task states, Start, Retry and saved patches. Cleanup of a failed or stopped task as approved by the owner (patches 0600 in 0700 folders, 7 days, Delete now, secret warning). Changes from the plan: the integration branch is made at HEAD's commit with `git branch` (never a checkout); agy is disabled, so the sparse checkout and the agy live check wait (TODO); Codex restart on a mid-task lease change is in TODO. Live check on the owner's rooms-playground with plan v1 (Codex to the end, then a run stopped partway).
 
 ### M8. Integrator and merge queue (7 to 10 days)
 - `packages/daemon/src/coordinator/integrator.ts`: one room integration branch, merging one task at a time:

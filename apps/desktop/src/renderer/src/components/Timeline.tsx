@@ -1,5 +1,5 @@
 import type { ApprovalCardWire, ChatActivity, StoredEvent } from '@agent-rooms/protocol';
-import { Check, CircleAlert, ClipboardList, FolderGit2, Info, Lock, OctagonX, Route, X } from 'lucide-react';
+import { Check, CircleAlert, ClipboardList, FolderGit2, GitBranch, Info, Lock, OctagonX, Play, Route, X } from 'lucide-react';
 import { useRoomTab } from '../lib/room-tab';
 import type { ReactNode } from 'react';
 import { cn } from '../lib/utils';
@@ -61,9 +61,15 @@ export function toItems(events: TimelineEvent[], cards: Record<string, ApprovalC
         else items.push({ kind: 'bubble', key: e.id, from: p.from, to: p.to, body: p.body, ts: e.ts, board: p.kind === 'board' });
         break;
       }
-      case 'repo':
-        chip(e, 'muted', `Room ${e.payload.action === 'pinned' ? 'created on' : 'repinned to'} ${safeLine(e.payload.repo.split('/').filter(Boolean).at(-1) ?? e.payload.repo, 80)}`, <FolderGit2 />);
+      case 'repo': {
+        const p = e.payload;
+        const repo = safeLine(p.repo.split('/').filter(Boolean).at(-1) ?? p.repo, 80);
+        if (p.action === 'pinned') chip(e, 'muted', `Room created on ${repo}`, <FolderGit2 />);
+        else if (p.action === 'repinned') chip(e, 'muted', `Room repinned to ${repo}`, <FolderGit2 />);
+        else if (p.action === 'settings_changed') chip(e, 'muted', 'Room settings changed', <FolderGit2 />);
+        else if (p.action === 'integration_created') chip(e, 'muted', `Made the room's integration branch in ${repo}. Your own branches are not touched.`, <GitBranch />);
         break;
+      }
       case 'tool_request':
         requests.set(e.payload.request_id, e);
         break;
@@ -125,9 +131,17 @@ export function toItems(events: TimelineEvent[], cards: Record<string, ApprovalC
         chip(e, p.action === 'approved' ? 'success' : p.action === 'rejected' ? 'danger' : 'muted', <PlanChip text={text} />, <ClipboardList />);
         break;
       }
-      case 'task':
-        chip(e, 'muted', `Task ${safeLine(e.payload.action.replace(/_/g, ' '), 40)}${e.payload.agent ? ` by ${safeLine(e.payload.agent, 32)}` : ''}`);
+      case 'task': {
+        const p = e.payload;
+        const who = p.agent ? safeLine(p.agent, 32) : 'the agent';
+        if (p.action === 'started') chip(e, 'muted', `${who} started a task in its own worktree`, <Play />);
+        else if (p.action === 'done_reported') chip(e, 'success', `${who} reported its task done`, <Check />);
+        else if (p.action === 'done') chip(e, 'success', 'A task was merged', <Check />);
+        else if (p.action === 'failed') chip(e, 'danger', `A task failed: ${safeLine(p.note ?? 'no reason given', 200)}`, <X />);
+        else if (p.action === 'cancelled') chip(e, 'warning', `A task stopped: ${safeLine(p.note ?? 'stopped', 200)}`, <OctagonX />);
+        // created, claimed and the agents' requests: the plan board shows these.
         break;
+      }
       case 'lease':
         if (e.payload.action === 'granted' || e.payload.action === 'denied') {
           chip(e, e.payload.action === 'granted' ? 'muted' : 'warning', `${safeLine(e.payload.agent, 32)} ${e.payload.action === 'granted' ? 'may now' : 'may not'} ${e.payload.mode} ${e.payload.globs.map((g) => safeLine(g, 60)).join(', ')}`);

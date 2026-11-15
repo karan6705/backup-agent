@@ -138,6 +138,8 @@ async function start(scripts: Record<string, Script>, opts: { room?: object; dat
       agentStatus: async () => [],
       chat: { start: starter(scripts, made, opts.fail), draftEveryMs: 1, ...(opts.idleMs ? { idleMs: opts.idleMs } : {}) },
       readiness: async (vendor) => (vendor === 'codex' ? { state: 'needs_login', problem: 'Codex needs a ChatGPT sign-in or an OpenAI key.' } : { state: 'ready' }),
+      // Approved plans' tasks have their own tests (dispatcher.test.ts).
+      dispatcher: false,
     },
   );
   hosts.push(host);

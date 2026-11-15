@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { globError } from './globs.js';
 import { AGENT_ID_RE, UUID_RE } from './ids.js';
-import { findUnsafePathChar, isDaemonBranchName } from './validators.js';
+import { findUnsafePathChar, isDaemonBranchName, isIntegrationBranchName } from './validators.js';
 
 export const AgentId = z.string().regex(AGENT_ID_RE, 'agent id must match ^[a-z][a-z0-9-]{0,31}$');
 export const Uuid = z.string().regex(UUID_RE, 'must be a lower-case UUID');
@@ -186,8 +186,14 @@ export const ChatSettings = z.strictObject({
   profiles: z.record(AgentId, z.string().max(300)).optional(),
   /** Agent turns one owner message may cause, routing and summaries included. */
   maxTurns: z.number().int().min(1).max(20).optional(),
-  /** Stop starting turns once the room's reported cost reaches this (USD). */
+  /** Stop starting turns, and stop every task, once the room's reported cost (chat and tasks) reaches this (USD). */
   costCapUsd: z.number().min(0).max(1_000).optional(),
+  /** Turns one task's agent may take before the task is stopped. */
+  taskMaxTurns: z.number().int().min(1).max(500).optional(),
+  /** Reported cost one task may reach before it is stopped (USD). */
+  taskCostCapUsd: z.number().min(0).max(1_000).optional(),
+  /** Turns all of a room's tasks together may take. */
+  roomTaskMaxTurns: z.number().int().min(1).max(5_000).optional(),
 });
 export type ChatSettings = z.infer<typeof ChatSettings>;
 
@@ -213,7 +219,7 @@ export const RoomSettings = z.strictObject({
 export const RepoPayload = z
   .strictObject({
     /** `settings_changed`: the owner changed the room's settings; the pin itself (repo, fingerprint, config) is copied unchanged. */
-    action: z.enum(['pinned', 'repinned', 'settings_changed']),
+    action: z.enum(['pinned', 'repinned', 'settings_changed', 'integration_created']),
     repo: LocalPath,
     /** sha256 of the raw local config listing, included files expanded. */
     fingerprint: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest'),
@@ -221,9 +227,15 @@ export const RepoPayload = z
     config: Body,
     /** On the first pin of a room created by the app: the room's settings. */
     room: RoomSettings.optional(),
+    /** integration_created: the room's integration branch and the commit it starts from (never the owner's own branch). */
+    branch: z.string().refine(isIntegrationBranchName, 'branch must be room/<room>/integration').optional(),
+    base_commit: CommitSha.optional(),
   })
   .refine((r) => !r.room || r.room.agents.some((a) => a.agent === r.room!.planner), { message: 'the planner must be one of the room agents' })
-  .refine((r) => r.action !== 'settings_changed' || r.room !== undefined, { message: 'a settings change carries the settings' });
+  .refine((r) => r.action !== 'settings_changed' || r.room !== undefined, { message: 'a settings change carries the settings' })
+  .refine((r) => (r.action === 'integration_created') === (r.branch !== undefined && r.base_commit !== undefined), {
+    message: 'only integration_created carries a branch and a base commit, and it carries both',
+  });
 
 // ─── tool_request / decision / approval ─────────────────────────────────────
 
@@ -329,6 +341,8 @@ export const AgentPayload = z
   action: z.enum(['started', 'stopped', 'turn_completed', 'error', 'inbox_read', 'install_completed', 'install_failed', 'out_of_lease_change']),
   agent: AgentId,
   engine: z.enum(['claude', 'codex', 'acp']),
+  /** The task the session works on (absent for chat sessions). */
+  task_id: Uuid.optional(),
   /** The vendor's session or thread id. The transcript stays in the vendor's own store. */
   vendor_session_ref: z.string().max(256).optional(),
   usage: z

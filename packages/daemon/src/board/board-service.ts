@@ -234,7 +234,9 @@ export class BoardService {
   private postMessage(m: Member, args: BoardArgs<'post_message'>) {
     const { roomId, agent } = m.identity;
     if (args.to === agent) throw new BoardError('you cannot message yourself');
-    if (args.to !== 'all' && args.to !== 'owner' && !this.members.has(key(roomId, args.to))) {
+    // Any agent of the room, running or not: one that is not running gets it when it starts (the dispatcher delivers missed messages).
+    const inRoom = this.deps.store.rooms().find((r) => r.roomId === roomId)?.settings?.agents.some((a) => a.agent === args.to) ?? false;
+    if (args.to !== 'all' && args.to !== 'owner' && !this.members.has(key(roomId, args.to)) && !inRoom) {
       throw new BoardError(`no agent called ${args.to} is in this room`);
     }
     const now = this.now().getTime();
@@ -259,9 +261,12 @@ export class BoardService {
         ? []
         : args.to === 'all'
           ? [...this.members.values()].filter((x) => x.identity.roomId === roomId && x.identity.agent !== agent).map((x) => x.identity.agent)
-          : [args.to];
+          : this.members.has(key(roomId, args.to))
+            ? [args.to]
+            : [];
     for (const to of recipients) this.deliver(roomId, to, [event]);
-    return { message_id: event.id, delivered_to: recipients, secrets_removed: redactions.length };
+    const later = args.to !== 'all' && args.to !== 'owner' && recipients.length === 0;
+    return { message_id: event.id, delivered_to: recipients, ...(later ? { note: `${args.to} is not running now; it gets this message when it starts.` } : {}), secrets_removed: redactions.length };
   }
 
   private deliver(roomId: string, to: string, events: StoredEvent[]): void {

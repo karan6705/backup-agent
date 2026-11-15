@@ -28,14 +28,6 @@ that will fail or must be un-skipped when it is done.
   is written against the real merge step and passes.
 - **Added:** 2026-11-06, after step 5.
 
-## Lease renewal
-
-- **What:** agents may ask through the Team Board; only the coordinator grants
-  a renewal, and it never takes a lease past 4 hours from its first grant.
-- **Done when:** the dispatcher step adds `LeaseManager.renew` with tests for
-  both limits.
-- **Added:** 2026-11-06.
-
 ## Keychain
 
 - **What:** API keys in the OS keychain, passed only as env vars to the one
@@ -80,10 +72,10 @@ that will fail or must be un-skipped when it is done.
 
 ## Team Board: open items (step 7)
 
-- **Verification after report_done:** the task moves to `verifying` and the
-  board calls its done listeners, but nothing listens yet. The integrator
-  (merge queue with acceptance checks) is what marks a task `done` or
-  `failed`.
+- **Verification after report_done:** the dispatcher (M7) listens: it commits
+  the work on the task branch and ends the session; the task stays
+  `verifying`. The integrator (M8, merge queue with acceptance checks) is
+  what marks it `done` or `failed`.
 - **ask_human answers:** the question reaches the owner as a message; there is
   no CLI command yet for the owner to answer it.
 - **Board token binding uses the connection, not the peer pid.** Node has no
@@ -94,8 +86,29 @@ that will fail or must be un-skipped when it is done.
   refused, revokes the session and alarms the owner. A small N-API addon
   with prebuilds could add a pid check later.
 - **Delivery to an agent that is not running** is not queued; it is only in
-  read_inbox. The dispatcher should deliver missed messages when it starts the
-  agent.
+  read_inbox. Closed for tasks (M7): the dispatcher delivers missed messages
+  when it starts a task's agent.
+
+## Dispatcher (M7): open items
+
+- **Pause and resume tasks (after the beta).** Stop ends tasks (owner's
+  decision, 2026-11-15): running ones are stopped and cleaned up, their work
+  saved as a patch; waiting ones are cancelled; Retry starts one again from a
+  fresh worktree. Pause would keep the worktree and the agent's thread so the
+  task can continue where it stopped.
+- **Codex: a lease granted mid-task.** Codex's write entries are fixed when
+  its session starts (the task's planned files). A lease it gets later from
+  request_lease is recorded, but codex's own sandbox still refuses those
+  writes. Fix: restart the session with the new entries and resume its
+  thread (`thread/resume`, same CODEX_HOME; M0 spike says it works).
+- **agy and `.agents/` (sparse checkout):** postponed while agy is disabled
+  (see the agy item below); it comes with re-enabling agy.
+- **The integration branch outlives the room.** `room/<room>/integration`
+  stays in the owner's repository (it is the room's, and holds only approved
+  merges once M8 lands). Room deletion should offer to remove it.
+- **Patch scanning uses the named secret patterns only** (no entropy pass: a
+  binary patch and git ids always trip it), so a random-looking token with no
+  known prefix is not flagged.
 
 ## Codex adapter: open items (codex 0.165.0)
 

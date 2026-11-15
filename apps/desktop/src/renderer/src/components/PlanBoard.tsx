@@ -1,6 +1,6 @@
-import type { PlanWire } from '@agent-rooms/protocol';
+import type { PatchWire, PlanWire, TaskWire } from '@agent-rooms/protocol';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, ClipboardList, FileCode2, Sparkles, TriangleAlert, X } from 'lucide-react';
+import { CircleCheck, ClipboardList, FileCode2, FileDiff, Play, RotateCcw, Sparkles, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, onStream } from '../api';
 import { cn } from '../lib/utils';
@@ -76,7 +76,107 @@ export function checkText(c: Task['acceptance_checks'][number]): string {
   }
 }
 
-function TaskCard({ task, titles, vendors, problem }: { task: Task; titles: Map<string, string>; vendors: Record<string, string>; problem?: string }) {
+const TASK_STATE: Record<TaskWire['status'], { label: string; variant: 'secondary' | 'warning' | 'success' | 'destructive' | 'default' }> = {
+  planned: { label: 'Waiting to start', variant: 'secondary' },
+  working: { label: 'Working', variant: 'default' },
+  verifying: { label: 'Done, waiting for merge', variant: 'success' },
+  done: { label: 'Merged', variant: 'success' },
+  failed: { label: 'Failed', variant: 'destructive' },
+  stopped: { label: 'Stopped', variant: 'warning' },
+};
+
+/** Where a task stands, for its card: state, why it failed or stopped, its turns and cost, and Retry. */
+function TaskState({ roomId, state, waiting }: { roomId: string; state: TaskWire; waiting: string[] }) {
+  const client = useQueryClient();
+  const [error, setError] = useState<string>();
+  const s = TASK_STATE[state.status];
+  const label = state.status === 'planned' && waiting.length > 0 ? 'Waiting for its dependencies to merge' : s.label;
+  const retry = async () => {
+    setError(undefined);
+    try {
+      await api.taskRetry(roomId, state.taskId);
+      await client.invalidateQueries({ queryKey: ['tasks', roomId] });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  return (
+    <div data-testid="task-state" data-status={state.status} className="space-y-1.5 rounded-md bg-muted/60 px-2 py-1.5 text-[12px]">
+      <div className="flex items-center gap-2">
+        <Badge variant={s.variant}>{label}</Badge>
+        {state.turns > 0 && (
+          <span className="text-subtle-foreground">
+            {state.turns} {state.turns === 1 ? 'turn' : 'turns'}
+            {state.costUsd > 0 ? ` · $${state.costUsd.toFixed(2)}` : ''}
+          </span>
+        )}
+        {(state.status === 'failed' || state.status === 'stopped') && (
+          <Button data-testid="task-retry" size="sm" variant="outline" className="ml-auto h-6 px-2 text-[12px]" onClick={() => void retry()}>
+            <RotateCcw />
+            Retry
+          </Button>
+        )}
+      </div>
+      {state.note && <p className="text-muted-foreground">{safeLine(state.note, 300)}</p>}
+      {state.summary && (
+        <p className="text-muted-foreground">
+          <Untrusted text={state.summary} from={state.owner} line max={300} />
+        </p>
+      )}
+      {error && <p className="text-destructive">{safeLine(error, 300)}</p>}
+    </div>
+  );
+}
+
+/** Unfinished work saved from failed or stopped tasks: readable only by the owner, kept 7 days, deletable now. */
+function SavedWork({ roomId, patches }: { roomId: string; patches: PatchWire[] }) {
+  const client = useQueryClient();
+  const [error, setError] = useState<string>();
+  if (patches.length === 0) return null;
+  const remove = async (taskId: string) => {
+    setError(undefined);
+    try {
+      await api.patchDelete(roomId, taskId);
+      await client.invalidateQueries({ queryKey: ['patches', roomId] });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  return (
+    <section data-testid="saved-work" className="mt-6 max-w-3xl">
+      <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Unfinished work saved as patches</h4>
+      <ul className="space-y-2">
+        {patches.map((p) => (
+          <li key={p.taskId} data-testid={`patch-${p.taskId}`} className="rounded-md border border-border px-3 py-2 text-[12px]">
+            <div className="flex items-center gap-2">
+              <FileDiff className="size-4 shrink-0 text-subtle-foreground" />
+              <span className="min-w-0 flex-1 truncate">
+                <span className="font-medium">{safeLine(p.agent, 32)}</span> on <Untrusted text={p.title} line max={120} /> · {p.files} {p.files === 1 ? 'file' : 'files'}
+              </span>
+              <Button data-testid={`patch-delete-${p.taskId}`} size="sm" variant="outline" className="h-6 px-2 text-[12px]" onClick={() => void remove(p.taskId)}>
+                <Trash2 />
+                Delete now
+              </Button>
+            </div>
+            {p.secretWarning && (
+              <p data-testid="patch-secret-warning" className="mt-1.5 flex items-start gap-1.5 rounded-md bg-warning-soft px-2 py-1 text-warning-foreground">
+                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                Something in this patch looks like a secret. It is not shown here; check the patch before you share it.
+              </p>
+            )}
+            <p className="mt-1 text-subtle-foreground">
+              Readable only by you. Deleted on {new Date(p.expiresAt).toLocaleDateString([], { dateStyle: 'medium' })}.{' '}
+              <span className="select-all font-mono text-[11px]">{safeLine(p.path, 300)}</span>
+            </p>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="mt-1 text-[12px] text-destructive">{safeLine(error, 300)}</p>}
+    </section>
+  );
+}
+
+function TaskCard({ task, titles, vendors, problem, state }: { task: Task; titles: Map<string, string>; vendors: Record<string, string>; problem?: string; state?: { roomId: string; task: TaskWire; waiting: string[] } }) {
   return (
     <Card data-testid="plan-task" className="space-y-2.5 p-3 text-[13px]">
       <div className="flex items-start gap-2">
@@ -88,7 +188,8 @@ function TaskCard({ task, titles, vendors, problem }: { task: Task; titles: Map<
           <div className="text-[12px] text-muted-foreground">{safeLine(task.owner_agent, 32)}</div>
         </div>
       </div>
-      {problem && (
+      {state && <TaskState roomId={state.roomId} state={state.task} waiting={state.waiting} />}
+      {problem && (!state || state.task.status === 'planned') && (
         <p data-testid="plan-task-problem" className="flex items-start gap-1.5 rounded-md bg-warning-soft px-2 py-1 text-[12px] text-warning-foreground">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
           {safeLine(problem, 200)}
@@ -190,6 +291,8 @@ export function PlanBoard({ roomId, vendors, onStartPlanning }: { roomId: string
     queryFn: () => api.plans(roomId),
   });
   const agents = useQuery({ queryKey: ['room-agents', roomId], queryFn: () => api.roomAgents(roomId) });
+  const tasks = useQuery({ queryKey: ['tasks', roomId], queryFn: () => api.tasks(roomId) });
+  const patches = useQuery({ queryKey: ['patches', roomId], queryFn: () => api.patches(roomId) });
   // Task owners that cannot start: installed, signed in, or keyed (shown on their task cards).
   const notReady = new Map(
     (agents.data ?? [])
@@ -203,7 +306,11 @@ export function PlanBoard({ roomId, vendors, onStartPlanning }: { roomId: string
   useEffect(
     () =>
       onStream((m) => {
-        if (m.stream === 'event' && m.event.room_id === roomId && m.event.type === 'plan') void client.invalidateQueries({ queryKey: ['plans', roomId] });
+        if (m.stream !== 'event' || m.event.room_id !== roomId) return;
+        if (m.event.type === 'plan') void client.invalidateQueries({ queryKey: ['plans', roomId] });
+        // Task changes, turns, and the coordinator's notes (a saved patch is announced with one).
+        if (m.event.type === 'plan' || m.event.type === 'task' || m.event.type === 'agent') void client.invalidateQueries({ queryKey: ['tasks', roomId] });
+        if (m.event.type === 'message' && m.event.payload.from === 'coordinator') void client.invalidateQueries({ queryKey: ['patches', roomId] });
       }),
     [client, roomId],
   );
@@ -225,6 +332,21 @@ export function PlanBoard({ roomId, vendors, onStartPlanning }: { roomId: string
     );
   }
   const titles = new Map(plan.tasks.map((t) => [t.id, t.title]));
+  const states = new Map((tasks.data ?? []).filter((t) => t.planId === plan.planId).map((t) => [t.taskId, t]));
+  const started = [...states.values()].some((t) => t.dispatched);
+  const waitingFor = (t: TaskWire) => t.dependsOn.filter((id) => states.get(id)?.status !== 'done');
+  const run = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.planRun(roomId, plan.planId);
+      await client.invalidateQueries({ queryKey: ['tasks', roomId] });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const status = STATUS[plan.status];
   const decide = async (approve: boolean) => {
     setBusy(true);
@@ -269,12 +391,19 @@ export function PlanBoard({ roomId, vendors, onStartPlanning }: { roomId: string
               </div>
               {step.map((t) => (
                 <ItemBoundary key={t.id}>
-                  <TaskCard task={t} titles={titles} vendors={vendors} {...(notReady.has(t.owner_agent) ? { problem: notReady.get(t.owner_agent)! } : {})} />
+                  <TaskCard
+                    task={t}
+                    titles={titles}
+                    vendors={vendors}
+                    {...(notReady.has(t.owner_agent) ? { problem: notReady.get(t.owner_agent)! } : {})}
+                    {...(states.get(t.id)?.dispatched ? { state: { roomId, task: states.get(t.id)!, waiting: waitingFor(states.get(t.id)!) } } : {})}
+                  />
                 </ItemBoundary>
               ))}
             </div>
           ))}
         </div>
+        <SavedWork roomId={roomId} patches={patches.data ?? []} />
         {list.length > 1 && (
           <p className="mt-4 text-[12px] text-subtle-foreground">
             Earlier:{' '}
@@ -324,8 +453,19 @@ export function PlanBoard({ roomId, vendors, onStartPlanning }: { roomId: string
         </footer>
       )}
       {plan.status === 'approved' && (
-        <footer data-testid="plan-approved-note" className="border-t border-border bg-success-soft px-6 py-2.5 text-[12px] text-success">
-          Approved. The agents start on these tasks when task dispatch arrives in the next update.
+        <footer data-testid="plan-approved-note" className="flex items-center gap-2 border-t border-border bg-success-soft px-6 py-2.5 text-[12px] text-success">
+          <span className="flex-1">
+            {started
+              ? 'Approved. Each task runs in its own worktree on its own files; your checkout is not touched. Stop in the chat stops every task.'
+              : 'Approved, but its tasks have not started yet.'}
+          </span>
+          {!started && (
+            <Button data-testid="plan-run" size="sm" disabled={busy} onClick={() => void run()}>
+              <Play />
+              Start the tasks
+            </Button>
+          )}
+          {error && <span className="text-destructive">{safeLine(error, 300)}</span>}
         </footer>
       )}
     </div>

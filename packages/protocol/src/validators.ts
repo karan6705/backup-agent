@@ -83,6 +83,18 @@ export function branchName(roomId: string, agentId: string, taskId: string): str
   return `room/${roomId}/${agentId}/${taskId}`;
 }
 
+const INTEGRATION_RE = new RegExp(`^room/(${UUID_RE.source.slice(1, -1)})/integration$`);
+
+/** A room's integration branch: `room/<roomUuid>/integration`. Task branches merge into it (M8), only with the owner's approval. */
+export function integrationBranchName(roomId: string): string {
+  if (!UUID_RE.test(roomId)) throw new Error('branch room id must be a lower-case UUID');
+  return `room/${roomId}/integration`;
+}
+
+export function isIntegrationBranchName(name: string): boolean {
+  return INTEGRATION_RE.test(name);
+}
+
 /**
  * True only for a name `branchName` could have produced. Every segment is
  * ASCII lower-case alphanumerics and hyphens and none starts with `-`, so the

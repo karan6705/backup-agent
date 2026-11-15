@@ -36,12 +36,16 @@ import type { ChatService } from '../chat/chat-service.js';
 import type { Readiness } from '../chat/start.js';
 import { profileOf } from '../chat/settings.js';
 import { decidePlan, roomPlans } from '../coordinator/plan.js';
+import type { Dispatcher } from '../coordinator/dispatcher.js';
+import { roomTasks } from '../coordinator/task-view.js';
 
 export interface DaemonApiOptions {
   version: string;
   build: StatusResult['build'];
   /** The staged build's stamp (see host.ts daemonStamp). */
   stamp?: string;
+  /** Runs approved plans (M7). Absent in tests that only check the API surface. */
+  dispatcher?: Dispatcher;
   /** Whether the egress proxy enforces agent network (false until M1). */
   egressEnforced: () => boolean;
   agentStatus: () => Promise<AgentStatus[]>;
@@ -95,7 +99,12 @@ export class DaemonApi {
     private readonly options: DaemonApiOptions,
   ) {
     this.offAppend = daemon.store.onAppend((event) => this.emit({ v: API_VERSION, stream: 'event', event }));
-    this.offActivity = options.chat?.onActivity((activity) => this.emit({ v: API_VERSION, stream: 'activity', activity })) ?? (() => undefined);
+    const offChat = options.chat?.onActivity((activity) => this.emit({ v: API_VERSION, stream: 'activity', activity })) ?? (() => undefined);
+    const offWork = options.dispatcher?.onActivity((activity) => this.emit({ v: API_VERSION, stream: 'activity', activity })) ?? (() => undefined);
+    this.offActivity = () => {
+      offChat();
+      offWork();
+    };
   }
 
   /** Stream messages to one listener. Returns an unsubscribe function. */
@@ -176,11 +185,37 @@ export class DaemonApi {
       case 'room.agents':
         return this.roomAgents(req.params.roomId);
       case 'chat.activity':
-        return this.options.chat?.activity(req.params.roomId) ?? [];
+        return [...(this.options.chat?.activity(req.params.roomId) ?? []), ...(this.options.dispatcher?.activity(req.params.roomId) ?? [])];
       case 'chat.stop':
-        if (!this.daemon.store.rooms().some((r) => r.roomId === req.params.roomId)) throw new ApiFailure('not_found', 'no such room');
-        await this.options.chat?.stopRoom(req.params.roomId);
+        this.needRoom(req.params.roomId);
+        // Stop ends chat turns and every task in the room (running ones stopped and cleaned up, waiting ones cancelled).
+        await Promise.all([this.options.chat?.stopRoom(req.params.roomId), this.options.dispatcher?.stopRoom(req.params.roomId)]);
         return { stopped: true };
+      case 'plan.run':
+        this.needRoom(req.params.roomId);
+        try {
+          return await this.dispatcherOrFail().runPlan(req.params.roomId, req.params.planId);
+        } catch (err) {
+          throw err instanceof ApiFailure ? err : new ApiFailure('refused', (err as Error).message);
+        }
+      case 'tasks':
+        this.needRoom(req.params.roomId);
+        return roomTasks(this.daemon.store, req.params.roomId);
+      case 'task.retry':
+        this.needRoom(req.params.roomId);
+        try {
+          await this.dispatcherOrFail().retry(req.params.roomId, req.params.taskId);
+        } catch (err) {
+          throw err instanceof ApiFailure ? err : new ApiFailure('refused', (err as Error).message);
+        }
+        return { retried: true };
+      case 'patches':
+        this.needRoom(req.params.roomId);
+        return this.options.dispatcher?.patches.list(req.params.roomId) ?? [];
+      case 'patch.delete':
+        this.needRoom(req.params.roomId);
+        if (!this.dispatcherOrFail().patches.delete(req.params.roomId, req.params.taskId)) throw new ApiFailure('not_found', 'no such patch');
+        return { deleted: true };
       case 'room.settings':
         return this.roomSettings(req.params);
       case 'plan.start':
@@ -191,6 +226,15 @@ export class DaemonApi {
       case 'plan.decide':
         return this.planDecide(req.params);
     }
+  }
+
+  private needRoom(roomId: string): void {
+    if (!this.daemon.store.rooms().some((r) => r.roomId === roomId)) throw new ApiFailure('not_found', 'no such room');
+  }
+
+  private dispatcherOrFail(): Dispatcher {
+    if (!this.options.dispatcher) throw new ApiFailure('refused', 'tasks need the dispatcher, which is off here');
+    return this.options.dispatcher;
   }
 
   private roomsList(): RoomSummary[] {
@@ -260,6 +304,12 @@ export class DaemonApi {
       decided = decidePlan(this.daemon.store, params.roomId, params.planId, params.approve, params.note);
     } catch (err) {
       throw new ApiFailure('refused', (err as Error).message);
+    }
+    if (params.approve && this.options.dispatcher) {
+      // Approval is the plan's one execution gate: its tasks start now. A failure to start is told in the room.
+      void this.options.dispatcher.runPlan(params.roomId, params.planId).catch((err: Error) =>
+        this.daemon.board.notifyAgent(params.roomId, 'owner', `The plan could not start: ${err.message}`.slice(0, 2_000)),
+      );
     }
     if (!params.approve && params.note?.trim() && this.options.chat) {
       this.options.chat.plan(params.roomId, '', { version: decided.plan.version, note: params.note.trim() });

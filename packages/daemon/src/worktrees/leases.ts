@@ -199,6 +199,34 @@ export class LeaseManager {
     });
   }
 
+  /**
+   * Renew a live lease, as the coordinator (agents cannot). The new expiry is
+   * `ttlMs` from now, but never more than MAX_LEASE_TTL_MS after the lease was
+   * first granted. Returns the new expiry, or undefined when the lease is not
+   * live or has already reached its maximum.
+   */
+  renew(roomId: string, leaseId: string, ttlMs = DEFAULT_LEASE_TTL_MS, causalChain: string[] = []): string | undefined {
+    if (!Number.isInteger(ttlMs) || ttlMs <= 0 || ttlMs > MAX_LEASE_TTL_MS) throw new RangeError(`lease ttl must be a whole number of ms from 1 to ${MAX_LEASE_TTL_MS}`);
+    return this.store.transaction(() => {
+      const row = this.store.read.leases(roomId).find((r) => r.leaseId === leaseId);
+      if (!row || !this.isLive(row)) return undefined;
+      const first = this.store.events(roomId).find((e) => e.type === 'lease' && e.payload.lease_id === leaseId && e.payload.action === 'granted');
+      if (!first) return undefined;
+      const limit = Date.parse(first.ts) + MAX_LEASE_TTL_MS;
+      const next = Math.min(this.now().getTime() + ttlMs, limit);
+      if (next <= Date.parse(row.expiresAt!)) return undefined;
+      const expiresAt = new Date(next).toISOString();
+      this.store.append({
+        room_id: roomId,
+        type: 'lease',
+        ...COORDINATOR,
+        causal_chain: [first.id, ...causalChain].slice(-64),
+        payload: { action: 'granted', ...payloadOf(row), expires_at: expiresAt },
+      });
+      return expiresAt;
+    });
+  }
+
   /** Release every granted lease of a task, as the coordinator. Returns how many. */
   releaseTask(roomId: string, taskId: string, causalChain: string[] = []): number {
     const held = this.store.read.leases(roomId).filter((r) => r.taskId === taskId && r.status === 'granted');

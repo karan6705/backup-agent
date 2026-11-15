@@ -19,7 +19,7 @@ import { TooltipProvider } from '../components/ui/tooltip';
 export interface Recording {
   status?: unknown;
   rooms: unknown[];
-  perRoom: Record<string, { events: unknown[]; plans: unknown[]; budgets: unknown[] }>;
+  perRoom: Record<string, { events: unknown[]; plans: unknown[]; budgets: unknown[]; tasks?: unknown[]; patches?: unknown[] }>;
   /** room.agents answers by room; a room not listed answers from its settings, each agent ready with a profile. */
   roomAgents?: Record<string, unknown[]>;
   agents?: unknown[];
@@ -46,6 +46,8 @@ export function recordedBridge(rec: Recording) {
     'chat.activity': () => rec.activity ?? [],
     plans: (p) => room(p)?.plans ?? [],
     budgets: (p) => room(p)?.budgets ?? [],
+    tasks: (p) => room(p)?.tasks ?? [],
+    patches: (p) => room(p)?.patches ?? [],
     'room.agents': (p) => {
       const listed = rec.roomAgents?.[roomId(p)];
       if (listed) return listed;
@@ -108,8 +110,10 @@ export async function renderEveryScreen(rec: Recording): Promise<{ errors: strin
       });
       const events = rec.perRoom[roomId]?.events.length ?? 0;
       if (tab === 'chat' && events > 0) {
-        // History loaded: the empty-room text is gone, or an error showed.
-        await waitFor(() => expect(screen.queryByTestId('room-empty') === null || screen.queryByTestId('render-error') !== null).toBe(true));
+        // History loaded: a timeline row (message or event line) shows, or an error did.
+        await waitFor(() =>
+          expect(screen.queryAllByTestId('message-group').length + screen.queryAllByTestId(/^event-/).length + screen.queryAllByTestId('item-error').length + (screen.queryByTestId('render-error') ? 1 : 0)).toBeGreaterThan(0),
+        );
       }
       await act(async () => new Promise((res) => setTimeout(res, 30)));
       if (!check(`room ${roomId} ${tab}`)) return { errors, itemErrors, messages };

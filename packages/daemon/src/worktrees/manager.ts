@@ -37,7 +37,9 @@ import {
   uuidv7,
   assertSafePath,
   branchName,
+  integrationBranchName,
   isDaemonBranchName,
+  isIntegrationBranchName,
   type StoredEvent,
 } from '@agent-rooms/protocol';
 import { COORDINATOR } from '../coordinator/actor.js';
@@ -58,7 +60,7 @@ export interface CreateWorktree {
   roomId: string;
   agent: string;
   taskId: string;
-  /** `HEAD` (the default), a commit id, or a daemon branch. */
+  /** `HEAD` (the default), a commit id, a daemon task branch, or the room's integration branch. */
   base?: string;
   causalChain?: string[];
 }
@@ -343,6 +345,70 @@ export class WorktreeManager {
     return wt;
   }
 
+  /**
+   * The room's integration branch, `room/<room>/integration`. Made once, with
+   * `git branch` at the commit HEAD points to then: the owner's checkout,
+   * current branch and uncommitted changes are never touched. Task worktrees
+   * start from it; only approved merges (M8) move it.
+   */
+  async ensureIntegration(roomId: string, causalChain: string[] = []): Promise<{ branch: string; baseCommit: string }> {
+    const branch = integrationBranchName(roomId);
+    const repo = this.rooms.get(roomId)?.repo;
+    if (!repo) throw new Error(`room ${roomId} is not open; call openRoom first`);
+    await this.checkConfig(roomId, repo);
+    const made = this.store.events(roomId).find((e) => e.type === 'repo' && e.payload.action === 'integration_created');
+    if (made?.type === 'repo') {
+      if (!(await this.branchExists(repo, branch))) throw new Error(`the room's integration branch ${branch} is missing from ${repo}; it was not removed by Agent Rooms`);
+      return { branch, baseCommit: made.payload.base_commit! };
+    }
+    if (await this.branchExists(repo, branch)) throw new Error(`${branch} already exists in ${repo}, but this room did not make it; the daemon only uses branches it creates`);
+    const checked = await gitOk(this.git, repo, ['check-ref-format', '--branch', branch]);
+    if (checked.trim() !== branch) throw new Error(`git normalised ${branch} to ${checked.trim()}`);
+    const baseCommit = await this.resolveBase(repo, 'HEAD');
+    // The name cannot start with '-' (isIntegrationBranchName), and the start point is a full commit id.
+    await gitOk(this.git, repo, ['branch', '--no-track', branch, baseCommit]);
+    const pin = this.pinOf(roomId)!;
+    this.store.append({
+      room_id: roomId,
+      type: 'repo',
+      ...COORDINATOR,
+      causal_chain: causalChain.slice(-64),
+      payload: { action: 'integration_created', repo: pin.repo, fingerprint: pin.fingerprint, config: pin.config, branch, base_commit: baseCommit },
+    });
+    return { branch, baseCommit };
+  }
+
+  /**
+   * Everything a task's worktree holds that its base does not: the agent's
+   * commits, staged and unstaged changes and new files (not ignored ones), as
+   * one binary-safe patch. Undefined when nothing changed. Stages in the
+   * worktree's own index, which goes away with the worktree.
+   */
+  async workPatch(row: Worktree): Promise<{ patch: string; files: string[] } | undefined> {
+    const dir = this.ownedPath(row);
+    await this.checkConfig(row.roomId, row.repo);
+    await gitOk(this.git, dir, ['add', '--all', '--', '.']);
+    const files = (await gitOk(this.git, dir, ['diff', '--cached', '--name-only', '-z', row.baseCommit, '--'])).split('\0').filter(Boolean);
+    if (files.length === 0) return undefined;
+    const patch = await gitOk(this.git, dir, ['diff', '--cached', '--binary', '--no-color', '--no-ext-diff', row.baseCommit, '--']);
+    return { patch, files };
+  }
+
+  /**
+   * Commit a finished task's work on its own branch (the daemon as author,
+   * hooks off as for every git call), for the integrator. Returns the commit,
+   * or undefined when there was nothing to commit.
+   */
+  async commitWork(row: Worktree, message: string): Promise<string | undefined> {
+    const dir = this.ownedPath(row);
+    await this.checkConfig(row.roomId, row.repo);
+    await gitOk(this.git, dir, ['add', '--all', '--', '.']);
+    const staged = await this.git(['diff', '--cached', '--quiet'], { cwd: dir });
+    if (staged.code === 0) return undefined;
+    await gitOk(this.git, dir, ['-c', `user.name=Agent Rooms (${row.agent})`, '-c', 'user.email=agent-rooms@localhost.invalid', '-c', 'commit.gpgSign=false', 'commit', '--no-verify', '--quiet', '-m', message.slice(0, 2_000)]);
+    return (await gitOk(this.git, dir, ['rev-parse', 'HEAD'])).trim();
+  }
+
   /** Remove every agent's worktree and branch for a task. */
   async removeTask(roomId: string, taskId: string, reason: string, causalChain: string[] = []): Promise<CleanupReport> {
     const report = emptyReport();
@@ -355,7 +421,9 @@ export class WorktreeManager {
   /**
    * Startup cleanup. Removes worktrees that never finished being created,
    * worktrees of cancelled tasks, and folders under the root that no live
-   * record owns. Worktrees of open, done and failed tasks are kept, with any
+   * record owns. Worktrees of a plan's cancelled tasks are left to the
+   * dispatcher, which saves their work as a patch first. Worktrees of open,
+   * done and failed tasks are kept, with any
    * uncommitted work in them. Never throws for one bad entry; it reports it.
    */
   async reconcile(): Promise<CleanupReport> {
@@ -369,7 +437,7 @@ export class WorktreeManager {
           ? 'creation never finished'
           : this.store.read.task(row.taskId) === undefined
             ? 'a chat checkout from an earlier run'
-            : this.store.read.task(row.taskId)?.status === 'cancelled'
+            : this.store.read.task(row.taskId)?.status === 'cancelled' && !this.store.read.task(row.taskId)?.planId
               ? 'its task was cancelled'
               : undefined;
       if (orphan) await this.removeRecorded(row, `orphan: ${orphan}`, [], report);
@@ -552,8 +620,8 @@ export class WorktreeManager {
   }
 
   private async resolveBase(repo: string, base: string): Promise<string> {
-    if (!BASE_RE.test(base) && !isDaemonBranchName(base)) {
-      throw new Error('base must be HEAD, a commit id or a daemon branch');
+    if (!BASE_RE.test(base) && !isDaemonBranchName(base) && !isIntegrationBranchName(base)) {
+      throw new Error('base must be HEAD, a commit id, a daemon branch or an integration branch');
     }
     const result = await this.git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], {
       cwd: repo,

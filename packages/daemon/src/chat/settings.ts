@@ -34,3 +34,19 @@ export function profileOf(room: RoomSettings, agent: string): string {
 export function chatLimits(room: RoomSettings): { maxTurns: number; costCapUsd: number } {
   return { maxTurns: room.chat?.maxTurns ?? DEFAULT_MAX_TURNS, costCapUsd: room.chat?.costCapUsd ?? DEFAULT_COST_CAP_USD };
 }
+
+/** Turns one task's agent may take before the task is stopped. */
+export const DEFAULT_TASK_MAX_TURNS = 40;
+/** Reported cost one task may reach before it is stopped (USD). */
+export const DEFAULT_TASK_COST_CAP_USD = 3;
+/** Turns all of a room's tasks together may take. */
+export const DEFAULT_ROOM_TASK_MAX_TURNS = 200;
+
+export function taskLimits(room: RoomSettings | undefined): { taskMaxTurns: number; taskCostCapUsd: number; roomTaskMaxTurns: number; roomCostCapUsd: number } {
+  return {
+    taskMaxTurns: room?.chat?.taskMaxTurns ?? DEFAULT_TASK_MAX_TURNS,
+    taskCostCapUsd: room?.chat?.taskCostCapUsd ?? DEFAULT_TASK_COST_CAP_USD,
+    roomTaskMaxTurns: room?.chat?.roomTaskMaxTurns ?? DEFAULT_ROOM_TASK_MAX_TURNS,
+    roomCostCapUsd: room?.chat?.costCapUsd ?? DEFAULT_COST_CAP_USD,
+  };
+}

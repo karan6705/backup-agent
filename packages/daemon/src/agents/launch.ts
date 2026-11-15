@@ -199,7 +199,7 @@ export async function launchAgent<A extends AgentAdapter>(
         type: 'agent',
         ...COORDINATOR,
         causal_chain: [],
-        payload: { agent: spec.agent, engine: spec.engine, ...payload },
+        payload: { agent: spec.agent, engine: spec.engine, ...(spec.taskId !== undefined ? { task_id: spec.taskId } : {}), ...payload },
       });
     } catch (err) {
       // A vendor event after the log closed: the store has already logged it as a warning.

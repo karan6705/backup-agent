@@ -13,6 +13,8 @@
  *   settings, a "Routed to" note, a stop note, activity with `task`.
  * - m6: plans (59ec767). A plan proposed with a summary, rejected with a
  *   note, superseded, approved; planWaiting on the room.
+ * - m7: tasks (2026-11-15). An integration branch, a task started and
+ *   stopped, its lease released, a saved patch with a secret warning.
  * - newer: fields and values this page does not know (an unknown event
  *   type, extra fields, an unknown readiness). Must not break the window.
  */
@@ -211,6 +213,36 @@ const m6Plans = [
 // A second room whose plan still waits.
 const m6WaitingEvents = room(ROOM2, [pin(settings()), ['plan', agent('claude'), { action: 'proposed', plan_id: PLAN1, version: 1, tasks: TASKS, summary: 'Two tasks.' }]]);
 
+// ─── m7 ────────────────────────────────────────────────────────────────────
+const m7Events = room(ROOM, [
+  pin(settings()),
+  ['plan', agent('claude'), { action: 'proposed', plan_id: PLAN1, version: 1, tasks: TASKS }],
+  ['plan', OWNER, { action: 'approved', plan_id: PLAN1, version: 1, tasks: TASKS }],
+  ['repo', COORD, { action: 'integration_created', repo: REPO, fingerprint: FP, config: 'core.hooksPath=', branch: `room/${ROOM}/integration`, base_commit: SHA }],
+  ['task', COORD, { action: 'created', task_id: TASK1 }],
+  ['task', COORD, { action: 'created', task_id: TASK2 }],
+  worktree(ROOM, 'allocated', 'codex', TASK1),
+  worktree(ROOM, 'created', 'codex', TASK1),
+  ['task', COORD, { action: 'claimed', task_id: TASK1, agent: 'codex' }],
+  ['lease', agent('codex'), { action: 'requested', lease_id: LEASE1, task_id: TASK1, agent: 'codex', globs: ['src/todo.js', 'test/**'], mode: 'write' }],
+  ['lease', COORD, { action: 'granted', lease_id: LEASE1, task_id: TASK1, agent: 'codex', globs: ['src/todo.js', 'test/**'], mode: 'write', expires_at: '2026-11-15T10:30:00.000Z' }],
+  ['task', COORD, { action: 'started', task_id: TASK1, agent: 'codex' }],
+  ['agent', COORD, { action: 'started', agent: 'codex', engine: 'codex', task_id: TASK1 }],
+  ['agent', COORD, { action: 'turn_completed', agent: 'codex', engine: 'codex', task_id: TASK1, usage: { input: 900, output: 200, cost_usd: 0 } }],
+  ['task', COORD, { action: 'cancelled', task_id: TASK1, note: 'Stopped by you.' }],
+  ['lease', COORD, { action: 'released', lease_id: LEASE1, task_id: TASK1, agent: 'codex', globs: ['src/todo.js', 'test/**'], mode: 'write' }],
+  msg('coordinator', 'owner', 'codex\'s unfinished work on "Add toggleTodo with tests" is saved as a patch (2 files), readable only by you, for 7 days.', 'system'),
+  worktree(ROOM, 'removed', 'codex', TASK1),
+  ['task', COORD, { action: 'cancelled', task_id: TASK2, note: 'Stopped by you.' }],
+]);
+const m7Tasks = [
+  { taskId: TASK1, planId: PLAN1, title: 'Add toggleTodo with tests', owner: 'codex', globs: ['src/todo.js', 'test/**'], dependsOn: [], status: 'stopped', note: 'Stopped by you.', turns: 1, costUsd: 0, dispatched: true },
+  { taskId: TASK2, planId: PLAN1, title: 'Document toggleTodo in the README', owner: 'claude', globs: ['README.md'], dependsOn: [TASK1], status: 'stopped', note: 'Stopped by you.', turns: 0, costUsd: 0, dispatched: true },
+];
+const m7Patches = [
+  { taskId: TASK1, agent: 'codex', title: 'Add toggleTodo with tests', savedAt: '2026-11-15T10:05:00.000Z', expiresAt: '2026-11-22T10:05:00.000Z', files: 2, bytes: 812, secretWarning: true, path: `/Users/someone/.agent-rooms/patches/${ROOM}/${TASK1}.patch` },
+];
+
 // ─── newer ─────────────────────────────────────────────────────────────────
 const newerEvents = [
   ...room(ROOM, [pin(convSettings), msg('owner', 'all', 'hello')]),
@@ -265,6 +297,22 @@ export const VERSIONS: Record<string, { rec: Recording; unreadable: number }> = 
     },
     unreadable: 0,
   },
+  m7: {
+    rec: {
+      rooms: [summary(ROOM, m7Events, settings())],
+      perRoom: {
+        [ROOM]: {
+          events: m7Events,
+          plans: [{ planId: PLAN1, version: 1, status: 'approved', proposedBy: 'claude', proposedAt: '2026-11-12T10:00:30.000Z', decidedAt: '2026-11-12T10:01:00.000Z', tasks: TASKS }],
+          budgets: [],
+          tasks: m7Tasks,
+          patches: m7Patches,
+        },
+      },
+      roomAgents: { [ROOM]: agentsOf(true) },
+    },
+    unreadable: 0,
+  },
   newer: {
     rec: {
       status: { version: '9.0.0', build: 'nightly', egressEnforced: true, extra: 1 },
@@ -285,4 +333,4 @@ export const VERSIONS: Record<string, { rec: Recording; unreadable: number }> = 
 };
 
 /** Every recorded event, for the schema check (all but `newer` must parse). */
-export const OLD_EVENTS = [phase0Events, m5Events, chatEvents, conversationEvents, m6Events, m6WaitingEvents].flat();
+export const OLD_EVENTS = [phase0Events, m5Events, chatEvents, conversationEvents, m6Events, m6WaitingEvents, m7Events].flat();

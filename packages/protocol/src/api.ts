@@ -68,6 +68,16 @@ export const ApiRequest = z.discriminatedUnion('method', [
   req('room.agents', { roomId: Uuid }),
   /** Chat agents' current state (working, idle...), for one room or all. */
   req('chat.activity', { roomId: Uuid.optional() }),
+  /** Start the tasks of an approved plan (approval starts them; this is for a plan approved before the dispatcher existed). */
+  req('plan.run', { roomId: Uuid, planId: Uuid }),
+  /** The room's tasks with their state, oldest plan first. */
+  req('tasks', { roomId: Uuid }),
+  /** Unfinished work saved from failed or stopped tasks (kept 7 days). */
+  req('patches', { roomId: Uuid }),
+  /** Delete one saved patch now. */
+  req('patch.delete', { roomId: Uuid, taskId: Uuid }),
+  /** Try a failed or stopped task again, from a fresh worktree. */
+  req('task.retry', { roomId: Uuid, taskId: Uuid }),
 ]);
 export type ApiRequest = z.infer<typeof ApiRequest>;
 export type ApiMethod = ApiRequest['method'];
@@ -166,7 +176,7 @@ export const ChatActivity = z.strictObject({
   vendor: AgentVendor,
   state: ChatState,
   /** What the current turn is for: an answer, choosing who answers, or a summary. */
-  task: z.enum(['answer', 'route', 'summary', 'plan']).optional(),
+  task: z.enum(['answer', 'route', 'summary', 'plan', 'work']).optional(),
   draft: z.string().max(8_192).optional(),
   error: z.string().max(1_000).optional(),
 });
@@ -185,6 +195,41 @@ export const PlanWire = z.object({
   tasks: z.array(PlanTask).max(100),
 });
 export type PlanWire = z.infer<typeof PlanWire>;
+
+/** A task as the app shows it. The title and summary are agent-written (untrusted). */
+export const TaskWire = z.object({
+  taskId: Uuid,
+  planId: Uuid,
+  title: Text(200),
+  owner: Text(64),
+  globs: z.array(Text(512)).max(64).catch([]),
+  dependsOn: z.array(Uuid).max(64).catch([]),
+  /** planned: waiting to start (or for the tasks it depends on); working; verifying: done reported, waiting for the integrator (M8); done; failed; stopped. */
+  status: z.enum(['planned', 'working', 'verifying', 'done', 'failed', 'stopped']).catch('planned'),
+  /** Why it failed or stopped, or what blocks it (coordinator text). */
+  note: Text(2_000).optional().catch(undefined),
+  summary: Text(8_000).optional().catch(undefined),
+  turns: z.number().int().nonnegative().catch(0),
+  costUsd: z.number().nonnegative().catch(0),
+  /** Its plan has been started (approval, or plan.run). */
+  dispatched: z.boolean().catch(false),
+});
+export type TaskWire = z.infer<typeof TaskWire>;
+
+/** Unfinished work of a failed or stopped task, saved as a patch readable only by the owner. */
+export const PatchWire = z.object({
+  taskId: Uuid,
+  agent: Text(64),
+  title: Text(200).catch(''),
+  savedAt: Text(64),
+  expiresAt: Text(64),
+  files: z.number().int().nonnegative().catch(0),
+  bytes: z.number().int().nonnegative().catch(0),
+  /** The patch was scanned and something in it looks like a secret (the match is never shown). */
+  secretWarning: z.boolean().catch(false),
+  path: Text(4096),
+});
+export type PatchWire = z.infer<typeof PatchWire>;
 
 // ─── Stream ─────────────────────────────────────────────────────────────────
 

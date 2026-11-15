@@ -214,6 +214,6 @@ describe('the daemon API', () => {
 
   it('has a schema for every method the daemon serves', () => {
     const methods = ApiRequest.options.map((o) => o.shape.method.value).sort();
-    expect(methods).toEqual(['agents.status', 'approval.answer', 'approvals.waiting', 'budgets', 'chat.activity', 'chat.stop', 'owner.message', 'plan.decide', 'plan.start', 'plans', 'room.agents', 'room.create', 'room.settings', 'rooms.list', 'status', 'timeline.page']);
+    expect(methods).toEqual(['agents.status', 'approval.answer', 'approvals.waiting', 'budgets', 'chat.activity', 'chat.stop', 'owner.message', 'patch.delete', 'patches', 'plan.decide', 'plan.run', 'plan.start', 'plans', 'room.agents', 'room.create', 'room.settings', 'rooms.list', 'status', 'task.retry', 'tasks', 'timeline.page']);
   });
 });

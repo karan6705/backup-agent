@@ -7,6 +7,8 @@
 import {
   AgentStatus,
   ApprovalCardWire,
+  PatchWire,
+  TaskWire,
   BudgetRow,
   ChatActivity,
   PlanWire,
@@ -76,6 +78,11 @@ export const api = {
   budgets: async (roomId: string) => parseList(BudgetRow, await raw('budgets', { roomId })),
   roomAgents: async (roomId: string) => parseList(RoomAgent, await raw('room.agents', { roomId })),
   chatActivity: async () => parseList(ChatActivity, await raw('chat.activity', {})),
+  planRun: (roomId: string, planId: string) => call('plan.run', { roomId, planId }),
+  tasks: async (roomId: string) => parseList(TaskWire, await raw('tasks', { roomId })),
+  taskRetry: (roomId: string, taskId: string) => call('task.retry', { roomId, taskId }),
+  patches: async (roomId: string) => parseList(PatchWire, await raw('patches', { roomId })),
+  patchDelete: (roomId: string, taskId: string) => call('patch.delete', { roomId, taskId }),
 };
 
 export type StreamMessage = ApiStream | { stream: 'unreadable-event'; event: UnreadableEvent };
