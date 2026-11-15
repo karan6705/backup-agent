@@ -282,6 +282,8 @@ export function prepareAcpLaunch(input: AcpLaunchInput): AcpLaunch {
         args: ['acp', '--gemini-dir', vendorHome, '--disable-telemetry', '--include-default-customizations=false'],
         env: { ...base, ...key(ACP_KEY_ENV.agy) },
         authMethod: 'gemini-api-key',
+        // agy's `auto` and `accept-edits` modes run edits or commands without asking (agy changelog, 1.5.x); refuse a session in either.
+        allowedModes: ['default', 'plan'],
       };
     }
   }

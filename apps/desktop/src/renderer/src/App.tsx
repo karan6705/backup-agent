@@ -107,7 +107,13 @@ function AgentsOnThisMac({ agents }: { agents: AgentStatus[] | undefined }) {
               <li key={a.vendor} className="flex items-center gap-3 px-3 py-2.5">
                 <AgentAvatar name={a.vendor} vendor={a.vendor} />
                 <span className="flex-1 text-[13px] font-medium">{a.vendor}</span>
-                {!a.installed ? (
+                {a.disabled ? (
+                  <Tooltip content={safeLine(a.disabled, 300)}>
+                    <Badge data-testid={`agent-disabled-${a.vendor}`} variant="secondary" tabIndex={0}>
+                      Temporarily disabled, see TODO
+                    </Badge>
+                  </Tooltip>
+                ) : !a.installed ? (
                   <Badge variant="secondary">Not installed</Badge>
                 ) : (
                   <span className="text-[12px] text-muted-foreground">

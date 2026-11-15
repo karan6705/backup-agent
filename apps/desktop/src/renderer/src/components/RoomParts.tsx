@@ -230,6 +230,7 @@ const AGENT_STATE: Record<string, { label: string; status: Status }> = {
   ready: { label: 'Ready', status: 'idle' },
   needs_login: { label: 'Needs sign-in', status: 'problem' },
   not_installed: { label: 'Not installed', status: 'off' },
+  disabled: { label: 'Temporarily disabled', status: 'off' },
   unavailable: { label: 'Unavailable', status: 'off' },
 };
 
@@ -426,7 +427,8 @@ export function CostPanel({ roomId }: { roomId: string }) {
 
 /** Create a room: a local git repository, the agents (installed, main ones), and the planner. */
 export function CreateRoom({ agents, onCreated, onCancel }: { agents: AgentStatus[]; onCreated: (roomId: string) => void; onCancel: () => void }) {
-  const usable = agents.filter((a) => a.installed && !a.experimental);
+  const usable = agents.filter((a) => a.installed && !a.experimental && !a.disabled);
+  const disabled = agents.filter((a) => a.installed && !a.experimental && a.disabled);
   const [repo, setRepo] = useState('');
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<string[]>(() => usable.map((a) => a.vendor));
@@ -493,7 +495,7 @@ export function CreateRoom({ agents, onCreated, onCancel }: { agents: AgentStatu
             </Label>
             <fieldset className="space-y-1.5">
               <legend className="mb-1.5 text-[13px] font-medium">Agents</legend>
-              {usable.length === 0 && <p className="text-[13px] text-muted-foreground">No agents are installed. Install Claude Code, Codex or Antigravity first.</p>}
+              {usable.length === 0 && <p className="text-[13px] text-muted-foreground">No agents are ready. Install Claude Code or Codex first.</p>}
               <div className="flex flex-wrap gap-2">
                 {usable.map((a) => {
                   const on = picked.includes(a.vendor);
@@ -514,6 +516,19 @@ export function CreateRoom({ agents, onCreated, onCancel }: { agents: AgentStatu
                     </label>
                   );
                 })}
+                {disabled.map((a) => (
+                  <Tooltip key={a.vendor} content={safeLine(a.disabled, 300)}>
+                    <span
+                      data-testid={`room-agent-disabled-${a.vendor}`}
+                      tabIndex={0}
+                      className="flex cursor-not-allowed items-center gap-2 rounded-md border border-dashed border-input px-2.5 py-1.5 text-[13px] text-subtle-foreground"
+                    >
+                      <AgentAvatar name={a.vendor} vendor={a.vendor} size="sm" className="opacity-50" />
+                      {a.vendor}
+                      <span className="text-[11px]">temporarily disabled, see TODO</span>
+                    </span>
+                  </Tooltip>
+                ))}
               </div>
             </fieldset>
             <Label>

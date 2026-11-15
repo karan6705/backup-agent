@@ -21,7 +21,8 @@ afterEach(async () => {
 });
 
 describe('chat mode with the real agents', () => {
-  it.each(['claude', 'codex', 'agy'] as const)('%s reads the repository and answers in the timeline; an edit is refused', async (vendor) => {
+  // agy is disabled until it asks before every command (features.ts DISABLED_AGENTS, docs/TODO.md).
+  it.each(['claude', 'codex'] as const)('%s reads the repository and answers in the timeline; an edit is refused', async (vendor) => {
     const repo = path.join(tempDir('ar-chat-live-'), 'repo');
     fs.mkdirSync(repo);
     fs.writeFileSync(path.join(repo, 'README.md'), '# Pelican\n\nThe secret word is marmalade.\n');

@@ -63,3 +63,16 @@ export class SubscriptionDisabledError extends Error {
 export function assertSubscription(flags: FeatureFlags, vendor: SubscriptionVendor): void {
   if (!flags.subscription[vendor]) throw new SubscriptionDisabledError(vendor);
 }
+
+/**
+ * Agents turned off for now, with the reason the app shows. A disabled agent
+ * is listed but cannot be added to a new room, and never starts in chat (or,
+ * from M7, on a task). Remove an entry only after its problem is fixed and
+ * checked in a model turn.
+ */
+export const DISABLED_AGENTS: Readonly<Partial<Record<string, string>>> = {
+  // 2026-11-13: agy 1.5.6 ran `cat README.md` without session/request_permission in chat runs (docs/TODO.md).
+  agy: 'Temporarily disabled: it ran some commands without asking first. See docs/TODO.md.',
+};
+
+export const disabledReason = (vendor: string): string | undefined => DISABLED_AGENTS[vendor];

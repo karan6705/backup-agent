@@ -11,7 +11,8 @@ import type { ApprovalCardWire, ChatActivity, StoredEvent } from '@agent-rooms/p
 import { ApprovalCard } from '../components/ApprovalCard';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { checkText, PlanBoard, planSteps } from '../components/PlanBoard';
-import { Composer } from '../components/RoomParts';
+import { Composer, CreateRoom } from '../components/RoomParts';
+import { TooltipProvider } from '../components/ui/tooltip';
 import { Timeline } from '../components/Timeline';
 import { MARKER, safeLine, safeText } from '../text';
 
@@ -350,5 +351,28 @@ describe('the plan board', () => {
     expect(request).toHaveBeenCalledWith('plan.decide', { roomId: ROOM, planId: id(99), approve: false, note: 'split the API' });
     await act(async () => fireEvent.click(screen.getByTestId('plan-approve')));
     expect(request).toHaveBeenCalledWith('plan.decide', { roomId: ROOM, planId: id(99), approve: true });
+  });
+});
+
+describe('new room', () => {
+  it('shows a disabled agent as not selectable, with the reason, and leaves it out of the room', () => {
+    render(
+      <TooltipProvider>
+        <CreateRoom
+          agents={[
+            { vendor: 'claude', installed: true, verified: true, experimental: false },
+            { vendor: 'codex', installed: true, verified: true, experimental: false },
+            { vendor: 'agy', installed: true, verified: true, experimental: false, disabled: 'Temporarily disabled: it ran some commands without asking first. See docs/TODO.md.' },
+          ]}
+          onCreated={() => undefined}
+          onCancel={() => undefined}
+        />
+      </TooltipProvider>,
+    );
+    expect(screen.getByTestId('room-agent-claude')).toBeTruthy();
+    expect(screen.queryByTestId('room-agent-agy')).toBeNull();
+    expect(screen.getByTestId('room-agent-disabled-agy').textContent).toContain('temporarily disabled, see TODO');
+    expect([...(screen.getByTestId('room-planner') as HTMLSelectElement).options].map((o) => o.value)).toEqual(['claude', 'codex']);
+    expect(screen.getByTestId('room-repo').textContent).toContain('No folder chosen');
   });
 });

@@ -92,6 +92,9 @@ describe('the daemon API', () => {
     // A planner outside the room, and trust chosen by the UI, are refused.
     expect(await s.call('room.create', { repo: r, room: { ...ROOM, planner: 'grok' } })).toMatchObject({ ok: false, error: { code: 'invalid_request' } });
     expect(await s.call('room.create', { repo: r, room: { ...ROOM, trust: 'collab' } })).toMatchObject({ ok: false, error: { code: 'invalid_request' } });
+    // A disabled agent (agy, for now) cannot be added to a new room.
+    const withAgy = { ...ROOM, agents: [...ROOM.agents, { agent: 'agy', vendor: 'agy' }] };
+    expect(await s.call('room.create', { repo: r, room: withAgy })).toMatchObject({ ok: false, error: { code: 'refused', message: expect.stringContaining('Temporarily disabled') } });
 
     for (let i = 0; i < 3; i++) result(await s.call('owner.message', { roomId, to: 'claude', body: `hello ${i}` }));
     const first = result<{ events: Array<{ seq: number; type: string; origin: string }>; nextSeq: number }>(await s.call('timeline.page', { roomId, afterSeq: 0, limit: 2 }));

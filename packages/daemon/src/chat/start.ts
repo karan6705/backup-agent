@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { codexAccountKind, findOnPath, type AgentAdapter } from '@agent-rooms/adapters';
 import type { AgentVendor } from '@agent-rooms/protocol';
 import { hasLogin, type Daemon } from '../daemon.js';
+import { disabledReason } from '../features.js';
 import { startAcpAgent } from '../agents/acp.js';
 import { startClaudeAgent } from '../agents/claude.js';
 import { startCodexAgent } from '../agents/codex.js';
@@ -29,7 +30,7 @@ export interface ChatLaunch {
 
 export type ChatStarter = (daemon: Daemon, launch: ChatLaunch) => Promise<LaunchedAgent<AgentAdapter>>;
 
-export type Readiness = { state: 'ready' } | { state: 'needs_login' | 'not_installed' | 'unavailable'; problem: string };
+export type Readiness = { state: 'ready' } | { state: 'needs_login' | 'not_installed' | 'unavailable' | 'disabled'; problem: string };
 
 const hasKey = (daemon: Daemon, name: 'openai' | 'google' | 'xai') => {
   try {
@@ -56,6 +57,8 @@ async function claudeSignedIn(bin: string): Promise<boolean> {
 
 /** Whether a vendor can start for chat on this Mac right now. */
 export async function chatReadiness(daemon: Daemon, vendor: AgentVendor): Promise<Readiness> {
+  const disabled = disabledReason(vendor);
+  if (disabled) return { state: 'disabled', problem: disabled };
   const bin = findOnPath(vendor);
   if (!bin) return { state: 'not_installed', problem: `${vendor} is not installed` };
   switch (vendor) {
@@ -77,6 +80,8 @@ export async function chatReadiness(daemon: Daemon, vendor: AgentVendor): Promis
 
 /** The real starter: read-only launches, each vendor in its most restricted working mode. */
 export const startChatAgent: ChatStarter = async (daemon, l) => {
+  const disabled = disabledReason(l.vendor);
+  if (disabled) throw new Error(`${l.agent}: ${disabled}`);
   const base = { roomId: l.roomId, agent: l.agent, worktree: l.worktree, instructions: l.instructions, readOnly: true, boardDelivery: false, ...(l.boardRole ? { boardRole: l.boardRole } : {}) };
   switch (l.vendor) {
     case 'claude':

@@ -124,7 +124,7 @@ async function repo(): Promise<string> {
 }
 
 const TWO = { name: 'Todo', agents: [{ agent: 'claude', vendor: 'claude' }, { agent: 'codex', vendor: 'codex' }], planner: 'claude' };
-const THREE = { name: 'Todo', agents: [...TWO.agents, { agent: 'agy', vendor: 'agy' }], planner: 'claude' };
+const THREE = { name: 'Todo', agents: [...TWO.agents, { agent: 'gemini', vendor: 'gemini' }], planner: 'claude' };
 
 async function start(scripts: Record<string, Script>, opts: { room?: object; dataDir?: string; idleMs?: number; fail?: (agent: string) => string | undefined } = {}) {
   const out: HostOutbound[] = [];
@@ -300,7 +300,7 @@ describe('agent conversation', () => {
   });
 
   it('starts only the agents the owner mentions, in order, each seeing the earlier answers', async () => {
-    const s = await start({ claude: say('Use src/, lib/ and tests/.'), codex: say('Looks fine.'), agy: say('agy here') }, { room: THREE });
+    const s = await start({ claude: say('Use src/, lib/ and tests/.'), codex: say('Looks fine.'), gemini: say('gemini here') }, { room: THREE });
     await s.send('@claude propose a structure, then @codex review it');
     await vi.waitFor(() => expect(s.replies()).toEqual(['claude: Use src/, lib/ and tests/.', 'codex: Looks fine.']));
     expect(s.made.map((m) => m.agent)).toEqual(['claude', 'codex']);
@@ -327,7 +327,7 @@ describe('agent conversation', () => {
     expect(s.notes()).toContain('Routed to codex by claude: “a debugging question”');
     // The router saw every agent's strengths.
     expect(s.fake('claude').received[0]).toContain('- codex: implementation and debugging');
-    expect(s.fake('claude').received[0]).toContain('- agy: research and reading large amounts of code');
+    expect(s.fake('claude').received[0]).toContain('- gemini: research and reading large amounts of code');
     // Nobody else may route, and not outside a routing turn.
     await expect(s.host.daemon.board.handle({ roomId: s.roomId, agent: 'codex', role: 'worker' }, 'route_reply', { agents: ['codex'], reason: 'me' })).rejects.toThrow(/nothing asked you to route/);
   });
@@ -356,7 +356,7 @@ describe('agent conversation', () => {
 
   it('stops at the turn cap however the agents keep mentioning each other', async () => {
     let n = 0;
-    const next: Record<string, string> = { claude: 'codex', codex: 'agy', agy: 'claude' };
+    const next: Record<string, string> = { claude: 'codex', codex: 'gemini', gemini: 'claude' };
     const relay: Script = async (p, a) => say(`@${next[a.name]} go ${n++}`)(p, a);
     const s = await start({ '*': relay }, { room: THREE });
     await s.send('@claude start the relay');

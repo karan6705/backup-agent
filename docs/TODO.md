@@ -280,14 +280,35 @@ that will fail or must be un-skipped when it is done.
 - **agy sometimes runs a shell command without asking.** In chat-mode live
   runs on 2026-11-13, agy 1.5.6 ran `cat README.md` (its `run_command` tool)
   with no `session/request_permission` in 2 of 3 runs; in the third it asked
-  and our policy allowed it. So agy has its own auto-run rule for commands
-  it thinks are safe, and those never reach our policy engine. Still inside
-  our Seatbelt profile (writes only to its worktree, session temp and its
-  home), but network stays open until M1. Beta blocker: find the agy setting
-  or session mode that makes every command ask (`agy --mode`, `--sandbox`,
-  `--settings` keys, ACP session modes), verify it in a model turn, and
-  refuse to start agy without it. Until then, chat-mode agy is read-only by
-  our policy only for what it asks about.
+  and our policy allowed it. **agy is disabled** (features.ts
+  `DISABLED_AGENTS`): listed as "temporarily disabled", refused for new
+  rooms and chat. Investigation on 2026-11-15:
+  - **Ruled out, Auto mode.** agy's changelog says sessions with no saved
+    mode start in Auto, which runs commands in agy's own terminal sandbox
+    without asking and lets a Gemini Flash reviewer approve others. But on a
+    Gemini API key Auto is not offered: `session/new` returns mode `default`
+    with `default, accept-edits, plan` (probe, no model turn). As a guard,
+    agy's launch now allows only `default` and `plan`
+    (`allowedModes`), so a session in `auto` or `accept-edits` is refused.
+  - **Ruled out, remembered approvals.** We answer `allow_once`; a second
+    identical command asked again (model-turn probe).
+  - **Ruled out, our Seatbelt profile alone.** Under our profile, in a plain
+    folder, `cat`, `wc` and `ls` each asked (model-turn probe).
+  - **Left: agy's built-in auto-run list.** Its binary carries
+    `auto-command-config` with `sandbox_system_allowlist`: head, tail,
+    mkdir, cd, cp, mv, cat, find, grep, rm, touch, less, clear, ls (and
+    `system_allowlist`: cd), plus a `TerminalCommandAutoExecutionPolicy`
+    (OFF/AUTO/EAGER), `autoExecutionPolicy`, `toolPermission` (`strict`) and
+    `sandboxMode` settings keys. A command on that list may auto-run when agy
+    believes its terminal sandbox is on. What switched it on in the chat runs
+    (git worktree, board MCP server, longer sessions) is not reproduced yet.
+  - **Before re-enabling:** (1) a tripwire in the ACP adapter: an `execute`
+    tool call that starts or completes with no permission request for it
+    stops the session and records an error; (2) find the settings values
+    that turn auto-execution off (`autoExecutionPolicy`, `toolPermission:
+    "strict"`) and write them into agy's app-owned settings each launch;
+    (3) a model-turn live test in a real chat worktree with the board server
+    that runs `cat`, `ls` and `rm` and asserts each one asks.
 - **grok's web-tool switches are verified as accepted settings, not in a
   model turn.** Gemini's are verified from its outgoing request (the tools
   it offers the model). The model-turn live test checks no web tool runs

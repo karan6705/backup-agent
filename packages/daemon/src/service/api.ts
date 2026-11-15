@@ -30,6 +30,7 @@ import {
 } from '@agent-rooms/protocol';
 import type { Daemon } from '../daemon.js';
 import type { ApprovalCard, Notice } from '../policy/approvals.js';
+import { disabledReason } from '../features.js';
 import { scrubText } from '../security/scrub.js';
 import type { ChatService } from '../chat/chat-service.js';
 import type { Readiness } from '../chat/start.js';
@@ -204,6 +205,8 @@ export class DaemonApi {
     const settings = RoomSettings.safeParse({ ...params.room, trust: 'own', owner: 'owner' });
     if (!settings.success) throw new ApiFailure('invalid_request', settings.error.issues[0]?.message ?? 'invalid room');
     if (!settings.data.agents.some((a) => a.agent === settings.data.planner)) throw new ApiFailure('invalid_request', 'the planner must be one of the room agents');
+    const off = settings.data.agents.find((a) => disabledReason(a.vendor));
+    if (off) throw new ApiFailure('refused', `${off.vendor} cannot be added to a room. ${disabledReason(off.vendor)}`);
     const roomId = uuidv7();
     const repo = await this.daemon.worktrees.openRoom(roomId, params.repo, settings.data);
     return { roomId, repo };
