@@ -11,6 +11,8 @@ export interface AgentRoomsBridge {
   request(method: string, params?: unknown): Promise<ApiResponse>;
   /** Every stream message (events, cards, notices). Returns an unsubscribe function. */
   onStream(listener: (message: ApiStream) => void): () => void;
+  /** Ask the owner for a folder with the system's own folder picker (run by the main process). Undefined when they cancel. */
+  pickFolder(): Promise<string | undefined>;
 }
 
 interface IpcLike {
@@ -32,6 +34,11 @@ export function createBridge(ipc: IpcLike): AgentRoomsBridge {
       const wrapped = (_event: unknown, message: unknown) => listener(message as ApiStream);
       ipc.on('api:stream', wrapped);
       return () => ipc.removeListener('api:stream', wrapped);
+    },
+    // No arguments: the page cannot choose where the picker starts or what it says.
+    pickFolder: async () => {
+      const picked = await ipc.invoke('dialog:pick-folder');
+      return typeof picked === 'string' ? picked : undefined;
     },
   });
 }

@@ -3,6 +3,7 @@ import { FolderGit2, MessagesSquare, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useRoomEvents } from '../hooks';
+import { ItemBoundary } from '../ErrorBoundary';
 import { useLive } from '../live';
 import { safeLine } from '../text';
 import { ApprovalCard } from './ApprovalCard';
@@ -43,7 +44,7 @@ function EmptyRoom({ agents }: { agents: string[] }) {
 
 /** One room: the chat, the cards waiting for the owner, agents and usage, and the composer. */
 export function RoomView({ room }: { room: RoomSummary }) {
-  const { events, error } = useRoomEvents(room.roomId);
+  const { all, events, error } = useRoomEvents(room.roomId);
   const allCards = useLive((s) => s.cards);
   const allActivity = useLive((s) => s.activity);
   const roomCards = useMemo(() => Object.fromEntries(Object.entries(allCards).filter(([, c]) => c.roomId === room.roomId)), [allCards, room.roomId]);
@@ -66,7 +67,7 @@ export function RoomView({ room }: { room: RoomSummary }) {
   useEffect(() => {
     const el = scroller.current;
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 240) el.scrollTop = el.scrollHeight;
-  }, [events.length, draftLength, working.length, cardList.length]);
+  }, [all.length, draftLength, working.length, cardList.length]);
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_18rem]">
@@ -118,7 +119,7 @@ export function RoomView({ room }: { room: RoomSummary }) {
           <>
             <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
               <ol data-testid="timeline" className="flex min-h-full flex-col py-4">
-                <Timeline events={events} cards={roomCards} activity={activity} vendors={vendors} onAnswer={answerCard} empty={<EmptyRoom agents={agents} />} />
+                <Timeline events={all} cards={roomCards} activity={activity} vendors={vendors} onAnswer={answerCard} empty={<EmptyRoom agents={agents} />} />
               </ol>
             </div>
             {error && <p className="px-6 text-xs text-destructive">{safeLine(error, 300)}</p>}
@@ -135,14 +136,24 @@ export function RoomView({ room }: { room: RoomSummary }) {
           ) : (
             <div className="space-y-3">
               {cardList.map((c) => (
-                <ApprovalCard key={c.requestId} card={c} onAnswer={(a) => answerCard(c, a)} {...(vendors[c.agent] ? { vendor: vendors[c.agent] } : {})} />
+                <ItemBoundary key={c.requestId}>
+                  <ApprovalCard card={c} onAnswer={(a) => answerCard(c, a)} {...(vendors[c.agent] ? { vendor: vendors[c.agent] } : {})} />
+                </ItemBoundary>
               ))}
             </div>
           )}
         </section>
-        <AgentsPanel roomId={room.roomId} activity={activity} />
-        <CostPanel roomId={room.roomId} />
-        {room.room && <LimitsPanel key={room.roomId} roomId={room.roomId} room={room.room} />}
+        <ItemBoundary key={`agents-${room.roomId}`}>
+          <AgentsPanel roomId={room.roomId} activity={activity} />
+        </ItemBoundary>
+        <ItemBoundary key={`cost-${room.roomId}`}>
+          <CostPanel roomId={room.roomId} />
+        </ItemBoundary>
+        {room.room && (
+          <ItemBoundary key={`limits-${room.roomId}`}>
+            <LimitsPanel roomId={room.roomId} room={room.room} />
+          </ItemBoundary>
+        )}
       </aside>
     </div>
   );

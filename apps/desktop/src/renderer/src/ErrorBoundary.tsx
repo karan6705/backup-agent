@@ -18,3 +18,27 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error?: 
     );
   }
 }
+
+/**
+ * One timeline item, card or plan task: if it fails to render, only it is
+ * replaced, with a short note; the rest of the window keeps working.
+ */
+export class ItemBoundary extends Component<{ children: ReactNode; as?: 'li' | 'div'; className?: string }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return <CouldNotDisplay {...(this.props.as ? { as: this.props.as } : {})} {...(this.props.className ? { className: this.props.className } : {})} />;
+  }
+}
+
+export function CouldNotDisplay({ as = 'div', className }: { as?: 'li' | 'div'; className?: string }) {
+  const Tag = as;
+  return (
+    <Tag data-testid="item-error" className={className ?? 'flex justify-center px-6 py-1'}>
+      <span className="rounded-full bg-muted/70 px-2.5 py-0.5 text-[12px] text-muted-foreground">Couldn't display this item.</span>
+    </Tag>
+  );
+}

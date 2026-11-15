@@ -8,6 +8,8 @@ import { ApprovalCard, type CardAnswer } from './ApprovalCard';
 import { AgentAvatar, agentColor, OwnerAvatar } from './ui/avatar';
 import { withMentions } from './RichText';
 import { Untrusted } from './Untrusted';
+import { CouldNotDisplay, ItemBoundary } from '../ErrorBoundary';
+import { isUnreadable, type TimelineEvent } from '../lib/parse';
 
 const time = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const fullTime = (ts: string) => new Date(ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium', hour12: false });
@@ -16,7 +18,8 @@ const GROUP_MS = 5 * 60_000;
 type Bubble = { kind: 'bubble'; key: string; from: string; to: string; body: string; ts: string; board: boolean };
 type Chip = { kind: 'chip'; key: string; ts: string; tone: 'muted' | 'success' | 'danger' | 'warning'; icon?: ReactNode; text: ReactNode; testid?: string };
 type Inline = { kind: 'card'; key: string; card: ApprovalCardWire };
-type Item = Bubble | Chip | Inline;
+type Broken = { kind: 'broken'; key: string };
+type Item = Bubble | Chip | Inline | Broken;
 
 const VERB: Record<string, string> = { file_read: 'read', shell: 'ran', file_write: 'changed', network: 'fetched', secret: 'read', package_install: 'installed', merge: 'merged', push: 'pushed', mcp: 'used', other: 'used' };
 
@@ -29,11 +32,24 @@ function shortDisplay(display: string, cwd: string): string {
 }
 
 /** The room's events as chat items. Agent-written parts stay untrusted text. */
-export function toItems(events: StoredEvent[], cards: Record<string, ApprovalCardWire>): Item[] {
+export function toItems(events: TimelineEvent[], cards: Record<string, ApprovalCardWire>): Item[] {
   const requests = new Map<string, StoredEvent & { type: 'tool_request' }>();
   const items: Item[] = [];
   const chip = (e: StoredEvent, tone: Chip['tone'], text: ReactNode, icon?: ReactNode) => items.push({ kind: 'chip', key: e.id, ts: e.ts, tone, text, ...(icon ? { icon } : {}), testid: `event-${e.type}` });
   for (const e of events) {
+    if (isUnreadable(e)) {
+      items.push({ kind: 'broken', key: `${e.id}-${e.seq}` });
+      continue;
+    }
+    try {
+      addItem(e);
+    } catch {
+      items.push({ kind: 'broken', key: e.id });
+    }
+  }
+  return items;
+
+  function addItem(e: StoredEvent): void {
     switch (e.type) {
       case 'message': {
         const p = e.payload;
@@ -122,7 +138,6 @@ export function toItems(events: StoredEvent[], cards: Record<string, ApprovalCar
         break;
     }
   }
-  return items;
 }
 
 /** A plan chip with a link to the board. */
@@ -249,7 +264,7 @@ export function Timeline({
   onAnswer,
   empty,
 }: {
-  events: StoredEvent[];
+  events: TimelineEvent[];
   cards: Record<string, ApprovalCardWire>;
   activity: ChatActivity[];
   vendors: Record<string, string>;
@@ -262,19 +277,27 @@ export function Timeline({
   return (
     <>
       {items.map((it) =>
-        it.kind === 'group' ? (
-          <Group key={it.key} from={it.from} bubbles={it.bubbles} vendors={vendors} />
-        ) : it.kind === 'chip' ? (
-          <ChipRow key={it.key} chip={it} />
-        ) : it.kind === 'card' ? (
-          <li key={it.key} data-testid="inline-card" className="mx-auto w-full max-w-xl px-6 py-2">
-            <ApprovalCard card={it.card} compact onAnswer={(a) => onAnswer(it.card, a)} {...(vendors[it.card.agent] ? { vendor: vendors[it.card.agent] } : {})} />
-          </li>
-        ) : null,
+        it.kind === 'broken' ? (
+          <CouldNotDisplay key={it.key} as="li" />
+        ) : (
+          <ItemBoundary key={it.key} as="li">
+            {it.kind === 'group' ? (
+              <Group from={it.from} bubbles={it.bubbles} vendors={vendors} />
+            ) : it.kind === 'chip' ? (
+              <ChipRow chip={it} />
+            ) : it.kind === 'card' ? (
+              <li data-testid="inline-card" className="mx-auto w-full max-w-xl px-6 py-2">
+                <ApprovalCard card={it.card} compact onAnswer={(a) => onAnswer(it.card, a)} {...(vendors[it.card.agent] ? { vendor: vendors[it.card.agent] } : {})} />
+              </li>
+            ) : null}
+          </ItemBoundary>
+        ),
       )}
       {!hasMessages && working.length === 0 && empty}
       {working.map((a) => (
-        <Typing key={a.agent} activity={a} {...(vendors[a.agent] ? { vendor: vendors[a.agent] } : {})} />
+        <ItemBoundary key={a.agent} as="li">
+          <Typing activity={a} {...(vendors[a.agent] ? { vendor: vendors[a.agent] } : {})} />
+        </ItemBoundary>
       ))}
     </>
   );

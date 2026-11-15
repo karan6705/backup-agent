@@ -28,7 +28,9 @@ import type { RepoPayload, RoomSettings } from '@agent-rooms/protocol';
 import { scrubDeep } from '../security/scrub.js';
 import type { ApprovalService } from '../policy/approvals.js';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { repoFolderProblem } from './repo-folder.js';
 import {
   AGENT_ID_RE,
   UUID_RE,
@@ -169,7 +171,11 @@ export class WorktreeManager {
     this.root = fs.realpathSync(root);
     this.git = options.git ?? createGit();
     this.approvals = options.approvals;
+    this.dataDir = path.resolve(options.dataDir);
   }
+
+  /** The app's data folder (never a room's repository). */
+  private readonly dataDir: string;
 
   private readonly approvals: ApprovalService | undefined;
 
@@ -180,6 +186,8 @@ export class WorktreeManager {
    * changed. git stays off for the room until requestRepin() succeeds.
    */
   async openRoom(roomId: string, repo: string, settings?: RoomSettings): Promise<string> {
+    // A new room: the folder given must be allowed before git even looks at it.
+    if (!this.pinOf(roomId)) this.checkRepoFolder(repo);
     const root = await this.repoRoot(repo);
     if (isInside(this.root, root)) {
       throw new Error(`worktrees must live outside the repository, but ${this.root} is inside ${root}`);
@@ -194,6 +202,8 @@ export class WorktreeManager {
         throw new RepoConfigChangedError(root, configDiff(pin.config, current.listing));
       }
     } else {
+      // And its repository root (a project inside a repository at the home folder, say).
+      this.checkRepoFolder(root);
       this.recordPin('pinned', roomId, root, current, [], settings);
     }
     this.rooms.set(roomId, { repo: root, fingerprint: current.fingerprint });
@@ -475,11 +485,25 @@ export class WorktreeManager {
     return [...new Set([...split(diff), ...split(untracked), ...split(ignored).map((p) => p.replace(/\/$/, ''))])];
   }
 
+  /** Refuse the app's own folders, home folders and system folders as a room's repository (repo-folder.ts). */
+  private checkRepoFolder(dir: string): void {
+    if (!path.isAbsolute(dir)) throw new Error('repo must be an absolute path');
+    const protectedDirs = [fs.existsSync(this.dataDir) ? fs.realpathSync(this.dataDir) : this.dataDir, this.root];
+    const problem = repoFolderProblem(fs.realpathSync(dir), { protectedDirs, home: fs.realpathSync(os.homedir()) });
+    if (problem) throw new Error(problem);
+  }
+
   private async repoRoot(repo: string): Promise<string> {
     if (!path.isAbsolute(repo)) throw new Error('repo must be an absolute path');
     const real = fs.realpathSync(repo);
     assertSafePath(real, 'repository path');
-    const top = fs.realpathSync((await gitOk(this.git, real, ['rev-parse', '--show-toplevel'])).trim());
+    let top: string;
+    try {
+      top = fs.realpathSync((await gitOk(this.git, real, ['rev-parse', '--show-toplevel'])).trim());
+    } catch (err) {
+      if (err instanceof GitError) throw new Error(`${real} is not in a git repository. Pick a folder with a git repository (run git init there first).`);
+      throw err;
+    }
     assertSafePath(top, 'repository path');
     return top;
   }

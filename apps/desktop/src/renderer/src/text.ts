@@ -12,12 +12,15 @@ const UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200
 
 export const MARKER = '\u2423'; // shown in place of a hidden character
 
-export function safeText(text: string, max = 4_000): string {
-  const clean = text.replace(/\r\n?/g, '\n').replace(UNSAFE, MARKER);
+/** A missing value (a field an older or newer daemon did not send) reads as empty text, never a crash. */
+const asText = (text: unknown): string => (typeof text === 'string' ? text : text === undefined || text === null ? '' : String(text));
+
+export function safeText(text: string | undefined, max = 4_000): string {
+  const clean = asText(text).replace(/\r\n?/g, '\n').replace(UNSAFE, MARKER);
   return clean.length > max ? `${clean.slice(0, max)}\u2026 (${clean.length - max} more characters)` : clean;
 }
 
 /** One line: newlines shown as a return symbol, for titles and lists. */
-export function safeLine(text: string, max = 300): string {
-  return safeText(text.replace(/\n/g, ' \u23ce '), max);
+export function safeLine(text: string | undefined, max = 300): string {
+  return safeText(asText(text).replace(/\n/g, ' \u23ce '), max);
 }

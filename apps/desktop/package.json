@@ -7,13 +7,14 @@
   "main": "out/main/index.js",
   "scripts": {
     "stage-daemon": "node scripts/stage-daemon.mjs",
+    "app": "node scripts/app.mjs",
     "build": "electron-vite build",
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint src e2e scripts",
     "test": "vitest run",
-    "test:e2e": "pnpm run stage-daemon && electron-vite build && playwright test"
+    "test:e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
     "@agent-rooms/protocol": "workspace:*"

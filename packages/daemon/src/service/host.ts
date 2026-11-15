@@ -56,6 +56,21 @@ export function daemonVersion(): string {
   return (JSON.parse(fs.readFileSync(pkg, 'utf8')) as { version: string }).version;
 }
 
+/**
+ * The build stamp the app's staging script wrote next to the staged daemon
+ * (STAGED.json: commit plus a hash of uncommitted changes). Read once at
+ * start, so it names the code this process is running. Absent outside the app.
+ */
+export function daemonStamp(): string | undefined {
+  try {
+    const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../STAGED.json');
+    const stamp = (JSON.parse(fs.readFileSync(file, 'utf8')) as { stamp?: unknown }).stamp;
+    return typeof stamp === 'string' && stamp.length <= 128 ? stamp : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface Host {
   daemon: Daemon;
   api: DaemonApi;
@@ -74,12 +89,14 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
     throw err;
   }
   const build = buildKind();
+  const stamp = daemonStamp();
   const chat = options.chat === false ? undefined : new ChatService(daemon, options.chat ?? {});
   const api = new DaemonApi(daemon, {
     ...(chat ? { chat } : {}),
     readiness: options.readiness ?? ((vendor) => chatReadiness(daemon, vendor)),
     version: daemonVersion(),
     build,
+    ...(stamp ? { stamp } : {}),
     // M1 turns this on when the proxy enforces every agent's network.
     egressEnforced: () => false,
     agentStatus: options.agentStatus ?? (() => agentStatus()),
@@ -109,6 +126,6 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
       });
     }
   });
-  port.post({ type: 'ready', status: { version: daemonVersion(), build, egressEnforced: false } });
+  port.post({ type: 'ready', status: { version: daemonVersion(), build, egressEnforced: false, ...(stamp ? { stamp } : {}) } });
   return { daemon, api, ...(chat ? { chat } : {}), stopped };
 }

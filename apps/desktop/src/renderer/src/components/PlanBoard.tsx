@@ -11,6 +11,7 @@ import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Textarea } from './ui/input';
 import { Untrusted } from './Untrusted';
+import { ItemBoundary } from '../ErrorBoundary';
 
 type Task = PlanWire['tasks'][number];
 
@@ -47,20 +48,28 @@ const STATUS: Record<
 };
 
 /** An acceptance check in words. */
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const list = (items: string[]) => (items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+/** A file check's pattern is a regular expression (engine/src/verify/runner.ts); one without special characters is plain text. */
+const isPlainText = (pattern: string) => !/[\\^$.|?*+()[\]{}]/.test(pattern);
+
+/** What a check proves, in plain words. */
 export function checkText(c: Task['acceptance_checks'][number]): string {
   const s = c.spec;
   switch (s.type) {
     case 'command':
-      return [s.cmd, ...s.args].join(' ');
+      return `\`${[s.cmd, ...s.args].join(' ')}\` succeeds`;
     case 'http':
-      return `${s.url} answers${s.expectStatus ? ` ${s.expectStatus}` : ''}`;
+      return `${s.url} answers${s.expectStatus ? ` with status ${s.expectStatus}` : ''}`;
     case 'file':
-      return s.exists === false ? `${s.path} does not exist` : s.matches ? `${s.path} matches ${s.matches}` : `${s.path} exists`;
+      if (s.exists === false) return `${s.path} does not exist`;
+      if (s.matches === undefined || s.matches === '') return `${s.path} exists`;
+      return isPlainText(s.matches) ? `${s.path} contains \`${s.matches}\`` : `${s.path} has text matching the pattern \`${s.matches}\``;
     case 'diff_policy': {
       const parts = [
-        s.maxFiles ? `at most ${s.maxFiles} files change` : '',
-        s.requirePaths?.length ? `changes ${s.requirePaths.join(', ')}` : '',
-        s.forbidPaths?.length ? `leaves ${s.forbidPaths.join(', ')} alone` : '',
+        s.maxFiles ? `at most ${plural(s.maxFiles, 'file changes', 'files change')}` : '',
+        s.requirePaths?.length ? `${list(s.requirePaths)} ${s.requirePaths.length === 1 ? 'is' : 'are'} changed` : '',
+        s.forbidPaths?.length ? `${list(s.forbidPaths)} ${s.forbidPaths.length === 1 ? 'is' : 'are'} left alone` : '',
       ].filter(Boolean);
       return parts.length > 0 ? parts.join('; ') : 'the change stays within its files';
     }
@@ -259,7 +268,9 @@ export function PlanBoard({ roomId, vendors, onStartPlanning }: { roomId: string
                 {step.length > 1 && <span className="font-normal normal-case tracking-normal text-subtle-foreground">· {step.length} at the same time</span>}
               </div>
               {step.map((t) => (
-                <TaskCard key={t.id} task={t} titles={titles} vendors={vendors} {...(notReady.has(t.owner_agent) ? { problem: notReady.get(t.owner_agent)! } : {})} />
+                <ItemBoundary key={t.id}>
+                  <TaskCard task={t} titles={titles} vendors={vendors} {...(notReady.has(t.owner_agent) ? { problem: notReady.get(t.owner_agent)! } : {})} />
+                </ItemBoundary>
               ))}
             </div>
           ))}

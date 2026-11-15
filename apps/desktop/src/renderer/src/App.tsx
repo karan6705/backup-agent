@@ -150,6 +150,29 @@ function Home({ hasRooms, agents, onNew }: { hasRooms: boolean; agents: AgentSta
   );
 }
 
+const REBUILD_COMMAND = 'pnpm --filter @agent-rooms/desktop app';
+
+/**
+ * The page and the background service come from different builds (a window
+ * reloaded after a rebuild, for example). Running them together can show
+ * rooms wrongly, so the page stops here and says how to fix it.
+ */
+export function RebuildNeeded({ page, service }: { page: string; service: string }) {
+  return (
+    <div data-testid="rebuild-needed" className="flex h-full items-center justify-center bg-background p-8">
+      <Card className="max-w-lg p-6">
+        <h2 className="text-lg font-semibold">Rebuild needed</h2>
+        <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+          This window was built from {safeLine(page, 64)} but the background service is running {safeLine(service, 64)}. Your rooms and their history are safe, but the two
+          should not run together.
+        </p>
+        <p className="mt-3 text-[13px] text-muted-foreground">Quit Agent Rooms, then build and start everything with:</p>
+        <code className="mt-2 block select-all rounded-md bg-muted px-3 py-2 font-mono text-[12px]">{REBUILD_COMMAND}</code>
+      </Card>
+    </div>
+  );
+}
+
 export function App() {
   const client = useQueryClient();
   const { view, go } = useNav();
@@ -168,6 +191,9 @@ export function App() {
   );
   const open = view.kind === 'room' ? rooms.data?.find((r) => r.roomId === view.roomId) : undefined;
   const openNetwork = status.data?.egressEnforced === false;
+
+  // The daemon reports its build stamp only when it runs from the app's staged copy.
+  if (status.data?.stamp && status.data.stamp !== __AR_STAMP__) return <RebuildNeeded page={__AR_STAMP__} service={status.data.stamp} />;
 
   return (
     <div className="grid h-full grid-cols-[15.5rem_minmax(0,1fr)] bg-background">

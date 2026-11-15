@@ -132,7 +132,7 @@ describe('creating a worktree', () => {
     const repo = makeRepo();
     const daemon = await startDaemon({ dataDir: path.join(repo, '.agent-rooms'), logger: silent });
     running.push(daemon);
-    await expect(daemon.worktrees.openRoom(ROOM, repo)).rejects.toThrow(/outside the repository/);
+    await expect(daemon.worktrees.openRoom(ROOM, repo)).rejects.toThrow(/contains the Agent Rooms folder/);
   });
 
   it('never reuses a branch it did not create, and leaves that branch alone', async () => {

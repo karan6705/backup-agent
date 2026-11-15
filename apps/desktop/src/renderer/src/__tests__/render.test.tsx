@@ -307,9 +307,15 @@ describe('the plan board', () => {
   const t = (n: number, deps: number[] = [], owner = 'claude', title = `task ${n}`) => ({ id: id(n), title, owner_agent: owner, allowed_globs: [`src/t${n}/**`], depends_on: deps.map(id), acceptance_checks: [{ spec: { type: 'command' as const, cmd: 'npm', args: ['test'] } }] });
 
   it('says each kind of acceptance check in words', () => {
-    expect(checkText({ spec: { type: 'command', cmd: 'npm', args: ['test'] } })).toBe('npm test');
-    expect(checkText({ spec: { type: 'file', path: 'src/todo.js', matches: 'toggleTodo' } })).toBe('src/todo.js matches toggleTodo');
-    expect(checkText({ spec: { type: 'diff_policy', maxFiles: 3, forbidPaths: ['package.json'] } })).toBe('at most 3 files change; leaves package.json alone');
+    expect(checkText({ spec: { type: 'command', cmd: 'npm', args: ['test'] } })).toBe('`npm test` succeeds');
+    expect(checkText({ spec: { type: 'file', path: 'README.md', matches: 'npm test' } })).toBe('README.md contains `npm test`');
+    expect(checkText({ spec: { type: 'file', path: 'src/todo.js', matches: 'export function toggle\\w+' } })).toBe('src/todo.js has text matching the pattern `export function toggle\\w+`');
+    expect(checkText({ spec: { type: 'file', path: 'dist/app.js', exists: false } })).toBe('dist/app.js does not exist');
+    expect(checkText({ spec: { type: 'file', path: 'LICENSE' } })).toBe('LICENSE exists');
+    expect(checkText({ spec: { type: 'diff_policy', maxFiles: 1 } })).toBe('at most 1 file changes');
+    expect(checkText({ spec: { type: 'diff_policy', maxFiles: 3, forbidPaths: ['package.json'] } })).toBe('at most 3 files change; package.json is left alone');
+    expect(checkText({ spec: { type: 'diff_policy', requirePaths: ['src/a.js', 'src/b.js', 'test/**'] } })).toBe('src/a.js, src/b.js and test/** are changed');
+    expect(checkText({ spec: { type: 'http', url: 'http://localhost:3000/', expectStatus: 200 } })).toBe('http://localhost:3000/ answers with status 200');
   });
 
   it('puts tasks in steps after what they wait for', () => {

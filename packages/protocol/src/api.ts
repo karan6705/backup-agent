@@ -85,59 +85,75 @@ export const ApiResponse = z.union([
 export type ApiResponse = z.infer<typeof ApiResponse>;
 
 // ─── Results ────────────────────────────────────────────────────────────────
+//
+// The UI parses every result with these. They are loose objects (a field a
+// newer daemon adds is ignored) and give optional or newer fields a safe
+// fallback, so a page and a daemon one version apart show what they can
+// instead of breaking. The build stamp check (status.stamp) still asks for a
+// rebuild when the two differ.
 
-export interface StatusResult {
-  version: string;
-  build: 'development' | 'beta' | 'release';
+const Text = (max: number) => z.string().max(max);
+
+export const StatusResult = z.object({
+  version: Text(64),
+  build: z.enum(['development', 'beta', 'release']).catch('development'),
   /** False until the egress proxy enforces each agent's network (M1): the UI shows the open-network warning. */
-  egressEnforced: boolean;
-}
+  egressEnforced: z.boolean().catch(false),
+  /** The build the daemon was staged from (commit, plus a hash of uncommitted changes); the page compares its own. */
+  stamp: Text(128).optional(),
+});
+export type StatusResult = z.infer<typeof StatusResult>;
 
-export interface RoomSummary {
-  roomId: string;
-  repo: string;
-  /** Absent for a room made before rooms had settings (the CLI demo). */
-  /** The room's current settings (the latest change, else the first pin's). */
-  room?: RoomSettings;
-  createdAt: string;
-  lastSeq: number;
+export const RoomSummary = z.object({
+  roomId: Uuid,
+  repo: Text(4096).catch(''),
+  /** The room's current settings (the latest change, else the first pin's). Absent for a room made before rooms had settings (the CLI demo). */
+  room: RoomSettings.optional().catch(undefined),
+  createdAt: Text(64).catch(''),
+  lastSeq: z.number().int().nonnegative().catch(0),
   /** A proposed plan is waiting for the owner. */
-  planWaiting?: boolean;
-}
+  planWaiting: z.boolean().optional().catch(undefined),
+});
+export type RoomSummary = z.infer<typeof RoomSummary>;
 
+/** Events stay unparsed here: the page parses each one, so one it cannot read does not hide the rest. */
+export const TimelinePage = z.object({
+  events: z.array(z.unknown()).max(10_000),
+  /** Pass as afterSeq for the next page; equal to afterSeq when nothing is new. */
+  nextSeq: z.number().int().nonnegative(),
+});
 export interface TimelinePage {
   events: StoredEvent[];
-  /** Pass as afterSeq for the next page; equal to afterSeq when nothing is new. */
   nextSeq: number;
 }
 
-export interface BudgetRow {
-  agent: string;
-  turns: number;
-  inputTokens: number;
-  outputTokens: number;
-  costUsd: number;
-}
+const Count = z.number().nonnegative().catch(0);
+export const BudgetRow = z.object({ agent: Text(64), turns: Count, inputTokens: Count, outputTokens: Count, costUsd: Count });
+export type BudgetRow = z.infer<typeof BudgetRow>;
 
-export interface AgentStatus {
-  vendor: z.infer<typeof AgentVendor>;
-  installed: boolean;
-  version?: string;
+export const AgentStatus = z.object({
+  vendor: AgentVendor,
+  installed: z.boolean().catch(false),
+  version: Text(128).optional().catch(undefined),
   /** The version is in the compat matrix. */
-  verified: boolean;
+  verified: z.boolean().catch(false),
   /** Hidden unless the owner turns on experimental agents. */
-  experimental: boolean;
-  problem?: string;
-}
+  experimental: z.boolean().catch(false),
+  /** Shown, but cannot be picked (for example, turned off until a vendor problem is fixed). */
+  disabled: Text(300).optional().catch(undefined),
+  problem: Text(1_000).optional().catch(undefined),
+});
+export type AgentStatus = z.infer<typeof AgentStatus>;
 
-export interface RoomAgent {
-  agent: string;
-  vendor: z.infer<typeof AgentVendor>;
-  readiness: 'ready' | 'needs_login' | 'not_installed' | 'unavailable';
-  problem?: string;
+export const RoomAgent = z.object({
+  agent: Text(64),
+  vendor: AgentVendor,
+  readiness: z.enum(['ready', 'needs_login', 'not_installed', 'unavailable', 'disabled']).catch('unavailable'),
+  problem: Text(1_000).optional().catch(undefined),
   /** What the agent is good at in this room (the router reads it). */
-  profile: string;
-}
+  profile: Text(1_000).catch(''),
+});
+export type RoomAgent = z.infer<typeof RoomAgent>;
 
 /** A chat agent's state. `failed`: it could not start (see `error`). */
 export const ChatState = z.enum(['starting', 'working', 'idle', 'stopped', 'failed']);
@@ -157,17 +173,18 @@ export const ChatActivity = z.strictObject({
 export type ChatActivity = z.infer<typeof ChatActivity>;
 
 /** A plan as the app shows it. Titles, globs, checks and the summary are the planner's (untrusted). */
-export interface PlanWire {
-  planId: string;
-  version: number;
-  status: 'proposed' | 'approved' | 'rejected' | 'superseded';
-  proposedBy: string;
-  proposedAt: string;
-  decidedAt?: string;
-  note?: string;
-  summary?: string;
-  tasks: Array<z.infer<typeof PlanTask>>;
-}
+export const PlanWire = z.object({
+  planId: Uuid,
+  version: z.number().int().positive(),
+  status: z.enum(['proposed', 'approved', 'rejected', 'superseded']),
+  proposedBy: Text(64).catch('planner'),
+  proposedAt: Text(64).catch(''),
+  decidedAt: Text(64).optional().catch(undefined),
+  note: Text(2_000).optional().catch(undefined),
+  summary: Text(8_000).optional().catch(undefined),
+  tasks: z.array(PlanTask).max(100),
+});
+export type PlanWire = z.infer<typeof PlanWire>;
 
 // ─── Stream ─────────────────────────────────────────────────────────────────
 

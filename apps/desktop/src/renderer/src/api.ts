@@ -4,21 +4,22 @@
  * components render it through ./text.ts, as text only.
  */
 
-import type {
+import {
   AgentStatus,
-  ApiResponse,
-  ApiStream,
   ApprovalCardWire,
   BudgetRow,
   ChatActivity,
-  ChatMode,
-  ChatSettings,
   PlanWire,
   RoomAgent,
   RoomSummary,
   StatusResult,
   TimelinePage,
+  type ApiResponse,
+  type ApiStream,
+  type ChatMode,
+  type ChatSettings,
 } from '@agent-rooms/protocol';
+import { parseEvent, parseList, parseResult, parseStream, type TimelineEvent, type UnreadableEvent } from './lib/parse';
 
 export class ApiError extends Error {
   constructor(
@@ -29,10 +30,22 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, params: unknown = {}): Promise<T> {
-  const r: ApiResponse = await window.agentRooms.request(method, params);
-  if (!r.ok) throw new ApiError(r.error.code, r.error.message);
-  return r.result as T;
+async function raw(method: string, params: unknown = {}): Promise<unknown> {
+  const r = (await window.agentRooms.request(method, params)) as Partial<ApiResponse> | undefined;
+  if (!r || typeof r !== 'object') throw new ApiError('failed', 'No answer from the background service.');
+  if (r.ok === false) {
+    const e = (r as { error?: { code?: unknown; message?: unknown } }).error;
+    throw new ApiError(typeof e?.code === 'string' ? e.code : 'failed', typeof e?.message === 'string' ? e.message.slice(0, 2_000) : 'The request failed.');
+  }
+  return (r as { result?: unknown }).result;
+}
+
+/** A call whose result the page only needs to succeed (acknowledgements). */
+const call = async (method: string, params: unknown = {}): Promise<void> => void (await raw(method, params));
+
+async function timelinePage(roomId: string, afterSeq: number, limit: number): Promise<{ events: TimelineEvent[]; nextSeq: number; count: number }> {
+  const page = parseResult(TimelinePage, await raw('timeline.page', { roomId, afterSeq, limit }), 'a timeline page');
+  return { events: page.events.flatMap((e) => parseEvent(e) ?? []), nextSeq: page.nextSeq, count: page.events.length };
 }
 
 export interface NewRoomInput {
@@ -42,26 +55,35 @@ export interface NewRoomInput {
 }
 
 export const api = {
-  status: () => call<StatusResult>('status'),
-  rooms: () => call<RoomSummary[]>('rooms.list'),
-  agents: () => call<AgentStatus[]>('agents.status'),
-  createRoom: (repo: string, room: NewRoomInput) => call<{ roomId: string; repo: string }>('room.create', { repo, room }),
-  timeline: (roomId: string, afterSeq: number, limit = 200) => call<TimelinePage>('timeline.page', { roomId, afterSeq, limit }),
-  waiting: (roomId?: string) => call<ApprovalCardWire[]>('approvals.waiting', roomId ? { roomId } : {}),
-  answer: (requestId: string, granted: boolean, typed?: string) => call<{ answered: true }>('approval.answer', { requestId, granted, ...(typed !== undefined ? { typed } : {}) }),
+  status: async () => parseResult(StatusResult, await raw('status'), 'its status'),
+  rooms: async () => parseList(RoomSummary, await raw('rooms.list')),
+  agents: async () => parseList(AgentStatus, await raw('agents.status')),
+  createRoom: async (repo: string, room: NewRoomInput) => {
+    const r = (await raw('room.create', { repo, room })) as { roomId?: unknown; repo?: unknown } | undefined;
+    if (typeof r?.roomId !== 'string') throw new ApiError('failed', 'The room was not created.');
+    return { roomId: r.roomId, repo: typeof r.repo === 'string' ? r.repo : repo };
+  },
+  timeline: timelinePage,
+  waiting: async (roomId?: string) => parseList(ApprovalCardWire, await raw('approvals.waiting', roomId ? { roomId } : {})),
+  answer: (requestId: string, granted: boolean, typed?: string) => call('approval.answer', { requestId, granted, ...(typed !== undefined ? { typed } : {}) }),
   message: (roomId: string, to: string, body: string, mode?: ChatMode, rounds?: number) =>
-    call<{ messageId: string }>('owner.message', { roomId, to, body, ...(mode ? { mode } : {}), ...(rounds !== undefined ? { rounds } : {}) }),
-  stop: (roomId: string) => call<{ stopped: true }>('chat.stop', { roomId }),
-  planStart: (roomId: string, goal: string) => call<{ messageId: string }>('plan.start', { roomId, goal }),
-  plans: (roomId: string) => call<PlanWire[]>('plans', { roomId }),
-  planDecide: (roomId: string, planId: string, approve: boolean, note?: string) =>
-    call<{ status: string }>('plan.decide', { roomId, planId, approve, ...(note ? { note } : {}) }),
-  roomSettings: (roomId: string, chat: ChatSettings) => call<{ saved: true }>('room.settings', { roomId, chat }),
-  budgets: (roomId: string) => call<BudgetRow[]>('budgets', { roomId }),
-  roomAgents: (roomId: string) => call<RoomAgent[]>('room.agents', { roomId }),
-  chatActivity: () => call<ChatActivity[]>('chat.activity', {}),
+    call('owner.message', { roomId, to, body, ...(mode ? { mode } : {}), ...(rounds !== undefined ? { rounds } : {}) }),
+  stop: (roomId: string) => call('chat.stop', { roomId }),
+  planStart: (roomId: string, goal: string) => call('plan.start', { roomId, goal }),
+  plans: async (roomId: string) => parseList(PlanWire, await raw('plans', { roomId })),
+  planDecide: (roomId: string, planId: string, approve: boolean, note?: string) => call('plan.decide', { roomId, planId, approve, ...(note ? { note } : {}) }),
+  roomSettings: (roomId: string, chat: ChatSettings) => call('room.settings', { roomId, chat }),
+  budgets: async (roomId: string) => parseList(BudgetRow, await raw('budgets', { roomId })),
+  roomAgents: async (roomId: string) => parseList(RoomAgent, await raw('room.agents', { roomId })),
+  chatActivity: async () => parseList(ChatActivity, await raw('chat.activity', {})),
 };
 
-export function onStream(listener: (m: ApiStream) => void): () => void {
-  return window.agentRooms.onStream(listener);
+export type StreamMessage = ApiStream | { stream: 'unreadable-event'; event: UnreadableEvent };
+
+/** Every stream message, parsed; one that cannot be read is dropped (an unreadable event still reaches its timeline). */
+export function onStream(listener: (m: StreamMessage) => void): () => void {
+  return window.agentRooms.onStream((m: unknown) => {
+    const parsed = parseStream(m);
+    if (parsed) listener(parsed);
+  });
 }

@@ -22,6 +22,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { buildStamp } from './build-stamp.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.resolve(here, '..');
@@ -39,7 +40,8 @@ function nodeGyp() {
   return gyp;
 }
 
-console.log(`Staging the daemon for Electron ${electronVersion} in ${path.relative(root, out)}`);
+const stamp = buildStamp(root);
+console.log(`Staging the daemon (build ${stamp}) for Electron ${electronVersion} in ${path.relative(root, out)}`);
 run('pnpm', ['--filter', '@agent-rooms/daemon...', 'build'], root);
 fs.rmSync(out, { recursive: true, force: true });
 run('pnpm', ['--filter', '@agent-rooms/daemon', 'deploy', '--prod', '--legacy', '--config.package-import-method=copy', out], root);
@@ -54,5 +56,5 @@ for (const name of ['better-sqlite3', 're2']) {
   console.log(`Rebuilding ${name} for Electron ${electronVersion}`);
   run(process.execPath, [gyp, 'rebuild', `--target=${electronVersion}`, `--arch=${process.arch}`, '--dist-url=https://electronjs.org/headers', '-j', 'max'], dir);
 }
-fs.writeFileSync(path.join(out, 'STAGED.json'), `${JSON.stringify({ electron: electronVersion, arch: process.arch }, null, 2)}\n`);
+fs.writeFileSync(path.join(out, 'STAGED.json'), `${JSON.stringify({ electron: electronVersion, arch: process.arch, stamp }, null, 2)}\n`);
 console.log('Staged.');

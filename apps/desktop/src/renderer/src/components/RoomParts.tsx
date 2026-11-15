@@ -260,7 +260,7 @@ function Profile({ roomId, agent, profile }: { roomId: string; agent: string; pr
         className="group/profile mt-0.5 flex w-full items-start gap-1 text-left text-[12px] text-subtle-foreground hover:text-muted-foreground"
         title="What this agent is good at. The router reads it."
       >
-        <span className="min-w-0 flex-1">Good at {safeLine(profile, 300)}</span>
+        <span className="min-w-0 flex-1">{profile ? `Good at ${safeLine(profile, 300)}` : 'Add what this agent is good at'}</span>
         <Pencil className="mt-0.5 size-3 shrink-0 opacity-0 group-hover/profile:opacity-100" />
       </button>
     );
@@ -435,6 +435,17 @@ export function CreateRoom({ agents, onCreated, onCancel }: { agents: AgentStatu
   const [busy, setBusy] = useState(false);
   const room: NewRoomInput = { name: name.trim() || repo.split('/').filter(Boolean).at(-1) || 'Room', agents: picked.map((v) => ({ agent: v, vendor: v })), planner };
   const valid = repo.startsWith('/') && picked.length > 0 && picked.includes(planner);
+  const pickFolder = async () => {
+    try {
+      const folder = await window.agentRooms.pickFolder();
+      if (folder) {
+        setRepo(folder);
+        setError(undefined);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
   const submit = async () => {
     setBusy(true);
     setError(undefined);
@@ -461,14 +472,21 @@ export function CreateRoom({ agents, onCreated, onCancel }: { agents: AgentStatu
             <CardDescription>A room connects your agents to one git repository. They start in read-only chat; nothing changes until you approve a plan.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Label>
-              Git repository
-              <div className="relative">
-                <FolderGit2 className="pointer-events-none absolute left-2.5 top-2 size-4 text-subtle-foreground" />
-                <Input data-testid="room-repo" value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="/Users/you/code/project" spellCheck={false} className="pl-8 font-mono text-[12px]" />
+            <div className="space-y-1.5">
+              <span className="text-[13px] font-medium">Git repository</span>
+              <div className="flex items-center gap-2">
+                <div data-testid="room-repo" className={cn('flex min-w-0 flex-1 items-center gap-2 rounded-md border border-input px-2.5 py-1.5', !repo && 'text-subtle-foreground')}>
+                  <FolderGit2 className="size-4 shrink-0 text-subtle-foreground" />
+                  <span className="truncate font-mono text-[12px]" title={repo}>
+                    {repo ? safeLine(repo, 300) : 'No folder chosen'}
+                  </span>
+                </div>
+                <Button type="button" variant="outline" data-testid="room-pick-folder" onClick={() => void pickFolder()}>
+                  {repo ? 'Change' : 'Choose folder'}
+                </Button>
               </div>
-              <span className="text-[12px] font-normal text-muted-foreground">The full path of a folder with a git repository.</span>
-            </Label>
+              <span className="text-[12px] text-muted-foreground">A folder with a git repository. Not your home folder or a system folder.</span>
+            </div>
             <Label>
               Name <span className="sr-only">(optional)</span>
               <Input data-testid="room-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder={repo.split('/').filter(Boolean).at(-1) || 'Optional'} />

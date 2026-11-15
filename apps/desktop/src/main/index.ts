@@ -11,7 +11,7 @@
  *   and one channel for the stream.
  */
 
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, session, Tray, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, Tray, type IpcMainInvokeEvent } from 'electron';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { DaemonHost } from './daemon-host.js';
 import { findSystemNode, MIN_NODE_MAJOR } from './node.js';
 import { contentSecurityPolicy, isTrustedSender, WEB_PREFERENCES } from './security.js';
+import { rebuildPage, stagedMismatch } from './stamp.js';
 
 // Started from a shell where it is set (VS Code sets it), Electron would run as Node; children must not inherit it.
 delete process.env.ELECTRON_RUN_AS_NODE;
@@ -40,11 +41,29 @@ if (!app.requestSingleInstanceLock()) {
   void main();
 }
 
+function daemonDir(): string {
+  return app.isPackaged ? path.join(process.resourcesPath, 'daemon') : path.join(app.getAppPath(), '.daemon');
+}
 function daemonEntry(): string {
-  const base = app.isPackaged ? path.join(process.resourcesPath, 'daemon') : path.join(app.getAppPath(), '.daemon');
-  const entry = path.join(base, 'dist', 'service', 'host-main.js');
-  if (!fs.existsSync(entry)) throw new Error(`the staged daemon is missing (${entry}); run: pnpm --filter @agent-rooms/desktop stage-daemon`);
-  return entry;
+  return path.join(daemonDir(), 'dist', 'service', 'host-main.js');
+}
+
+/** Why the daemon cannot start with this app (missing, or built from other code), or undefined. */
+function daemonProblem(): string | undefined {
+  if (!fs.existsSync(daemonEntry())) return 'The background service has not been built for this app yet.';
+  return stagedMismatch(daemonDir());
+}
+
+/** The daemon and this window come from different builds: say so, start nothing, let the owner quit. */
+async function rebuildNeeded(reason: string): Promise<void> {
+  await app.whenReady();
+  log(`not starting: ${reason}`);
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  const win = new BrowserWindow({ width: 640, height: 420, title: 'Agent Rooms: rebuild needed', webPreferences: { ...WEB_PREFERENCES } });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  void win.loadURL(rebuildPage(reason));
+  app.on('window-all-closed', () => app.quit());
 }
 
 function daemonEnv(): Record<string, string> {
@@ -61,6 +80,8 @@ function daemonEnv(): Record<string, string> {
 }
 
 async function main(): Promise<void> {
+  const problem = daemonProblem();
+  if (problem) return rebuildNeeded(problem);
   await app.whenReady();
   const daemon = new DaemonHost({ entry: daemonEntry(), env: daemonEnv(), log });
   daemon.start().then(
@@ -84,6 +105,14 @@ async function main(): Promise<void> {
     if (!trusted(e)) throw new Error('refused: not our page');
     if (typeof method !== 'string' || method.length > 64) throw new Error('refused: bad method');
     return daemon.request(method, params ?? {});
+  });
+  // The system folder picker for a new room. The page passes nothing; the daemon still checks the folder it gets.
+  ipcMain.handle('dialog:pick-folder', async (e) => {
+    if (!trusted(e)) throw new Error('refused: not our page');
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const options = { title: 'Choose a git repository', buttonLabel: 'Choose', properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> };
+    const r = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    return r.canceled ? undefined : r.filePaths[0];
   });
   daemon.onStream((m) => {
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('api:stream', m);

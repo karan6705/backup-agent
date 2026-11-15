@@ -39,6 +39,8 @@ import { decidePlan, roomPlans } from '../coordinator/plan.js';
 export interface DaemonApiOptions {
   version: string;
   build: StatusResult['build'];
+  /** The staged build's stamp (see host.ts daemonStamp). */
+  stamp?: string;
   /** Whether the egress proxy enforces agent network (false until M1). */
   egressEnforced: () => boolean;
   agentStatus: () => Promise<AgentStatus[]>;
@@ -148,7 +150,7 @@ export class DaemonApi {
   private async dispatch(req: ApiRequest): Promise<unknown> {
     switch (req.method) {
       case 'status':
-        return { version: this.options.version, build: this.options.build, egressEnforced: this.options.egressEnforced() } satisfies StatusResult;
+        return { version: this.options.version, build: this.options.build, egressEnforced: this.options.egressEnforced(), ...(this.options.stamp ? { stamp: this.options.stamp } : {}) } satisfies StatusResult;
       case 'rooms.list':
         return this.roomsList();
       case 'room.create':

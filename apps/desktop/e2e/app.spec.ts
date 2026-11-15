@@ -9,6 +9,13 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** Answer the next native folder picker with `folder` (the dialog runs in the main process). */
+async function pickFolderAs(app: ElectronApplication, folder: string): Promise<void> {
+  await app.evaluate(({ dialog }, f) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [f] })) as unknown as typeof dialog.showOpenDialog;
+  }, folder);
+}
+
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
@@ -55,7 +62,7 @@ test('starts the daemon, keeps the page away from Node, and quits through the or
     bridge: Object.keys((window as unknown as { agentRooms: object }).agentRooms).sort(),
     frozen: Object.isFrozen((window as unknown as { agentRooms: object }).agentRooms),
   }));
-  expect(surface).toEqual({ require: 'undefined', process: 'undefined', bridge: ['onStream', 'request'], frozen: true });
+  expect(surface).toEqual({ require: 'undefined', process: 'undefined', bridge: ['onStream', 'pickFolder', 'request'], frozen: true });
 
   // Requests go through the daemon's parser: unknown methods and bad params are refused.
   const replies = await page.evaluate(async () => {
@@ -111,7 +118,14 @@ test('M5: creates a room from a git repo, shows its timeline, sends messages, an
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await expect(page.getByTestId('daemon-status')).toHaveText(/^Daemon /, { timeout: 30_000 });
   await page.getByTestId('new-room').click();
-  await page.getByTestId('room-repo').fill(fs.realpathSync(repo));
+  // A home folder is refused by the daemon, in plain words.
+  await pickFolderAs(app, fs.realpathSync(os.homedir()));
+  await page.getByTestId('room-pick-folder').click();
+  await page.getByTestId('room-create').click();
+  await expect(page.getByTestId('room-error')).toContainText('is a home folder');
+  await pickFolderAs(app, fs.realpathSync(repo));
+  await page.getByTestId('room-pick-folder').click();
+  await expect(page.getByTestId('room-repo')).toContainText('todo-app');
   await page.getByTestId('room-name').fill('Todo app');
   await page.getByTestId('room-create').click();
 

@@ -46,14 +46,23 @@ describe('IPC sender check', () => {
 describe('the preload bridge', () => {
   const ipc = () => ({ invoke: vi.fn(async () => ({ ok: true })), on: vi.fn(), removeListener: vi.fn() });
 
-  it('exposes exactly request and onStream, frozen, on fixed channels', async () => {
+  it('exposes exactly request, onStream and pickFolder, frozen, on fixed channels', async () => {
     const i = ipc();
     const bridge = createBridge(i);
-    expect(Object.keys(bridge).sort()).toEqual(['onStream', 'request']);
+    expect(Object.keys(bridge).sort()).toEqual(['onStream', 'pickFolder', 'request']);
     expect(Object.isFrozen(bridge)).toBe(true);
     await bridge.request('status');
     expect(i.invoke).toHaveBeenCalledWith('api:request', 'status', {});
     await expect(bridge.request(42 as unknown as string)).rejects.toThrow('method must be a string');
+  });
+
+  it('the folder picker takes no arguments and returns only a string or nothing', async () => {
+    const i = { ...ipc(), invoke: vi.fn(async () => '/Users/me/code/todo') };
+    const bridge = createBridge(i);
+    await expect((bridge.pickFolder as (...a: unknown[]) => Promise<unknown>)('/etc', { title: 'x' })).resolves.toBe('/Users/me/code/todo');
+    expect(i.invoke).toHaveBeenCalledWith('dialog:pick-folder');
+    i.invoke.mockResolvedValueOnce({ path: '/x' } as never);
+    await expect(bridge.pickFolder()).resolves.toBeUndefined();
   });
 
   it('hands listeners the message only, never the IPC event, and unsubscribes', () => {
