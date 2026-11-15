@@ -15,6 +15,9 @@
  *   note, superseded, approved; planWaiting on the room.
  * - m7: tasks (2026-11-15). An integration branch, a task started and
  *   stopped, its lease released, a saved patch with a secret warning.
+ * - m8: the integrator (2026-11-15). A task reviewed and merged (with a
+ *   review on `verified` and the commit on `done`), a dependent task whose
+ *   check failed, an apply to a new branch and its undo.
  * - newer: fields and values this page does not know (an unknown event
  *   type, extra fields, an unknown readiness). Must not break the window.
  */
@@ -243,6 +246,70 @@ const m7Patches = [
   { taskId: TASK1, agent: 'codex', title: 'Add toggleTodo with tests', savedAt: '2026-11-15T10:05:00.000Z', expiresAt: '2026-11-22T10:05:00.000Z', files: 2, bytes: 812, secretWarning: true, path: `/Users/someone/.agent-rooms/patches/${ROOM}/${TASK1}.patch` },
 ];
 
+// ─── m8 ────────────────────────────────────────────────────────────────────
+const SHA2 = 'b'.repeat(40);
+const APPLY1 = '01a1e000-0000-7000-8000-0000000000e1';
+const REVIEW_OK = {
+  ok: true,
+  integration_commit: SHA,
+  task_commit: 'c'.repeat(40),
+  merge_commit: SHA2,
+  files: [
+    { path: 'src/todo.js', change: 'added' },
+    { path: 'test/todo.test.js', change: 'added' },
+    { path: 'package.json', change: 'added' },
+  ],
+  flags: [{ path: 'package.json', reason: 'package.json scripts changed: they run on install and test' }],
+  out_of_lease: ['package.json'],
+  vendor_state: [],
+  protected: [],
+  checks: [{ id: 'tests-pass', label: '`npm test` succeeds', required: true, outcome: 'passed', output: 'Exit code 0.\n# pass 4', ms: 812 }],
+};
+const REVIEW_FAILED = {
+  ok: false,
+  integration_commit: SHA2,
+  task_commit: 'd'.repeat(40),
+  merge_commit: 'e'.repeat(40),
+  files: [{ path: 'README.md', change: 'modified' }],
+  flags: [],
+  out_of_lease: [],
+  vendor_state: [],
+  protected: [],
+  checks: [{ label: 'README.md contains `npm test`', required: true, outcome: 'failed', output: 'README.md has no text matching the pattern' }],
+};
+const m8Events = room(ROOM, [
+  pin(settings()),
+  ['plan', agent('claude'), { action: 'proposed', plan_id: PLAN1, version: 1, tasks: TASKS }],
+  ['plan', OWNER, { action: 'approved', plan_id: PLAN1, version: 1, tasks: TASKS }],
+  ['repo', COORD, { action: 'integration_created', repo: REPO, fingerprint: FP, config: 'core.hooksPath=', branch: `room/${ROOM}/integration`, base_commit: SHA }],
+  ['task', COORD, { action: 'created', task_id: TASK1 }],
+  ['task', COORD, { action: 'created', task_id: TASK2 }],
+  ['task', COORD, { action: 'started', task_id: TASK1, agent: 'codex' }],
+  ['task', agent('codex'), { action: 'done_reported', task_id: TASK1, agent: 'codex', summary: 'Added toggleTodo' }],
+  ['task', COORD, { action: 'verified', task_id: TASK1, review: REVIEW_OK }],
+  ['approval', COORD, { action: 'requested', request_id: REQ1, expires_at: '2026-11-15T10:20:00.000Z', scope: 'once' }],
+  ['approval', OWNER, { action: 'granted', request_id: REQ1, expires_at: '2026-11-15T10:20:00.000Z', scope: 'once', approver: { kind: 'desktop', id: 'owner' } }],
+  ['task', COORD, { action: 'done', task_id: TASK1, commit: SHA2, note: "Merged into the room's integration branch (bbbbbbbbbbbb)." }],
+  msg('coordinator', 'owner', 'Merged "Add toggleTodo with tests" into the room\'s integration branch (bbbbbbbbbbbb).', 'system'),
+  ['task', COORD, { action: 'started', task_id: TASK2, agent: 'claude' }],
+  ['task', agent('claude'), { action: 'done_reported', task_id: TASK2, agent: 'claude', summary: 'Docs' }],
+  ['task', COORD, { action: 'verified', task_id: TASK2, review: REVIEW_FAILED }],
+  ['task', COORD, { action: 'failed', task_id: TASK2, note: '1 required check did not pass: README.md contains `npm test` (failed). Its work is saved as a patch.' }],
+  ['repo', COORD, { action: 'applied', repo: REPO, fingerprint: FP, config: 'core.hooksPath=', target_branch: 'agent-work', mode: 'new', after_commit: SHA2 }],
+  ['repo', COORD, { action: 'apply_undone', repo: REPO, fingerprint: FP, config: 'core.hooksPath=', target_branch: 'agent-work', mode: 'new', after_commit: SHA2, apply_id: APPLY1 }],
+]);
+const m8Tasks = [
+  { taskId: TASK1, planId: PLAN1, title: 'Add toggleTodo with tests', owner: 'codex', globs: ['src/todo.js', 'test/**'], dependsOn: [], status: 'done', turns: 2, costUsd: 0, dispatched: true, summary: 'Added toggleTodo', review: REVIEW_OK, mergedCommit: SHA2 },
+  { taskId: TASK2, planId: PLAN1, title: 'Document toggleTodo in the README', owner: 'claude', globs: ['README.md'], dependsOn: [TASK1], status: 'failed', note: '1 required check did not pass.', turns: 1, costUsd: 0.04, dispatched: true, review: REVIEW_FAILED },
+];
+const m8Apply = {
+  integration: { branch: `room/${ROOM}/integration`, commit: SHA2, baseCommit: SHA, commits: 2 },
+  mergedTasks: 1,
+  checkout: { branch: 'main', clean: true },
+  branches: [{ name: 'main', commit: SHA, current: true }],
+  applies: [{ applyId: APPLY1, branch: 'agent-work', mode: 'new', after: SHA2, at: '2026-11-15T10:30:00.000Z', undone: true, canUndo: false }],
+};
+
 // ─── newer ─────────────────────────────────────────────────────────────────
 const newerEvents = [
   ...room(ROOM, [pin(convSettings), msg('owner', 'all', 'hello')]),
@@ -307,6 +374,23 @@ export const VERSIONS: Record<string, { rec: Recording; unreadable: number }> = 
           budgets: [],
           tasks: m7Tasks,
           patches: m7Patches,
+        },
+      },
+      roomAgents: { [ROOM]: agentsOf(true) },
+    },
+    unreadable: 0,
+  },
+  m8: {
+    rec: {
+      rooms: [summary(ROOM, m8Events, settings())],
+      perRoom: {
+        [ROOM]: {
+          events: m8Events,
+          plans: [{ planId: PLAN1, version: 1, status: 'approved', proposedBy: 'claude', proposedAt: '2026-11-12T10:00:30.000Z', decidedAt: '2026-11-12T10:01:00.000Z', tasks: TASKS }],
+          budgets: [],
+          tasks: m8Tasks,
+          patches: [],
+          applyState: m8Apply,
         },
       },
       roomAgents: { [ROOM]: agentsOf(true) },

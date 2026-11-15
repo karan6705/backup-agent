@@ -19,7 +19,7 @@ import { TooltipProvider } from '../components/ui/tooltip';
 export interface Recording {
   status?: unknown;
   rooms: unknown[];
-  perRoom: Record<string, { events: unknown[]; plans: unknown[]; budgets: unknown[]; tasks?: unknown[]; patches?: unknown[] }>;
+  perRoom: Record<string, { events: unknown[]; plans: unknown[]; budgets: unknown[]; tasks?: unknown[]; patches?: unknown[]; applyState?: unknown }>;
   /** room.agents answers by room; a room not listed answers from its settings, each agent ready with a profile. */
   roomAgents?: Record<string, unknown[]>;
   agents?: unknown[];
@@ -48,6 +48,7 @@ export function recordedBridge(rec: Recording) {
     budgets: (p) => room(p)?.budgets ?? [],
     tasks: (p) => room(p)?.tasks ?? [],
     patches: (p) => room(p)?.patches ?? [],
+    'apply.state': (p) => room(p)?.applyState ?? { checkout: { clean: true }, branches: [], applies: [], mergedTasks: 0 },
     'room.agents': (p) => {
       const listed = rec.roomAgents?.[roomId(p)];
       if (listed) return listed;

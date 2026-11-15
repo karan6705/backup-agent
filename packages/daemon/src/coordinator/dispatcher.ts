@@ -35,6 +35,7 @@ import type { LaunchedAgent } from '../agents/launch.js';
 import { startWorkAgent, type WorkStarter } from '../chat/start.js';
 import { taskLimits } from '../chat/settings.js';
 import { disabledReason } from '../features.js';
+import { INTEGRATOR } from '../worktrees/manager.js';
 import { COORDINATOR } from './actor.js';
 import { PatchStore } from './patches.js';
 import { roomPlans } from './plan.js';
@@ -75,8 +76,8 @@ export type EndOutcome = 'failed' | 'cancelled';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** What a check proves, for the agent's brief (the app words these for the owner). */
-function checkLine(c: AcceptanceCheck): string {
+/** What a check proves, for the agent's brief and the integrator's review (the app words these for the owner). */
+export function checkLine(c: AcceptanceCheck): string {
   const s = c.spec;
   switch (s.type) {
     case 'command':
@@ -120,6 +121,7 @@ export class Dispatcher {
   private readonly running = new Map<string, Running>();
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly activityListeners = new Set<(a: ChatActivity) => void>();
+  private readonly finishedListeners = new Set<(roomId: string, taskId: string) => void>();
   private readonly timers: Array<ReturnType<typeof setInterval>> = [];
   private readonly offDone: () => void;
   private stopped = false;
@@ -146,6 +148,22 @@ export class Dispatcher {
   /** Running task agents now, for one room or all. */
   activity(roomId?: string): ChatActivity[] {
     return [...this.running.values()].filter((r) => (!roomId || r.roomId === roomId) && r.agent && !r.ending).map((r) => this.activityOf(r, 'working'));
+  }
+
+  /** A task's work was committed and its session ended: it is ready for the integrator. */
+  onTaskFinished(listener: (roomId: string, taskId: string) => void): () => void {
+    this.finishedListeners.add(listener);
+    return () => this.finishedListeners.delete(listener);
+  }
+
+  /** Whether the dispatcher still has this task (its agent, or its commit after report_done). */
+  isRunning(taskId: string): boolean {
+    return this.running.has(taskId);
+  }
+
+  /** Start every task that is ready now (after a merge, its dependents). */
+  advanceRoom(roomId: string): Promise<number> {
+    return this.queue(roomId, () => this.advance(roomId));
   }
 
   /** Tasks running in a room (the chat service treats them as busy). */
@@ -296,7 +314,14 @@ export class Dispatcher {
       }
       this.daemon.leases.releaseTask(r.roomId, r.task.taskId);
       this.running.delete(r.task.taskId);
-      this.note(r.roomId, `${r.task.owner} reported "${r.task.title}" done: ${line}. It waits for the integrator, which merges only after your approval.`);
+      this.note(r.roomId, `${r.task.owner} reported "${r.task.title}" done: ${line}. The integrator checks it next, and merges only after your approval.`);
+      for (const l of this.finishedListeners) {
+        try {
+          l(r.roomId, r.task.taskId);
+        } catch {
+          // A listener's failure never affects a task.
+        }
+      }
     });
   }
 
@@ -339,7 +364,7 @@ export class Dispatcher {
     await this.stopAgent(r);
     const current = roomTasks(this.daemon.store, roomId).find((t) => t.taskId === task.taskId);
     let chain: string[] = [];
-    if (current && (current.status === 'planned' || current.status === 'working')) {
+    if (current && (current.status === 'planned' || current.status === 'working' || current.status === 'verifying')) {
       const ended = this.daemon.store.transaction(() => {
         const e = this.daemon.store.append({ room_id: roomId, type: 'task', ...COORDINATOR, causal_chain: [], payload: { action: outcome, task_id: task.taskId, note: note.slice(0, 2_000) } }).event;
         this.daemon.leases.releaseTask(roomId, task.taskId, [e.id]);
@@ -354,31 +379,35 @@ export class Dispatcher {
     this.emit(this.activityOf(r, 'stopped'));
   }
 
-  /** Save the work left in a task's worktrees, then remove them. A worktree whose work cannot be saved is kept, and the room is told. */
+  /**
+   * Save the work left in a task's worktrees, then remove them all (the
+   * agent's and the integrator's). The integrator's worktree holds only a
+   * candidate merge of that same work, so it is not saved. A worktree whose
+   * work cannot be saved is kept, with the rest of the task's, and the room is told.
+   */
   private async removeWorktrees(roomId: string, task: TaskView, chain: string[]): Promise<void> {
     const rows = this.daemon.store.read.worktrees({ roomId, taskId: task.taskId }).filter((w) => w.status !== 'removed');
+    if (rows.length === 0) return;
     for (const row of rows) {
-      if (row.status === 'created') {
-        try {
-          const work = await this.daemon.worktrees.workPatch(row);
-          if (work) {
-            const saved = this.patches.save(roomId, task.taskId, { agent: row.agent, title: task.title }, work.patch, work.files);
-            this.note(
-              roomId,
-              `${row.agent}'s unfinished work on "${task.title}" is saved as a patch (${plural(saved.files, 'file', 'files')}), readable only by you, for 7 days. You can delete it from the plan board.` +
-                (saved.secretWarning ? ' Warning: the patch contains something that looks like a secret. It is not shown here; check the patch before you share it.' : ''),
-              chain,
-            );
-          }
-        } catch (err) {
-          this.note(roomId, `${row.agent}'s unfinished work on "${task.title}" could not be saved (${(err as Error).message}), so its worktree is kept at ${row.path}.`, chain);
-          continue;
+      if (row.status !== 'created' || row.agent === INTEGRATOR) continue;
+      try {
+        const work = await this.daemon.worktrees.workPatch(row);
+        if (work) {
+          const saved = this.patches.save(roomId, task.taskId, { agent: row.agent, title: task.title }, work.patch, work.files);
+          this.note(
+            roomId,
+            `${row.agent}'s unfinished work on "${task.title}" is saved as a patch (${plural(saved.files, 'file', 'files')}), readable only by you, for 7 days. You can delete it from the plan board.` +
+              (saved.secretWarning ? ' Warning: the patch contains something that looks like a secret. It is not shown here; check the patch before you share it.' : ''),
+            chain,
+          );
         }
+      } catch (err) {
+        this.note(roomId, `${row.agent}'s unfinished work on "${task.title}" could not be saved (${(err as Error).message}), so its worktree is kept at ${row.path}.`, chain);
+        return;
       }
-      const report = await this.daemon.worktrees.removeTask(roomId, task.taskId, 'task ended', chain);
-      for (const f of report.failed) this.note(roomId, `Could not remove ${f.path}: ${f.error}`, chain);
-      break; // removeTask removed every worktree of the task
     }
+    const report = await this.daemon.worktrees.removeTask(roomId, task.taskId, 'task ended', chain);
+    for (const f of report.failed) this.note(roomId, `Could not remove ${f.path}: ${f.error}`, chain);
   }
 
   private async stopAgent(r: Running): Promise<void> {

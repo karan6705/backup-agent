@@ -304,6 +304,12 @@ export function mergeFlags(changes: ChangedFile[]): MergeFlag[] {
  */
 export const VENDOR_STATE_PATHS = ['.claude/.cc-writes'] as const;
 
+/** Whether a repository path (with `/` separators) is one of VENDOR_STATE_PATHS or inside one. Path only; the disk is not read. */
+export function isVendorStatePath(relative: string): boolean {
+  const p = relative.replace(/\/+$/, '');
+  return VENDOR_STATE_PATHS.some((v) => p === v || p.startsWith(`${v}/`));
+}
+
 /**
  * Whether a worktree-relative path is vendor state: one of VENDOR_STATE_PATHS
  * or inside one, or a folder that holds nothing else (git lists the

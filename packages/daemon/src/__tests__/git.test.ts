@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as os from 'node:os';
 
 const execFile = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -10,7 +11,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execFile,
 }));
 
-const { createGit } = await import('../worktrees/git.js');
+const { createGit, gitSubcommand } = await import('../worktrees/git.js');
 
 afterEach(() => {
   execFile.mockReset();
@@ -62,8 +63,39 @@ describe('createGit', () => {
   });
 });
 
+describe('no push (Stage A)', () => {
+  it('refuses push and send-pack before git runs, after -c pairs too', async () => {
+    const git = createGit();
+    for (const args of [['push'], ['push', 'origin', 'main'], ['-c', 'a.b=c', 'push'], ['send-pack', '.'], ['--no-optional-locks', 'push'], ['--exec-path=/tmp', 'push']]) {
+      await expect(git(args, { cwd: os.tmpdir() })).rejects.toThrow(/never pushes/);
+    }
+    expect(execFile).not.toHaveBeenCalled();
+  });
+
+  it('names the subcommand after -c pairs and allowed global flags', () => {
+    expect(gitSubcommand(['-c', 'x=y', '-c', 'z=w', 'commit'])).toBe('commit');
+    expect(gitSubcommand(['--no-optional-locks', 'status'])).toBe('status');
+    expect(gitSubcommand([])).toBeUndefined();
+  });
+
+  it('no daemon source asks git to push', () => {
+    const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== '__tests__') walk(p);
+        } else if (p.endsWith('.ts') && !p.endsWith(path.join('worktrees', 'git.ts')) && /\[\s*(?:'-c',[^\]]*)?'push'/.test(fs.readFileSync(p, 'utf8'))) offenders.push(path.relative(src, p));
+      }
+    };
+    walk(src);
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe('process launches in the daemon', () => {
-  it('happen only in worktrees/git.ts, the login home backup exclusion, the vendor sign-in and the package installer', () => {
+  it('happen only in worktrees/git.ts, the login home backup exclusion, the vendor sign-in, the package installer and the check sandbox', () => {
     const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -81,13 +113,20 @@ describe('process launches in the daemon', () => {
     // cli/agent-login.ts runs only the checked vendor binary's own sign-in (`grok login`, `gemini`), argument arrays, shell: false.
     // chat/start.ts runs only the resolved claude binary's own `auth status --json` (reads only loggedIn), an argument array, no shell.
     // installs/npm.ts runs only sandbox-exec with the daemon's profile, then node and npm's own entry point, argument arrays, shell: false.
+    // coordinator/check-sandbox.ts runs only sandbox-exec with the no-network check profile, then the approved check command, argument arrays, shell: false.
     expect(offenders.sort()).toEqual([
       path.join('agents', 'codex-home.ts'),
       path.join('chat', 'start.ts'),
       path.join('cli', 'agent-login.ts'),
+      path.join('coordinator', 'check-sandbox.ts'),
       path.join('installs', 'npm.ts'),
       path.join('worktrees', 'git.ts'),
     ]);
+    const check = fs.readFileSync(path.join(src, 'coordinator', 'check-sandbox.ts'), 'utf8');
+    expect(check.match(/\bspawn\(/g)).toHaveLength(1);
+    expect(check).toContain("spawn(SANDBOX_EXEC, ['-f', profile, ...argv], {");
+    expect(check).toContain('shell: false');
+    expect(check).toContain('onlyLoopback: true');
     const chat = fs.readFileSync(path.join(src, 'chat', 'start.ts'), 'utf8');
     expect(chat.match(/run\(/g)).toHaveLength(1);
     expect(chat).toContain("run(bin, ['auth', 'status', '--json'],");

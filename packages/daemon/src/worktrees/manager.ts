@@ -44,7 +44,30 @@ import {
 } from '@agent-rooms/protocol';
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { EventStore } from '../store/event-store.js';
-import { createGit, gitOk, GitError, type GitRunner } from './git.js';
+import { VENDOR_STATE_PATHS } from '../policy/paths.js';
+import { createGit, gitOk, GitError, type GitResult, type GitRunner } from './git.js';
+
+/** The integrator's worktrees use this id in the agent's place: `room/<room>/integrator/<task>`. No room agent may take it. */
+export const INTEGRATOR = 'integrator';
+
+/**
+ * Stage everything, then put vendor state (policy/paths.ts) back as it was.
+ * Not an exclude pathspec: git refuses to add when a pathspec names an
+ * ignored path, and an owner's global gitignore often ignores these.
+ */
+async function stageWork(git: GitRunner, dir: string): Promise<void> {
+  await gitOk(git, dir, ['add', '--all', '--', '.']);
+  await gitOk(git, dir, ['reset', '-q', '--', ...VENDOR_STATE_PATHS]);
+}
+
+/** git for one room's repository: every call checks the room's pinned config first. */
+export interface RoomGit {
+  repo: string;
+  /** Any exit code; `cwd` defaults to the repository. */
+  run(args: readonly string[], cwd?: string): Promise<GitResult>;
+  /** Throws GitError unless git exits 0. */
+  ok(args: readonly string[], cwd?: string): Promise<string>;
+}
 
 export interface Worktree {
   roomId: string;
@@ -265,6 +288,26 @@ export class WorktreeManager {
     });
   }
 
+  /**
+   * Record an apply to one of the owner's branches, or its undo (M8). The pin
+   * (repo, fingerprint, config) is copied unchanged, as for a settings change.
+   */
+  recordApply(
+    roomId: string,
+    fields: { action: 'applied' | 'apply_undone'; target_branch: string; mode: 'new' | 'fast_forward' | 'merge'; before_commit?: string; after_commit: string; apply_id?: string },
+    causalChain: string[],
+  ): StoredEvent {
+    const pin = this.pinOf(roomId);
+    if (!pin) throw new Error(`room ${roomId} has no pin`);
+    return this.store.append({
+      room_id: roomId,
+      type: 'repo',
+      ...COORDINATOR,
+      causal_chain: causalChain.slice(-64),
+      payload: { repo: pin.repo, fingerprint: pin.fingerprint, config: pin.config, ...fields },
+    }).event;
+  }
+
   /** Forget a room's fingerprint, e.g. when the room ends. */
   closeRoom(roomId: string): void {
     this.rooms.delete(roomId);
@@ -379,6 +422,49 @@ export class WorktreeManager {
   }
 
   /**
+   * git for a room's repository (the integrator and Apply, M8). Every call
+   * checks the pinned config first, as every other git call here does.
+   * `cwd` must be an absolute path: the repository, one of this room's
+   * worktrees, or a folder git lists as a worktree of the repository.
+   */
+  gitFor(roomId: string): RoomGit {
+    const repo = this.rooms.get(roomId)?.repo;
+    if (!repo) throw new Error(`room ${roomId} is not open; call openRoom first`);
+    const run = async (args: readonly string[], cwd = repo) => {
+      if (!path.isAbsolute(cwd)) throw new Error('git folder must be an absolute path');
+      assertSafePath(cwd, 'git folder');
+      await this.checkConfig(roomId, repo);
+      return this.git(args, { cwd });
+    };
+    return {
+      repo,
+      run,
+      ok: async (args, cwd) => {
+        const r = await run(args, cwd);
+        if (r.code !== 0) throw new GitError(args, r);
+        return r.stdout;
+      },
+    };
+  }
+
+  /**
+   * The integrator's worktree for a task: a fresh checkout of the room's
+   * integration branch on `room/<room>/integrator/<task>`, where the task's
+   * work is merged and checked (M8). An earlier one for the task is removed
+   * first. It goes with the task's other worktrees when the task ends.
+   */
+  async createIntegrator(roomId: string, taskId: string, causalChain: string[] = []): Promise<Worktree> {
+    const task = this.store.read.task(taskId);
+    if (!task || task.roomId !== roomId) throw new Error(`task ${taskId} is not in room ${roomId}`);
+    for (const row of this.store.read.worktrees({ roomId, taskId }).filter((w) => w.agent === INTEGRATOR && w.status !== 'removed')) {
+      const report = emptyReport();
+      await this.removeRecorded(row, 'replaced by a new review', causalChain, report);
+      if (report.failed.length > 0) throw new Error(report.failed[0]!.error);
+    }
+    return this.make({ roomId, agent: INTEGRATOR, taskId, base: integrationBranchName(roomId), causalChain });
+  }
+
+  /**
    * Everything a task's worktree holds that its base does not: the agent's
    * commits, staged and unstaged changes and new files (not ignored ones), as
    * one binary-safe patch. Undefined when nothing changed. Stages in the
@@ -387,7 +473,7 @@ export class WorktreeManager {
   async workPatch(row: Worktree): Promise<{ patch: string; files: string[] } | undefined> {
     const dir = this.ownedPath(row);
     await this.checkConfig(row.roomId, row.repo);
-    await gitOk(this.git, dir, ['add', '--all', '--', '.']);
+    await stageWork(this.git, dir);
     const files = (await gitOk(this.git, dir, ['diff', '--cached', '--name-only', '-z', row.baseCommit, '--'])).split('\0').filter(Boolean);
     if (files.length === 0) return undefined;
     const patch = await gitOk(this.git, dir, ['diff', '--cached', '--binary', '--no-color', '--no-ext-diff', row.baseCommit, '--']);
@@ -396,13 +482,14 @@ export class WorktreeManager {
 
   /**
    * Commit a finished task's work on its own branch (the daemon as author,
-   * hooks off as for every git call), for the integrator. Returns the commit,
+   * hooks off as for every git call), for the integrator. Vendor state
+   * (policy/paths.ts VENDOR_STATE_PATHS) is left out. Returns the commit,
    * or undefined when there was nothing to commit.
    */
   async commitWork(row: Worktree, message: string): Promise<string | undefined> {
     const dir = this.ownedPath(row);
     await this.checkConfig(row.roomId, row.repo);
-    await gitOk(this.git, dir, ['add', '--all', '--', '.']);
+    await stageWork(this.git, dir);
     const staged = await this.git(['diff', '--cached', '--quiet'], { cwd: dir });
     if (staged.code === 0) return undefined;
     await gitOk(this.git, dir, ['-c', `user.name=Agent Rooms (${row.agent})`, '-c', 'user.email=agent-rooms@localhost.invalid', '-c', 'commit.gpgSign=false', 'commit', '--no-verify', '--quiet', '-m', message.slice(0, 2_000)]);

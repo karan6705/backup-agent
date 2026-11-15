@@ -14,6 +14,10 @@
  *   set (one could point git at another repository or inject config), no
  *   system config, no credential prompts, and never an agent's API key.
  *
+ * - No push, ever, in Stage A: `push` and `send-pack` are refused here, so
+ *   nothing the daemon does can send commits anywhere. Pushing stays a
+ *   thing the owner does by hand.
+ *
  * This is the only file in the daemon that imports child_process;
  * git.test.ts fails if another one does.
  */
@@ -77,9 +81,24 @@ export function gitEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
   return env;
 }
 
+/** Subcommands the daemon never runs: nothing it does sends commits anywhere. */
+const REFUSED_SUBCOMMANDS = new Set(['push', 'send-pack']);
+
+/** Global options allowed before the subcommand, besides `-c key=value`. */
+const GLOBAL_FLAGS = new Set(['--no-optional-locks']);
+
+/** The subcommand of a git argument list: the first argument after any `-c key=value` pairs and allowed global flags. */
+export function gitSubcommand(args: readonly string[]): string | undefined {
+  let i = 0;
+  while (args[i] === '-c' || GLOBAL_FLAGS.has(args[i] ?? '')) i += args[i] === '-c' ? 2 : 1;
+  return args[i];
+}
+
 export function createGit(binary = 'git'): GitRunner {
   return async (args, { cwd }) => {
     args.forEach((arg, i) => assertSafePath(arg, `git argument ${i}`));
+    const sub = gitSubcommand(args);
+    if (sub === undefined || sub.startsWith('-') || REFUSED_SUBCOMMANDS.has(sub)) throw new Error(`refusing git ${String(sub)}: the daemon never pushes (Stage A)`);
     return new Promise((resolve, reject) => {
       execFile(
         binary,

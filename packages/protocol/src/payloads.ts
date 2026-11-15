@@ -6,11 +6,14 @@
 import { z } from 'zod';
 import { globError } from './globs.js';
 import { AGENT_ID_RE, UUID_RE } from './ids.js';
-import { findUnsafePathChar, isDaemonBranchName, isIntegrationBranchName } from './validators.js';
+import { findUnsafePathChar, isDaemonBranchName, isIntegrationBranchName, isOwnerBranchName } from './validators.js';
 
 export const AgentId = z.string().regex(AGENT_ID_RE, 'agent id must match ^[a-z][a-z0-9-]{0,31}$');
 export const Uuid = z.string().regex(UUID_RE, 'must be a lower-case UUID');
 export const IsoTime = z.iso.datetime({ offset: false });
+
+/** A full git object id: 40 hex digits (SHA-1) or 64 (SHA-256). */
+export const CommitSha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'must be a full git object id');
 
 /** 32 KiB of text. Bodies are untrusted and scrubbed before they are stored. */
 export const MAX_BODY_CHARS = 32_768;
@@ -95,6 +98,50 @@ export const PlanPayload = z.strictObject({
  * verification; only the coordinator marks a task done.
  */
 export const AGENT_TASK_ACTIONS = ['claim_requested', 'handoff_requested', 'done_reported'] as const;
+
+const RepoPath = z.string().min(1).max(4096);
+
+/**
+ * What the integrator found for a task (M8), recorded on `verified`: the
+ * candidate merge (the task's work merged onto the integration branch in the
+ * integrator's own worktree), every changed file, the merge flags, changes
+ * outside the task's files, check files the task changed (the checks ran
+ * with the earlier version), and each acceptance check's outcome. Check
+ * output is the checked code's own output (untrusted, scrubbed).
+ */
+export const TaskReview = z.strictObject({
+  /** Every required check passed and the merge had no conflicts. */
+  ok: z.boolean(),
+  /** The integration branch's commit the review was made against. */
+  integration_commit: CommitSha,
+  /** The task branch's commit that was merged. */
+  task_commit: CommitSha.optional(),
+  /** The candidate merge commit; merging moves the integration branch to exactly this. */
+  merge_commit: CommitSha.optional(),
+  files: z.array(z.strictObject({ path: RepoPath, change: z.enum(['added', 'modified', 'deleted', 'other']) })).max(2_000),
+  flags: z.array(z.strictObject({ path: RepoPath, reason: z.string().max(300) })).max(500),
+  out_of_lease: z.array(RepoPath).max(500),
+  /** Vendor state left out of the merge (policy/paths.ts VENDOR_STATE_PATHS). */
+  vendor_state: z.array(RepoPath).max(100),
+  /** Check files the task changed; the checks ran with the version from before this task. */
+  protected: z.array(z.strictObject({ path: RepoPath, reason: z.string().max(300) })).max(200),
+  /** Files that conflict with the integration branch (the merge was not made). */
+  conflicts: z.array(RepoPath).max(500).optional(),
+  checks: z
+    .array(
+      z.strictObject({
+        id: z.string().max(64).optional(),
+        label: z.string().max(400),
+        required: z.boolean(),
+        outcome: z.enum(['passed', 'failed', 'not_run']),
+        output: z.string().max(4_000).optional(),
+        ms: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .max(32),
+  /** Why the review could not be made, when it could not. */
+  problem: z.string().max(2_000).optional(),
+});
 export const TaskPayload = z.strictObject({
   action: z.enum([
     'created',
@@ -104,6 +151,8 @@ export const TaskPayload = z.strictObject({
     'started',
     'handed_off',
     'handoff_denied',
+    /** The integrator's review (M8): checks run, candidate merge made. The task stays verifying until the owner approves the merge. */
+    'verified',
     'done',
     'failed',
     'cancelled',
@@ -113,6 +162,10 @@ export const TaskPayload = z.strictObject({
   to: AgentId.optional(),
   note: Body.optional(),
   summary: Body.optional(),
+  /** verified: the review. */
+  review: TaskReview.optional(),
+  /** done: the integration branch's commit after the merge. */
+  commit: CommitSha.optional(),
 });
 
 // ─── lease ──────────────────────────────────────────────────────────────────
@@ -138,8 +191,6 @@ export const LeasePayload = z
 
 // ─── worktree ───────────────────────────────────────────────────────────────
 
-/** A full git object id: 40 hex digits (SHA-1) or 64 (SHA-256). */
-export const CommitSha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'must be a full git object id');
 
 /** An absolute local path the daemon passes to git, free of the characters rule 7 refuses. */
 export const LocalPath = z
@@ -219,7 +270,14 @@ export const RoomSettings = z.strictObject({
 export const RepoPayload = z
   .strictObject({
     /** `settings_changed`: the owner changed the room's settings; the pin itself (repo, fingerprint, config) is copied unchanged. */
-    action: z.enum(['pinned', 'repinned', 'settings_changed', 'integration_created']),
+    /**
+     * `applied`: with the owner's approval, the integration branch was brought
+     * into one of the owner's branches (`target_branch`), which was at
+     * `before_commit` (absent for a new branch) and is now at `after_commit`.
+     * `apply_undone`: that apply (`apply_id`, the `applied` event) was undone,
+     * the branch reset to `before_commit` (or deleted, for a new branch).
+     */
+    action: z.enum(['pinned', 'repinned', 'settings_changed', 'integration_created', 'applied', 'apply_undone']),
     repo: LocalPath,
     /** sha256 of the raw local config listing, included files expanded. */
     fingerprint: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest'),
@@ -230,12 +288,22 @@ export const RepoPayload = z
     /** integration_created: the room's integration branch and the commit it starts from (never the owner's own branch). */
     branch: z.string().refine(isIntegrationBranchName, 'branch must be room/<room>/integration').optional(),
     base_commit: CommitSha.optional(),
+    target_branch: z.string().refine(isOwnerBranchName, 'not a branch name Agent Rooms writes to').optional(),
+    mode: z.enum(['new', 'fast_forward', 'merge']).optional(),
+    before_commit: CommitSha.optional(),
+    after_commit: CommitSha.optional(),
+    apply_id: Uuid.optional(),
   })
   .refine((r) => !r.room || r.room.agents.some((a) => a.agent === r.room!.planner), { message: 'the planner must be one of the room agents' })
   .refine((r) => r.action !== 'settings_changed' || r.room !== undefined, { message: 'a settings change carries the settings' })
   .refine((r) => (r.action === 'integration_created') === (r.branch !== undefined && r.base_commit !== undefined), {
     message: 'only integration_created carries a branch and a base commit, and it carries both',
-  });
+  })
+  .refine((r) => (r.action === 'applied' || r.action === 'apply_undone') === (r.target_branch !== undefined && r.after_commit !== undefined && r.mode !== undefined), {
+    message: 'only an apply (or its undo) names a target branch, a mode and the commit after, and it names all three',
+  })
+  .refine((r) => (r.action === 'apply_undone') === (r.apply_id !== undefined), { message: 'only an undo names the apply it undoes' })
+  .refine((r) => r.mode !== 'new' || r.before_commit === undefined, { message: 'a new branch has no commit before' });
 
 // ─── tool_request / decision / approval ─────────────────────────────────────
 
@@ -381,6 +449,7 @@ export type PlanPayload = z.infer<typeof PlanPayload>;
 export type PlanTask = z.infer<typeof PlanTask>;
 export type AcceptanceCheck = z.infer<typeof AcceptanceCheck>;
 export type TaskPayload = z.infer<typeof TaskPayload>;
+export type TaskReview = z.infer<typeof TaskReview>;
 export type LeasePayload = z.infer<typeof LeasePayload>;
 export type RepoPayload = z.infer<typeof RepoPayload>;
 export type RoomSettings = z.infer<typeof RoomSettings>;

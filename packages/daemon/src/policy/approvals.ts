@@ -6,7 +6,7 @@
  */
 
 import { randomInt } from 'node:crypto';
-import type { GrantScope, StoredEvent } from '@agent-rooms/protocol';
+import type { CardSubject, GrantScope, StoredEvent } from '@agent-rooms/protocol';
 import { COORDINATOR } from '../coordinator/actor.js';
 import type { EventStore } from '../store/event-store.js';
 
@@ -32,6 +32,8 @@ export interface ApprovalCard {
   /** The events that led here, oldest first, ending with the tool request. */
   chain: StoredEvent[];
   remote: boolean;
+  /** A coordinator step the app shows its own way (M8: a merge with its review, an apply, an undo). */
+  subject?: CardSubject;
 }
 
 export interface ApprovalAnswer {
@@ -61,6 +63,8 @@ export interface ApprovalOutcome {
   /** The `granted` event, when granted. */
   eventId?: string;
   reason: string;
+  /** Nobody answered in time (or the daemon stopped first). */
+  expired?: boolean;
 }
 
 interface Pending {
@@ -231,7 +235,7 @@ export class ApprovalService {
       causal_chain: [],
       payload: { action: 'expired', request_id: requestId, expires_at: p.card.expiresAt, scope: p.card.scope },
     });
-    this.settle(requestId, { granted: false, scope: p.card.scope, reason: 'no answer within 15 minutes' });
+    this.settle(requestId, { granted: false, scope: p.card.scope, reason: 'no answer within 15 minutes', expired: true });
   }
 
   private settle(requestId: string, outcome: ApprovalOutcome): void {

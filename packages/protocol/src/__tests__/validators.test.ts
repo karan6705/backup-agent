@@ -1,6 +1,6 @@
 /** Rule 7: values bound for git or a shell. */
 import { describe, it, expect } from 'vitest';
-import { assertSafePath, assertSafeText, branchName, findUnsafeChar, findUnsafePathChar, isDaemonBranchName } from '../validators.js';
+import { assertSafePath, assertSafeText, branchName, findUnsafeChar, findUnsafePathChar, isDaemonBranchName, isOwnerBranchName } from '../validators.js';
 import { uuidv7, UUID_V7_RE } from '../ids.js';
 
 const room = '0192f1a2-7b3c-7d4e-8f5a-6b7c8d9e0f1a';
@@ -105,5 +105,31 @@ describe('uuidv7', () => {
     expect(a).toMatch(UUID_V7_RE);
     expect(b).toMatch(UUID_V7_RE);
     expect(a < b).toBe(true);
+  });
+});
+
+describe('isOwnerBranchName (Apply to my branch, M8)', () => {
+  it.each(['main', 'agent-work', 'feature/todo', 'release_1.2', 'v2'])('accepts %s', (name) => {
+    expect(isOwnerBranchName(name)).toBe(true);
+  });
+
+  it.each([
+    ['a room branch', `room/${room}/integration`],
+    ['a task branch', `room/${room}/codex/${task}`],
+    ['an option', '-f'],
+    ['HEAD', 'HEAD'],
+    ['..', 'a..b'],
+    ['//', 'a//b'],
+    ['a trailing slash', 'a/'],
+    ['a trailing dot', 'a.'],
+    ['.lock', 'x.lock'],
+    ['a dot segment', 'a/.hidden'],
+    ['a space', 'with space'],
+    ['@{', 'a@{1}'],
+    ['a shell character', 'a;b'],
+    ['U+3000', 'a　b'],
+    ['too long', 'a'.repeat(201)],
+  ])('refuses %s', (_why, name) => {
+    expect(isOwnerBranchName(name)).toBe(false);
   });
 });

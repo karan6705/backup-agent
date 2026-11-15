@@ -37,6 +37,9 @@ import type { Readiness } from '../chat/start.js';
 import { profileOf } from '../chat/settings.js';
 import { decidePlan, roomPlans } from '../coordinator/plan.js';
 import type { Dispatcher } from '../coordinator/dispatcher.js';
+import type { Integrator } from '../coordinator/integrator.js';
+import { ApplyRefused } from '../worktrees/apply.js';
+import { INTEGRATOR } from '../worktrees/manager.js';
 import { roomTasks } from '../coordinator/task-view.js';
 
 export interface DaemonApiOptions {
@@ -46,6 +49,8 @@ export interface DaemonApiOptions {
   stamp?: string;
   /** Runs approved plans (M7). Absent in tests that only check the API surface. */
   dispatcher?: Dispatcher;
+  /** Merges finished tasks and applies the room's work to the owner's branches (M8). */
+  integrator?: Integrator;
   /** Whether the egress proxy enforces agent network (false until M1). */
   egressEnforced: () => boolean;
   agentStatus: () => Promise<AgentStatus[]>;
@@ -82,7 +87,8 @@ export function cardToWire(card: ApprovalCard): ApprovalCardWire {
     ...(card.typedCode ? { typedCode: card.typedCode } : {}),
     scope: card.scope,
     expiresAt: card.expiresAt,
-    ...(card.details ? { details: card.details } : {}),
+    ...(card.details ? { details: card.details.slice(0, 32).map((d) => d.slice(0, 4_096)) } : {}),
+    ...(card.subject ? { subject: card.subject } : {}),
     chain: card.chain.slice(-128),
     remote: card.remote,
   };
@@ -216,6 +222,25 @@ export class DaemonApi {
         this.needRoom(req.params.roomId);
         if (!this.dispatcherOrFail().patches.delete(req.params.roomId, req.params.taskId)) throw new ApiFailure('not_found', 'no such patch');
         return { deleted: true };
+      case 'merge.review':
+        this.needRoom(req.params.roomId);
+        return this.refusing(() => this.integratorOrFail().review(req.params.roomId, req.params.taskId));
+      case 'merge.request':
+        this.needRoom(req.params.roomId);
+        await this.refusing(() => this.integratorOrFail().requestReview(req.params.roomId, req.params.taskId));
+        return { requested: true };
+      case 'apply.state':
+        this.needRoom(req.params.roomId);
+        return this.refusing(() => this.integratorOrFail().applyState(req.params.roomId));
+      case 'apply.request': {
+        this.needRoom(req.params.roomId);
+        const plan = await this.refusing(() => this.integratorOrFail().requestApply(req.params.roomId, req.params.branch, req.params.create));
+        return { requested: true, mode: plan.mode };
+      }
+      case 'apply.undo':
+        this.needRoom(req.params.roomId);
+        await this.refusing(() => this.integratorOrFail().requestUndo(req.params.roomId, req.params.applyId));
+        return { requested: true };
       case 'room.settings':
         return this.roomSettings(req.params);
       case 'plan.start':
@@ -230,6 +255,21 @@ export class DaemonApi {
 
   private needRoom(roomId: string): void {
     if (!this.daemon.store.rooms().some((r) => r.roomId === roomId)) throw new ApiFailure('not_found', 'no such room');
+  }
+
+  private integratorOrFail(): Integrator {
+    if (!this.options.integrator) throw new ApiFailure('refused', 'merging needs the integrator, which is off here');
+    return this.options.integrator;
+  }
+
+  /** Run a step whose refusals (an apply that cannot be done cleanly, a task in the wrong state) answer `refused`. */
+  private async refusing<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof ApiFailure) throw err;
+      throw new ApiFailure(err instanceof ApplyRefused ? 'refused' : 'failed', (err as Error).message);
+    }
   }
 
   private dispatcherOrFail(): Dispatcher {
@@ -249,6 +289,8 @@ export class DaemonApi {
     const settings = RoomSettings.safeParse({ ...params.room, trust: 'own', owner: 'owner' });
     if (!settings.success) throw new ApiFailure('invalid_request', settings.error.issues[0]?.message ?? 'invalid room');
     if (!settings.data.agents.some((a) => a.agent === settings.data.planner)) throw new ApiFailure('invalid_request', 'the planner must be one of the room agents');
+    const reserved = settings.data.agents.find((a) => a.agent === INTEGRATOR || a.agent === 'coordinator' || a.agent === 'owner');
+    if (reserved) throw new ApiFailure('invalid_request', `"${reserved.agent}" is a name Agent Rooms uses itself; pick another name for this agent`);
     const off = settings.data.agents.find((a) => disabledReason(a.vendor));
     if (off) throw new ApiFailure('refused', `${off.vendor} cannot be added to a room. ${disabledReason(off.vendor)}`);
     const roomId = uuidv7();

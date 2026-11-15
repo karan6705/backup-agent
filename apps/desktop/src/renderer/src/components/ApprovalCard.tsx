@@ -1,5 +1,5 @@
 import type { ApprovalCardWire, StoredEvent } from '@agent-rooms/protocol';
-import { ChevronRight, Clock, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { ChevronRight, Clock, GitMerge, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useSecondsLeft } from '../hooks';
 import { cn } from '../lib/utils';
@@ -8,6 +8,7 @@ import { AgentAvatar } from './ui/avatar';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { MergeReview } from './MergeReview';
 import { Untrusted } from './Untrusted';
 
 export interface CardAnswer {
@@ -34,6 +35,7 @@ const ASKS: Record<string, string> = {
   write_in_lease: 'wants to change a file',
   read_outside: 'wants to read outside the repository',
   merge: 'wants to merge its work',
+  apply: 'wants to change your branch',
   push: 'wants to push or deploy',
   plan_execute: 'wants to run the plan',
   repo_config: 'needs you to accept a changed git config',
@@ -110,7 +112,17 @@ function Countdown({ seconds }: { seconds: number }) {
  * is denied). A typed confirmation needs the exact `CONFIRM <code>` before
  * Allow works. `compact` is the version inline in the chat.
  */
+/** Who the card is from, in the header: an agent, or Agent Rooms itself for its own steps. */
+function cardTitle(card: ApprovalCardWire): string {
+  if (card.subject?.kind === 'apply') return 'Agent Rooms wants to change your branch';
+  if (card.subject?.kind === 'undo') return 'Agent Rooms wants to undo an apply';
+  if (card.subject?.kind === 'merge') return `${safeLine(card.agent, 32)} finished a task: merge it?`;
+  return `${card.agent === 'coordinator' ? 'Agent Rooms' : safeLine(card.agent, 32)} ${ASKS[card.category] ?? 'needs your approval'}`;
+}
+
 export function ApprovalCard({ card, onAnswer, compact = false, vendor }: { card: ApprovalCardWire; onAnswer: (a: CardAnswer) => Promise<void>; compact?: boolean; vendor?: string }) {
+  const [reviewing, setReviewing] = useState(false);
+  const isMerge = card.subject?.kind === 'merge';
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -138,9 +150,7 @@ export function ApprovalCard({ card, onAnswer, compact = false, vendor }: { card
     >
       <header className={cn('flex items-center gap-2 px-3 py-2', danger ? 'bg-destructive-soft' : 'bg-warning-soft')}>
         {danger ? <ShieldAlert className="size-4 shrink-0 text-destructive" /> : <AgentAvatar name={card.agent} {...(vendor ? { vendor } : {})} size="sm" />}
-        <h3 className="min-w-0 flex-1 font-medium leading-snug">
-          {safeLine(card.agent, 32)} {ASKS[card.category] ?? 'needs your approval'}
-        </h3>
+        <h3 className="min-w-0 flex-1 font-medium leading-snug">{cardTitle(card)}</h3>
         <Countdown seconds={seconds} />
       </header>
 
@@ -207,10 +217,19 @@ export function ApprovalCard({ card, onAnswer, compact = false, vendor }: { card
         <Button data-testid="card-deny" variant="outline" disabled={busy || seconds === 0} onClick={() => void answer(false)}>
           Deny
         </Button>
-        <Button data-testid="card-allow" variant={danger ? 'destructive' : 'success'} disabled={busy || !codeOk || seconds === 0} onClick={() => void answer(true)}>
-          Allow
-        </Button>
+        {isMerge ? (
+          // A merge is allowed only from its review, once the diff, flags and checks are on screen.
+          <Button data-testid="card-review" variant="success" disabled={busy || seconds === 0} onClick={() => setReviewing(true)}>
+            <GitMerge />
+            Review the merge
+          </Button>
+        ) : (
+          <Button data-testid="card-allow" variant={danger ? 'destructive' : 'success'} disabled={busy || !codeOk || seconds === 0} onClick={() => void answer(true)}>
+            Allow
+          </Button>
+        )}
       </footer>
+      {reviewing && <MergeReview card={card} onAnswer={onAnswer} onClose={() => setReviewing(false)} />}
     </article>
   );
 }

@@ -44,6 +44,17 @@ describe('data from every version', () => {
 });
 
 describe('tasks', () => {
+  it('shows a merged task, a failed check with its output, and the apply history', async () => {
+    const { errors } = await renderEveryScreen(VERSIONS.m8!.rec);
+    expect(errors).toEqual([]);
+    const states = screen.getAllByTestId('task-state');
+    expect(states.map((s) => s.getAttribute('data-status'))).toEqual(['done', 'failed']);
+    expect(states[0]!.textContent).toContain("In the room's integration branch at bbbbbbbb.");
+    expect(states[1]!.textContent).toContain('README.md has no text matching the pattern');
+    expect(await screen.findByTestId('apply-panel')).toBeTruthy();
+    expect(screen.getByTestId('apply-row').textContent).toContain('undone');
+  });
+
   it('shows each task\'s state, why it stopped, Retry, and the saved patch with its warning and Delete now', async () => {
     const { errors } = await renderEveryScreen(VERSIONS.m7!.rec);
     expect(errors).toEqual([]);

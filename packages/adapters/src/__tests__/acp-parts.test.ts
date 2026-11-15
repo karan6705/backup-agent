@@ -110,6 +110,15 @@ describe('the Seatbelt profile', () => {
     expect(allow).toBeGreaterThan(deny);
   });
 
+  it('keeps network on by default; onlyLoopback (acceptance checks) allows only this machine, and no unix sockets', () => {
+    expect(seatbeltProfile(paths)).not.toContain('network');
+    const p = seatbeltProfile({ ...paths, onlyLoopback: true });
+    expect(p).toContain('(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*"))');
+    expect(p).not.toContain('unix-socket');
+    // The egress proxy port wins when both are given.
+    expect(seatbeltProfile({ ...paths, onlyLoopback: true, onlyLocalPort: 4321 })).toContain('(allow network-outbound (remote ip "localhost:4321"))');
+  });
+
   it('is available only on macOS with sandbox-exec present', () => {
     expect(seatbeltAvailable('darwin', () => true)).toBe(true);
     expect(seatbeltAvailable('darwin', () => false)).toBe(false);

@@ -1,6 +1,6 @@
 import type { PatchWire, PlanWire, TaskWire } from '@agent-rooms/protocol';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CircleCheck, ClipboardList, FileCode2, FileDiff, Play, RotateCcw, Sparkles, Trash2, TriangleAlert, X } from 'lucide-react';
+import { ChevronRight, CircleCheck, ClipboardList, FileCode2, FileDiff, GitMerge, Play, RotateCcw, Sparkles, Trash2, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, onStream } from '../api';
 import { cn } from '../lib/utils';
@@ -12,6 +12,9 @@ import { Card } from './ui/card';
 import { Textarea } from './ui/input';
 import { Untrusted } from './Untrusted';
 import { ItemBoundary } from '../ErrorBoundary';
+import { useLive } from '../live';
+import { ApplyPanel } from './ApplyPanel';
+import { CheckResults, ReviewWarnings } from './MergeReview';
 
 type Task = PlanWire['tasks'][number];
 
@@ -79,7 +82,7 @@ export function checkText(c: Task['acceptance_checks'][number]): string {
 const TASK_STATE: Record<TaskWire['status'], { label: string; variant: 'secondary' | 'warning' | 'success' | 'destructive' | 'default' }> = {
   planned: { label: 'Waiting to start', variant: 'secondary' },
   working: { label: 'Working', variant: 'default' },
-  verifying: { label: 'Done, waiting for merge', variant: 'success' },
+  verifying: { label: 'Done, being checked', variant: 'success' },
   done: { label: 'Merged', variant: 'success' },
   failed: { label: 'Failed', variant: 'destructive' },
   stopped: { label: 'Stopped', variant: 'warning' },
@@ -90,7 +93,24 @@ function TaskState({ roomId, state, waiting }: { roomId: string; state: TaskWire
   const client = useQueryClient();
   const [error, setError] = useState<string>();
   const s = TASK_STATE[state.status];
-  const label = state.status === 'planned' && waiting.length > 0 ? 'Waiting for its dependencies to merge' : s.label;
+  const cardWaiting = useLive((l) => Object.values(l.cards).some((c) => c.subject?.kind === 'merge' && c.subject.taskId === state.taskId));
+  const review = state.review;
+  const label =
+    state.status === 'planned' && waiting.length > 0
+      ? 'Waiting for its dependencies to merge'
+      : state.status === 'verifying' && review?.ok
+        ? cardWaiting
+          ? 'Checks passed: waiting for your review'
+          : 'Checks passed: not merged yet'
+        : s.label;
+  const reviewAgain = async () => {
+    setError(undefined);
+    try {
+      await api.mergeRequest(roomId, state.taskId);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
   const retry = async () => {
     setError(undefined);
     try {
@@ -116,7 +136,27 @@ function TaskState({ roomId, state, waiting }: { roomId: string; state: TaskWire
             Retry
           </Button>
         )}
+        {state.status === 'verifying' && review?.ok && !cardWaiting && (
+          <Button data-testid="task-review" size="sm" variant="outline" className="ml-auto h-6 px-2 text-[12px]" onClick={() => void reviewAgain()}>
+            <GitMerge />
+            Review the merge
+          </Button>
+        )}
       </div>
+      {state.status === 'done' && state.mergedCommit && <p className="text-muted-foreground">In the room's integration branch at {state.mergedCommit.slice(0, 8)}.</p>}
+      {review && (state.status === 'verifying' || state.status === 'failed') && (
+        <details data-testid="task-review-details" className="group" open={state.status === 'failed' && !review.ok}>
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground">
+            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
+            The integrator's checks ({review.checks.filter((c) => c.outcome === 'passed').length} of {review.checks.length} passed
+            {review.flags.length + review.out_of_lease.length > 0 ? `, ${review.flags.length + review.out_of_lease.length} to look at` : ''})
+          </summary>
+          <div className="mt-1.5 space-y-2">
+            <CheckResults review={review} />
+            <ReviewWarnings review={review} />
+          </div>
+        </details>
+      )}
       {state.note && <p className="text-muted-foreground">{safeLine(state.note, 300)}</p>}
       {state.summary && (
         <p className="text-muted-foreground">
@@ -403,6 +443,11 @@ export function PlanBoard({ roomId, vendors, onStartPlanning }: { roomId: string
             </div>
           ))}
         </div>
+        {started && (
+          <ItemBoundary>
+            <ApplyPanel roomId={roomId} />
+          </ItemBoundary>
+        )}
         <SavedWork roomId={roomId} patches={patches.data ?? []} />
         {list.length > 1 && (
           <p className="mt-4 text-[12px] text-subtle-foreground">

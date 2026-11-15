@@ -14,20 +14,6 @@ that will fail or must be un-skipped when it is done.
   supports), with a test run on Windows that a second user is refused.
 - **Added:** 2026-11-06. No Windows build ships until this is closed.
 
-## Wire the merge check into the merge step
-
-- **What:** the integrator (Phase 1 merge queue) must call `mergeFlags()` from
-  `packages/daemon/src/policy/paths.ts` on every branch it is about to merge,
-  with the file contents before and after, and put each flag on the merge
-  approval card. Flagged: `.gitattributes`, CI workflow files, and changed
-  `package.json` scripts.
-- **Why:** these pass acceptance checks yet can run code later (filter and diff
-  drivers, CI with repository secrets, install and test scripts).
-- **Done when:** the skipped test `the merge step shows every merge flag on the
-  approval card` in `packages/daemon/src/__tests__/merge-flags.todo.test.ts`
-  is written against the real merge step and passes.
-- **Added:** 2026-11-06, after step 5.
-
 ## Keychain
 
 - **What:** API keys in the OS keychain, passed only as env vars to the one
@@ -72,10 +58,6 @@ that will fail or must be un-skipped when it is done.
 
 ## Team Board: open items (step 7)
 
-- **Verification after report_done:** the dispatcher (M7) listens: it commits
-  the work on the task branch and ends the session; the task stays
-  `verifying`. The integrator (M8, merge queue with acceptance checks) is
-  what marks it `done` or `failed`.
 - **ask_human answers:** the question reaches the owner as a message; there is
   no CLI command yet for the owner to answer it.
 - **Board token binding uses the connection, not the peer pid.** Node has no
@@ -105,10 +87,38 @@ that will fail or must be un-skipped when it is done.
   (see the agy item below); it comes with re-enabling agy.
 - **The integration branch outlives the room.** `room/<room>/integration`
   stays in the owner's repository (it is the room's, and holds only approved
-  merges once M8 lands). Room deletion should offer to remove it.
+  merges). Room deletion should offer to remove it.
 - **Patch scanning uses the named secret patterns only** (no entropy pass: a
   binary patch and git ids always trip it), so a random-looking token with no
   known prefix is not flagged.
+
+## Integrator (M8): open items
+
+- **Checks run without the project's dependencies.** The integrator's
+  worktree is a fresh checkout: no `node_modules`, and the check sandbox has
+  no network. A project whose tests need packages fails `npm test`. Fix:
+  install from the lockfile into the integrator worktree first, through the
+  installer (npm ci, scripts off, registry through its egress proxy), then
+  run the checks with the network off.
+- **HTTP checks are not run.** They need a running server; the review shows
+  them as "not run", and a required one fails the task.
+- **Check-file protection is by name.** Test folders (`test/`, `tests/`,
+  `__tests__/`, `spec/`...), `*.test.*` and `*.spec.*` files, test runner
+  configs, and the package.json scripts a check calls go back to their
+  earlier version for the checks. A helper module or fixture outside those
+  names that a test imports is not put back (the change is still in the
+  diff the owner reviews).
+- **A conflict fails the task.** Its work is saved as a patch, and Retry
+  starts it again from the integration branch (which has the others' work).
+  Sending the conflict back to the agent in its own worktree comes later.
+- **Stop does not reach the integrator.** Stop ends agents; a running check
+  ends at its time limit (at most 10 minutes) and a merge card expires after
+  15 minutes. Quitting the app stops both.
+- **An expired merge card waits in memory.** After a restart the card comes
+  back by itself (the task is still `verifying` with its review).
+- **Merge commits on the owner's branch are by "Agent Rooms".** Apply makes
+  a merge commit (when it cannot fast-forward) with the daemon as author.
+  Consider the owner's own git identity.
 
 ## Codex adapter: open items (codex 0.165.0)
 
@@ -120,8 +130,10 @@ that will fail or must be un-skipped when it is done.
   `mcpServer/elicitation/request` and reads the tool name from `_meta`).
 - **Writes inside the worktree are not asked about.** Under on-request,
   codex writes in its writable roots without a request, so the lease is
-  checked after the fact. Wire the diff_policy check at report_done (with the
-  merge step) so an out-of-lease change fails the task.
+  checked after the fact: after each turn (a notice), and on the full diff
+  at merge (M8: every change outside the task's files is marked on the merge
+  review, and a plan's diff_policy check fails the task). It does not fail
+  the task by itself: the owner decides on the merge card.
 - **Codex skills load even in untrusted projects.** Agent writes to
   `.agents/**` and any `SKILL.md` are denied; the owner's committed skills
   still load.

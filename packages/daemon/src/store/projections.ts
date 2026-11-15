@@ -57,7 +57,8 @@ export function applyEvent(db: Tx, e: StoredEvent): void {
     case 'task': {
       const p = e.payload;
       // Requests and denials leave the status alone; a done report starts verification.
-      if (p.action === 'claim_requested' || p.action === 'handoff_requested' || p.action === 'claim_denied' || p.action === 'handoff_denied') {
+      // The integrator's review leaves the task verifying.
+      if (p.action === 'claim_requested' || p.action === 'handoff_requested' || p.action === 'claim_denied' || p.action === 'handoff_denied' || p.action === 'verified') {
         db.update(tasks).set({ updatedSeq: e.seq }).where(eq(tasks.taskId, p.task_id)).run();
         return;
       }

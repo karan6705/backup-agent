@@ -24,6 +24,7 @@ import { buildKind } from '../features.js';
 import { agentStatus } from './agents.js';
 import { DaemonApi } from './api.js';
 import { Dispatcher, type DispatcherOptions } from '../coordinator/dispatcher.js';
+import { Integrator, type IntegratorOptions } from '../coordinator/integrator.js';
 import { ChatService, type ChatServiceOptions } from '../chat/chat-service.js';
 import { chatReadiness, type Readiness } from '../chat/start.js';
 import { createUiNotifier, createUiPrompt } from './ui-prompt.js';
@@ -51,6 +52,8 @@ export interface HostOptions {
   readiness?: (vendor: AgentStatus['vendor']) => Promise<Readiness>;
   /** The dispatcher's options (tests: a stand-in starter), or false for none. */
   dispatcher?: DispatcherOptions | false;
+  /** The integrator's options (tests: a stand-in check runner). Off when the dispatcher is. */
+  integrator?: IntegratorOptions;
 }
 
 /** The daemon's own package version. */
@@ -79,6 +82,7 @@ export interface Host {
   api: DaemonApi;
   chat?: ChatService;
   dispatcher?: Dispatcher;
+  integrator?: Integrator;
   /** Resolves after the ordered stop. */
   stopped: Promise<void>;
 }
@@ -96,6 +100,7 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
   const stamp = daemonStamp();
   const chat = options.chat === false ? undefined : new ChatService(daemon, options.chat ?? {});
   const dispatcher = options.dispatcher === false ? undefined : new Dispatcher(daemon, options.dispatcher ?? {});
+  const integrator = dispatcher ? new Integrator(daemon, dispatcher, options.integrator ?? {}) : undefined;
   const api = new DaemonApi(daemon, {
     ...(chat ? { chat } : {}),
     readiness: options.readiness ?? ((vendor) => chatReadiness(daemon, vendor)),
@@ -103,6 +108,7 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
     build,
     ...(stamp ? { stamp } : {}),
     ...(dispatcher ? { dispatcher } : {}),
+    ...(integrator ? { integrator } : {}),
     // M1 turns this on when the proxy enforces every agent's network.
     egressEnforced: () => false,
     agentStatus: options.agentStatus ?? (() => agentStatus()),
@@ -120,7 +126,8 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
       void api.handle((m as { request: unknown }).request).then((response) => port.post({ type: 'response', response }));
     } else if (m.type === 'shutdown' && !stopping) {
       stopping = true;
-      // Task agents (stopped and cleaned up), then chat agents and their checkouts, while the event log is open; then the ordered stop.
+      // Running checks, task agents (stopped and cleaned up), then chat agents and their checkouts, while the event log is open; then the ordered stop.
+      integrator?.stop();
       void (dispatcher?.stop() ?? Promise.resolve())
         .then(() => chat?.stop())
         .then(() => {
@@ -134,7 +141,13 @@ export async function runHost(port: HostPort, options: HostOptions = {}): Promis
     }
   });
   // Tasks a crash or quit left half done are failed and cleaned up (their work saved as patches).
-  if (dispatcher) void dispatcher.recover().catch((err: Error) => daemon.logger.warn('dispatcher recovery failed', { error: err.message }));
+  // Then finished tasks go back through the integrator.
+  if (dispatcher)
+    void dispatcher
+      .recover()
+      .catch((err: Error) => daemon.logger.warn('dispatcher recovery failed', { error: err.message }))
+      .then(() => integrator?.recover())
+      .catch((err: Error) => daemon.logger.warn('integrator recovery failed', { error: err.message }));
   port.post({ type: 'ready', status: { version: daemonVersion(), build, egressEnforced: false, ...(stamp ? { stamp } : {}) } });
-  return { daemon, api, ...(chat ? { chat } : {}), ...(dispatcher ? { dispatcher } : {}), stopped };
+  return { daemon, api, ...(chat ? { chat } : {}), ...(dispatcher ? { dispatcher } : {}), ...(integrator ? { integrator } : {}), stopped };
 }

@@ -53,6 +53,12 @@ export interface SeatbeltPaths {
    * egress allowlist proxy), nothing else. Absent: network stays on.
    */
   onlyLocalPort?: number;
+  /**
+   * No network beyond this machine: outbound connections only to loopback
+   * addresses (any port), so a test may start and reach its own local server.
+   * Used for acceptance checks (M8). Ignored when onlyLocalPort is set.
+   */
+  onlyLoopback?: boolean;
 }
 
 export function sbplPath(p: string): string {
@@ -106,7 +112,7 @@ export function seatbeltProfile(input: SeatbeltPaths): string {
     // Node and Bun resolve real paths, which needs lstat on every parent folder (verified: gemini and
     // opencode die with EPERM otherwise). Metadata only, of those exact folders, never their contents.
     `(allow file-read-metadata ${ancestors([paths.worktree, paths.vendorHome, paths.tempDir, ...(paths.allowFiles ?? [])]).map(literal).join(' ')})`,
-    ...(input.onlyLocalPort !== undefined ? networkOnlyTo(input.onlyLocalPort) : []),
+    ...(input.onlyLocalPort !== undefined ? networkOnlyTo(input.onlyLocalPort) : input.onlyLoopback ? LOOPBACK_ONLY : []),
     '',
   ].join('\n');
 }
@@ -116,6 +122,9 @@ function networkOnlyTo(port: number): string[] {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`not a port: ${port}`);
   return ['(deny network-outbound)', `(allow network-outbound (remote ip "localhost:${port}"))`];
 }
+
+/** Outbound connections only to this machine (verified: a public host and DNS lookups are refused, a local server is reached; unix sockets stay denied, so nothing reaches the system resolver). */
+const LOOPBACK_ONLY = ['(deny network-outbound)', '(allow network-outbound (remote ip "localhost:*"))'];
 
 /** Every parent folder of these paths, up to the root. */
 function ancestors(paths: string[]): string[] {

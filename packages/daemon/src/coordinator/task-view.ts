@@ -51,6 +51,9 @@ export function roomTasks(store: EventStore, roomId: string, events: StoredEvent
         if (status === 'planned' || status === 'working') delete t.note;
       }
       if ((p.action === 'failed' || p.action === 'cancelled') && p.note) t.note = p.note;
+      if (p.action === 'created') delete t.review;
+      if (p.action === 'verified' && p.review) t.review = p.review;
+      if (p.action === 'done' && p.commit) t.mergedCommit = p.commit;
       if (p.action === 'done_reported' && p.summary) t.summary = p.summary;
     } else if (e.type === 'agent' && e.payload.action === 'turn_completed' && e.payload.task_id) {
       const t = tasks.get(e.payload.task_id);

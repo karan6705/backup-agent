@@ -104,3 +104,17 @@ export function isIntegrationBranchName(name: string): boolean {
 export function isDaemonBranchName(name: string): boolean {
   return BRANCH_RE.test(name);
 }
+
+/**
+ * A branch of the owner's that "Apply to my branch" may write to: plain ASCII
+ * (letters, digits, `.`, `_`, `-`, `/`), at most 200 characters, never one of
+ * the daemon's own `room/...` branches, and no shape git refuses (`..`, `//`,
+ * a leading `-` or `.`, a trailing `/`, `.` or `.lock`). The daemon also asks
+ * `git check-ref-format --branch` before using one.
+ */
+export function isOwnerBranchName(name: string): boolean {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/.test(name)) return false;
+  if (name === 'HEAD' || name.startsWith('room/') || name === 'room') return false;
+  if (name.includes('..') || name.includes('//') || name.endsWith('/') || name.endsWith('.') || name.endsWith('.lock')) return false;
+  return name.split('/').every((seg) => seg !== '' && !seg.startsWith('.') && !seg.endsWith('.lock'));
+}

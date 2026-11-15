@@ -6,7 +6,9 @@
 
 import {
   AgentStatus,
+  ApplyState,
   ApprovalCardWire,
+  MergeReviewResult,
   PatchWire,
   TaskWire,
   BudgetRow,
@@ -83,6 +85,11 @@ export const api = {
   taskRetry: (roomId: string, taskId: string) => call('task.retry', { roomId, taskId }),
   patches: async (roomId: string) => parseList(PatchWire, await raw('patches', { roomId })),
   patchDelete: (roomId: string, taskId: string) => call('patch.delete', { roomId, taskId }),
+  mergeReview: async (roomId: string, taskId: string) => parseResult(MergeReviewResult, await raw('merge.review', { roomId, taskId }), 'the merge review'),
+  mergeRequest: (roomId: string, taskId: string) => call('merge.request', { roomId, taskId }),
+  applyState: async (roomId: string) => parseResult(ApplyState, await raw('apply.state', { roomId }), 'your branches'),
+  applyRequest: (roomId: string, branch: string, create: boolean) => call('apply.request', { roomId, branch, create }),
+  applyUndo: (roomId: string, applyId: string) => call('apply.undo', { roomId, applyId }),
 };
 
 export type StreamMessage = ApiStream | { stream: 'unreadable-event'; event: UnreadableEvent };

@@ -12,7 +12,7 @@
 
 import { z } from 'zod';
 import { StoredEvent } from './events.js';
-import { AgentId, AgentVendor, ChatSettings, PlanTask, RoomSettings, Uuid } from './payloads.js';
+import { AgentId, AgentVendor, ChatSettings, CommitSha, PlanTask, RoomSettings, TaskReview, Uuid } from './payloads.js';
 
 export const API_VERSION = 1;
 
@@ -78,6 +78,16 @@ export const ApiRequest = z.discriminatedUnion('method', [
   req('patch.delete', { roomId: Uuid, taskId: Uuid }),
   /** Try a failed or stopped task again, from a fresh worktree. */
   req('task.retry', { roomId: Uuid, taskId: Uuid }),
+  /** A task's merge review (M8): checks, flags, changes outside its files, and the full diff of the candidate merge. */
+  req('merge.review', { roomId: Uuid, taskId: Uuid }),
+  /** Show the merge card for a reviewed task again (after it expired), re-checking first if the integration branch moved. */
+  req('merge.request', { roomId: Uuid, taskId: Uuid }),
+  /** The room's integration branch, the owner's branches and checkout, and earlier applies with whether each can be undone. */
+  req('apply.state', { roomId: Uuid }),
+  /** Ask to bring the integration branch into one of the owner's branches (or a new one). Checked now; then a card. */
+  req('apply.request', { roomId: Uuid, branch: z.string().min(1).max(200), create: z.boolean() }),
+  /** Ask to undo an apply: reset the branch to where it was, only if nothing was added on top since. Checked now; then a card. */
+  req('apply.undo', { roomId: Uuid, applyId: Uuid }),
 ]);
 export type ApiRequest = z.infer<typeof ApiRequest>;
 export type ApiMethod = ApiRequest['method'];
@@ -213,8 +223,80 @@ export const TaskWire = z.object({
   costUsd: z.number().nonnegative().catch(0),
   /** Its plan has been started (approval, or plan.run). */
   dispatched: z.boolean().catch(false),
+  /** The integrator's latest review (M8). Check output in it is untrusted. */
+  review: TaskReview.optional().catch(undefined),
+  /** Merged: the integration branch's commit after the merge. */
+  mergedCommit: z.string().max(64).optional().catch(undefined),
 });
 export type TaskWire = z.infer<typeof TaskWire>;
+
+/** One changed file of a candidate merge, as a unified diff (the task's code: untrusted text). */
+export const DiffFile = z.object({
+  path: Text(4096),
+  change: z.enum(['added', 'modified', 'deleted', 'other']).catch('other'),
+  patch: Text(400_000).catch(''),
+  binary: z.boolean().catch(false),
+  /** Cut to fit; the full change is on the task's branch. */
+  truncated: z.boolean().catch(false),
+});
+export type DiffFile = z.infer<typeof DiffFile>;
+
+export const MergeReviewResult = z.object({
+  taskId: Uuid,
+  review: TaskReview,
+  /** The integration branch moved since this review: it is checked again before any merge. */
+  stale: z.boolean().catch(false),
+  diff: z.array(DiffFile).max(2_000),
+  /** Some files' diffs were left out to fit. */
+  diffTruncated: z.boolean().catch(false),
+});
+export type MergeReviewResult = z.infer<typeof MergeReviewResult>;
+
+/** An earlier apply to one of the owner's branches. */
+export const ApplyWire = z.object({
+  applyId: Uuid,
+  branch: Text(200),
+  mode: z.enum(['new', 'fast_forward', 'merge']).catch('merge'),
+  before: Text(64).optional().catch(undefined),
+  after: Text(64),
+  at: Text(64).catch(''),
+  undone: z.boolean().catch(false),
+  /** Undo is possible now: the branch is still exactly where the apply left it (and, if checked out, its folder is clean). */
+  canUndo: z.boolean().catch(false),
+  undoProblem: Text(1_000).optional().catch(undefined),
+});
+export type ApplyWire = z.infer<typeof ApplyWire>;
+
+export const BranchWire = z.object({
+  name: Text(200),
+  commit: Text(64),
+  /** Checked out in the owner's main folder. */
+  current: z.boolean().catch(false),
+  /** Checked out in another folder (a git worktree of the owner's). */
+  checkedOutAt: Text(4096).optional().catch(undefined),
+});
+export type BranchWire = z.infer<typeof BranchWire>;
+
+export const ApplyState = z.object({
+  /** Absent until the room's plan started. */
+  integration: z
+    .object({
+      branch: Text(200),
+      commit: Text(64),
+      baseCommit: Text(64),
+      /** Commits on it since the plan's starting commit. */
+      commits: z.number().int().nonnegative().catch(0),
+    })
+    .optional()
+    .catch(undefined),
+  /** Tasks merged into it. */
+  mergedTasks: z.number().int().nonnegative().catch(0),
+  /** The owner's main folder: its branch and whether it has uncommitted changes. */
+  checkout: z.object({ branch: Text(200).optional().catch(undefined), clean: z.boolean().catch(false), problem: Text(1_000).optional().catch(undefined) }),
+  branches: z.array(BranchWire).max(500).catch([]),
+  applies: z.array(ApplyWire).max(500).catch([]),
+});
+export type ApplyState = z.infer<typeof ApplyState>;
 
 /** Unfinished work of a failed or stopped task, saved as a patch readable only by the owner. */
 export const PatchWire = z.object({
@@ -233,6 +315,16 @@ export type PatchWire = z.infer<typeof PatchWire>;
 
 // ─── Stream ─────────────────────────────────────────────────────────────────
 
+export const CardSubject = z.strictObject({
+  kind: z.enum(['merge', 'apply', 'undo']),
+  taskId: Uuid.optional(),
+  /** merge: the candidate merge commit the review shows; apply: the commit the branch moves to. */
+  commit: CommitSha.optional(),
+  applyId: Uuid.optional(),
+  branch: z.string().max(200).optional(),
+});
+export type CardSubject = z.infer<typeof CardSubject>;
+
 /** An approval card as the UI shows it. Agent-written fields are untrusted. */
 export const ApprovalCardWire = z.strictObject({
   requestId: Uuid,
@@ -247,6 +339,8 @@ export const ApprovalCardWire = z.strictObject({
   scope: z.enum(['once', 'room']),
   expiresAt: z.string().max(64),
   details: z.array(z.string().max(4_096)).max(32).optional(),
+  /** What the card decides, when it is a coordinator step the app shows its own way: a merge (with its review), an apply, or an undo. */
+  subject: CardSubject.optional(),
   chain: z.array(StoredEvent).max(128),
   remote: z.boolean(),
 });

@@ -316,3 +316,28 @@ describe('task actions: agents ask, the coordinator decides', () => {
     },
   );
 });
+
+describe('M8 payloads', () => {
+  const sha = 'a'.repeat(40);
+  const pin = { repo: '/r', fingerprint: 'f'.repeat(64), config: '' };
+  it('an apply names its branch, mode and commit after; only an undo names the apply; a new branch has no commit before', async () => {
+    const { RepoPayload } = await import('../payloads.js');
+    expect(RepoPayload.safeParse({ ...pin, action: 'applied', target_branch: 'agent-work', mode: 'new', after_commit: sha }).success).toBe(true);
+    expect(RepoPayload.safeParse({ ...pin, action: 'applied', target_branch: 'main', mode: 'fast_forward', before_commit: sha, after_commit: sha }).success).toBe(true);
+    expect(RepoPayload.safeParse({ ...pin, action: 'applied', target_branch: 'agent-work', mode: 'new', before_commit: sha, after_commit: sha }).success).toBe(false);
+    expect(RepoPayload.safeParse({ ...pin, action: 'applied', target_branch: 'agent-work', after_commit: sha }).success).toBe(false);
+    expect(RepoPayload.safeParse({ ...pin, action: 'applied', target_branch: 'room/x/integration', mode: 'new', after_commit: sha }).success).toBe(false);
+    expect(RepoPayload.safeParse({ ...pin, action: 'apply_undone', target_branch: 'agent-work', mode: 'new', after_commit: sha }).success).toBe(false);
+    expect(RepoPayload.safeParse({ ...pin, action: 'apply_undone', target_branch: 'agent-work', mode: 'new', after_commit: sha, apply_id: uuidv7() }).success).toBe(true);
+    expect(RepoPayload.safeParse({ ...pin, action: 'pinned', target_branch: 'main', mode: 'new', after_commit: sha }).success).toBe(false);
+  });
+
+  it('a task review is strict and its commits are full ids', async () => {
+    const { TaskPayload } = await import('../payloads.js');
+    const review = { ok: true, integration_commit: sha, merge_commit: sha, files: [{ path: 'a.js', change: 'added' }], flags: [], out_of_lease: [], vendor_state: [], protected: [], checks: [{ label: 'x', required: true, outcome: 'passed' }] };
+    expect(TaskPayload.safeParse({ action: 'verified', task_id: uuidv7(), review }).success).toBe(true);
+    expect(TaskPayload.safeParse({ action: 'verified', task_id: uuidv7(), review: { ...review, merge_commit: 'abc' } }).success).toBe(false);
+    expect(TaskPayload.safeParse({ action: 'verified', task_id: uuidv7(), review: { ...review, extra: 1 } }).success).toBe(false);
+    expect(TaskPayload.safeParse({ action: 'done', task_id: uuidv7(), commit: sha }).success).toBe(true);
+  });
+});
