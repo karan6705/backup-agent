@@ -58,6 +58,7 @@ function review(over: Partial<MergeReviewResult> = {}): MergeReviewResult {
       vendor_state: [],
       protected: [],
       checks: [{ id: 'tests', label: '`npm test` succeeds', required: true, outcome: 'passed', output: 'Exit code 0.\n<script>alert(1)</script>' }],
+      deps: { status: 'cached', packages: 12, scripts: 'off', note: '12 packages from package-lock.json (from the cache), install scripts off' },
     },
     diff: [
       { path: 'src/todo.js', change: 'added', patch: 'diff --git a/src/todo.js b/src/todo.js\n@@ -0,0 +1 @@\n+<img src=x onerror=alert(1)>\n', binary: false, truncated: false },
@@ -98,6 +99,7 @@ describe('the merge card', () => {
     expect(screen.getByTestId('review-warnings').textContent).toContain('package.json: package.json scripts changed');
     expect(screen.getByTestId('review-warnings').textContent).toContain('docs/x.md: outside the files this task may change');
     expect(screen.getAllByTestId('review-file')[1]!.textContent).toContain('outside its files');
+    expect(screen.getByTestId('review-deps').textContent).toBe('Dependencies: 12 packages from package-lock.json (from the cache), install scripts off. Some packages have install scripts; the checks passed without them.');
     // The agent's code and the check output are text, never markup.
     expect(container.ownerDocument.querySelector('[data-testid="merge-review"] img, [data-testid="merge-review"] script')).toBeNull();
     expect(screen.getByTestId('merge-review').textContent).toContain('+<img src=x onerror=alert(1)>');
@@ -127,6 +129,14 @@ describe('the merge card', () => {
     await screen.findByTestId('review-files');
     await act(async () => fireEvent.click(screen.getByTestId('review-deny')));
     expect(onAnswer).toHaveBeenCalledWith({ granted: false });
+  });
+});
+
+describe('the install scripts card', () => {
+  it('is worded as Agent Rooms asking, and needs the typed code', () => {
+    render(withQuery(<ApprovalCard card={mergeCard({ category: 'package_install', agent: 'coordinator', typedCode: 'K7M4', subject: { kind: 'install_scripts', taskId: TASK } })} onAnswer={async () => undefined} />));
+    expect(screen.getByRole('heading').textContent).toBe('Agent Rooms wants to run install scripts for a check');
+    expect((screen.getByTestId('card-allow') as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

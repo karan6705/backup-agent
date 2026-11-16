@@ -141,6 +141,16 @@ export const TaskReview = z.strictObject({
     .max(32),
   /** Why the review could not be made, when it could not. */
   problem: z.string().max(2_000).optional(),
+  /** The project's dependencies for the checks: installed from the lockfile (or the cache), not needed, skipped (why), or failed. */
+  deps: z
+    .strictObject({
+      status: z.enum(['none', 'installed', 'cached', 'skipped', 'failed']),
+      packages: z.number().int().nonnegative().optional(),
+      /** none: no package has install scripts; off: not run; ran: the owner allowed them; declined: the owner said no. */
+      scripts: z.enum(['none', 'off', 'ran', 'declined']).optional(),
+      note: z.string().max(1_000).optional(),
+    })
+    .optional(),
 });
 export const TaskPayload = z.strictObject({
   action: z.enum([

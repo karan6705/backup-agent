@@ -46,7 +46,7 @@ describe('dispatching an approved plan', () => {
     // The work is a commit on the task's own branch, on top of the integration branch.
     expect(sh(s.repo, 'show', `${taskBranch}:src/todo.js`)).toContain('toggle');
     expect(sh(s.repo, 'rev-parse', `${taskBranch}~1`)).toBe(before.head);
-    expect(sh(s.repo, 'log', '-1', '--format=%an|%s', taskBranch)).toBe(`Agent Rooms (codex)|Agent Rooms task ${a} by codex`);
+    expect(sh(s.repo, 'log', '-1', '--format=%an|%s', taskBranch)).toBe(`Agent Rooms (codex)|Work on task ${a}`);
     // The agent worked in its own worktree (under the worktrees folder), with a lease on exactly its files, now released.
     const w = s.worker('codex');
     expect(w.worktree.startsWith(s.host.daemon.worktrees.root)).toBe(true);

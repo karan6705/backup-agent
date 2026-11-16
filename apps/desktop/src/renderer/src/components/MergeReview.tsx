@@ -87,6 +87,23 @@ export function CheckResults({ review }: { review: TaskReview }) {
   );
 }
 
+/** How the project's dependencies were set up for the checks (daemon text). */
+export function DepsLine({ review }: { review: TaskReview }) {
+  const d = review.deps;
+  if (!d || d.status === 'none') return null;
+  const text =
+    d.status === 'skipped'
+      ? `Dependencies were not installed: ${d.note ?? ''}`
+      : d.status === 'failed'
+        ? `Installing the dependencies failed: ${d.note ?? ''}`
+        : `Dependencies: ${d.note ?? d.status}.${d.scripts === 'off' ? ' Some packages have install scripts; the checks passed without them.' : d.scripts === 'declined' ? ' You chose not to run install scripts.' : ''}`;
+  return (
+    <p data-testid="review-deps" className={cn('text-[12px]', d.status === 'skipped' || d.status === 'failed' ? 'text-warning-foreground' : 'text-muted-foreground')}>
+      {safeLine(text, 1_200)}
+    </p>
+  );
+}
+
 /** What needs a second look: flags, changes outside the task's files, check files it changed, vendor files left out. */
 export function ReviewWarnings({ review }: { review: TaskReview }) {
   const rows: Array<{ key: string; tone: 'warning' | 'destructive'; text: string }> = [
@@ -173,6 +190,7 @@ export function MergeReview({ card, onAnswer, onClose }: { card: ApprovalCardWir
               <section>
                 <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Checks (run with no network, on the merged code)</h3>
                 <CheckResults review={review} />
+                <DepsLine review={review} />
               </section>
               <section>
                 <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Look at these</h3>

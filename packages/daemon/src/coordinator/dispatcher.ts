@@ -114,6 +114,17 @@ export function taskBrief(task: TaskView, checks: AcceptanceCheck[], others: str
     .join('\n');
 }
 
+/**
+ * Commit messages. The author already says who ("Agent Rooms (codex)" for a
+ * task's work, "Agent Rooms" for merges), so the message does not repeat it.
+ * Only daemon-made parts (rule 7): the planner's title stays in the event log.
+ */
+export const commitMessages = {
+  taskWork: (taskId: string) => `Work on task ${taskId}`,
+  taskMerge: (taskId: string, owner: string) => `Merge task ${taskId} (${owner})`,
+  apply: (branch: string) => `Merge the room's work into ${branch}`,
+};
+
 export class Dispatcher {
   readonly patches: PatchStore;
   private readonly starter: WorkStarter;
@@ -306,8 +317,7 @@ export class Dispatcher {
       const wt = this.daemon.store.read.worktrees({ roomId: r.roomId, taskId: r.task.taskId }).find((w) => w.status !== 'removed');
       let line: string;
       try {
-        // Only daemon-made parts in the message (rule 7): the planner's title stays in the event log.
-        const commit = wt ? await this.daemon.worktrees.commitWork(wt, `Agent Rooms task ${r.task.taskId} by ${r.task.owner}`) : undefined;
+        const commit = wt ? await this.daemon.worktrees.commitWork(wt, commitMessages.taskWork(r.task.taskId)) : undefined;
         line = commit ? `committed on its task branch (${commit.slice(0, 12)})` : 'no file changes to commit';
       } catch (err) {
         line = `its work could not be committed: ${(err as Error).message}`;

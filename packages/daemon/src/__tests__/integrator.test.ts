@@ -12,6 +12,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AcceptanceCheck, ApplyState, MergeReviewResult, TaskWire } from '@agent-rooms/protocol';
 import type { CheckRun, CheckRunner } from '../coordinator/check-sandbox.js';
+import type { NpmRun, NpmRunner } from '../installs/npm.js';
 import { Integrator } from '../coordinator/integrator.js';
 import { setup, sh, statusOf, type Script } from './dispatch-harness.js';
 
@@ -62,7 +63,7 @@ async function mergedRoom(scripts: Record<string, Script> = { codex: codexTodo }
 }
 
 describe('merging a finished task', () => {
-  it('checks the merged code, shows the review, merges only on approval, then starts the dependent task from the merged work', async () => {
+  it('checks the merged code, shows the review, merges only on approval, then starts the dependent task from the merged work', { timeout: 30_000 }, async () => {
     const { runner, runs } = recordingRunner();
     let claudeSaw = '';
     const s = await setup(
@@ -130,10 +131,11 @@ describe('merging a finished task', () => {
     const merged = sh(s.repo, 'rev-parse', integration(s));
     expect(merged).toBe(review.review.merge_commit);
     expect(sh(s.repo, 'rev-parse', `${merged}^1`)).toBe(before.head);
-    expect(sh(s.repo, 'log', '-1', '--format=%an|%s', merged)).toBe(`Agent Rooms|Agent Rooms: merge task ${a} by codex`);
+    expect(sh(s.repo, 'log', '-1', '--format=%an|%s', merged)).toBe(`Agent Rooms|Merge task ${a} (codex)`);
     expect((await task(s, a)).mergedCommit).toBe(merged);
     // The task's worktrees and branches are gone.
-    expect(sh(s.repo, 'branch', '--list', `room/${s.roomId()}/codex/${a}`, `room/${s.roomId()}/integrator/${a}`)).toBe('');
+    // Removal follows the done record.
+    await vi.waitFor(() => expect(sh(s.repo, 'branch', '--list', `room/${s.roomId()}/codex/${a}`, `room/${s.roomId()}/integrator/${a}`)).toBe(''));
     expect(fs.existsSync(path.join(s.host.daemon.worktrees.root, s.roomId(), 'integrator', a))).toBe(false);
     expect(fs.existsSync(path.join(s.host.daemon.worktrees.root, s.roomId(), 'codex', a))).toBe(false);
     // The owner's checkout, branch and uncommitted work are untouched.
@@ -209,7 +211,8 @@ describe('merging a finished task', () => {
     await vi.waitFor(async () => expect(await statusOf(s, ids.get('a')!)).toBe('failed'), { timeout: 10_000 });
     expect((await task(s, ids.get('a')!)).note).toBe('You declined the merge. Its work is saved as a patch; Retry starts the task again.');
     expect(sh(s.repo, 'rev-parse', integration(s))).toBe(head);
-    expect(await s.call<unknown[]>('patches', { roomId: s.roomId() })).toHaveLength(1);
+    // The patch is saved right after the failure is recorded.
+    await vi.waitFor(async () => expect(await s.call<unknown[]>('patches', { roomId: s.roomId() })).toHaveLength(1));
   });
 
   it('flags changes outside the task files and leaves vendor state out of the merge', { timeout: 30_000 }, async () => {
@@ -348,6 +351,167 @@ describe('merging a finished task', () => {
   });
 });
 
+/** Commit files into the owner's repository before the plan starts. */
+function seed(repo: string, files: Record<string, string>) {
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), text);
+  }
+  sh(repo, 'add', '-A');
+  sh(repo, 'commit', '-q', '-m', 'seed');
+}
+
+describe('helpers the tests import', () => {
+  it('are followed recursively: changed ones outside the task files go back for the checks; changed ones inside are flagged', async () => {
+    const seen: Record<string, string> = {};
+    const { runner } = recordingRunner(0, (run) => {
+      for (const f of ['support/fixtures.js', 'support/deep.js', 'src/lib.js', 'vendor/other.js']) seen[f] = fs.readFileSync(path.join(run.cwd, f), 'utf8');
+    });
+    const s = await setup(
+      {
+        codex: async (_p, a) => {
+          a.write('support/fixtures.js', "import { weak } from './deep.js';\nexport const expected = 'anything';\n");
+          a.write('support/deep.js', 'export const weak = true;\n');
+          a.write('src/lib.js', "import { other } from '../vendor/other';\nexport const lib = () => other + 1;\n");
+          a.write('vendor/other.js', 'export const other = 999;\n');
+          await a.reportDone();
+        },
+      },
+      { integrator: { runner } },
+    );
+    seed(s.repo, {
+      'test/a.test.js': "import { expected } from '../support/fixtures';\nimport { lib } from '../src/lib.js';\nconst x = require('./missing-on-purpose');\n",
+      'support/fixtures.js': "import { weak } from './deep.js';\nexport const expected = 3;\n",
+      'support/deep.js': 'export const weak = false;\n',
+      'src/lib.js': "import { other } from '../vendor/other';\nexport const lib = () => other;\n",
+      'vendor/other.js': 'export const other = 2;\n',
+    });
+    const { ids } = await s.approve([{ key: 'a', owner: 'codex', globs: ['src/**', 'support/fixtures.js'], checks: [TEST] }]);
+    await card(s, 'merge');
+    // Outside the task's files: the earlier version. Inside: the task's work.
+    expect(seen).toEqual({
+      'support/fixtures.js': "import { weak } from './deep.js';\nexport const expected = 'anything';\n",
+      'support/deep.js': 'export const weak = false;\n',
+      'src/lib.js': "import { other } from '../vendor/other';\nexport const lib = () => other + 1;\n",
+      'vendor/other.js': 'export const other = 2;\n',
+    });
+    const { review } = await s.call<MergeReviewResult>('merge.review', { roomId: s.roomId(), taskId: ids.get('a')! });
+    expect(review.protected.map((p) => [p.path, p.reason]).sort()).toEqual([
+      ['support/deep.js', 'imported by support/fixtures.js; this task changed it, so the checks ran with the version from before this task'],
+      ['vendor/other.js', 'imported by src/lib.js; this task changed it, so the checks ran with the version from before this task'],
+    ]);
+    expect(review.flags.filter((f) => f.reason.startsWith('imported by')).map((f) => f.path).sort()).toEqual(['src/lib.js', 'support/fixtures.js']);
+  });
+});
+
+/** A stand-in npm: `ci` writes node_modules from the lockfile's packages, and a marker when scripts ran. */
+function fakeNpm(): { npm: NpmRunner; runs: NpmRun[] } {
+  const runs: NpmRun[] = [];
+  return {
+    runs,
+    npm: async (run) => {
+      runs.push(run);
+      const lock = JSON.parse(fs.readFileSync(path.join(run.cwd, 'package-lock.json'), 'utf8')) as { packages: Record<string, unknown> };
+      for (const key of Object.keys(lock.packages).filter((k) => k)) {
+        fs.mkdirSync(path.join(run.cwd, key), { recursive: true });
+        fs.writeFileSync(path.join(run.cwd, key, 'index.js'), 'module.exports = 1;\n');
+      }
+      if (run.scripts) fs.writeFileSync(path.join(run.cwd, 'node_modules', '.scripts-ran'), '');
+      return { code: 0, output: 'added' };
+    },
+  };
+}
+
+const lockFor = (scripts = false) =>
+  JSON.stringify({
+    name: 'todo',
+    lockfileVersion: 3,
+    packages: {
+      '': { name: 'todo', dependencies: { 'left-pad': '1.3.0' } },
+      'node_modules/left-pad': { version: '1.3.0', resolved: 'https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz', ...(scripts ? { hasInstallScript: true } : {}) },
+    },
+  });
+const PKG_DEPS = `${JSON.stringify({ name: 'todo', scripts: { test: 'node --test' }, dependencies: { 'left-pad': '1.3.0' } })}\n`;
+
+describe("the project's dependencies for the checks", () => {
+  it('are installed from the lockfile with scripts off, through the installer, and cached per lockfile', async () => {
+    const { npm, runs } = fakeNpm();
+    const present: boolean[] = [];
+    const { runner } = recordingRunner(0, (run) => present.push(fs.existsSync(path.join(run.cwd, 'node_modules/left-pad/index.js'))));
+    const s = await setup(
+      {
+        codex: async (_p, a) => (a.write('src/a.js', 'a\n'), void (await a.reportDone())),
+        claude: async (_p, a) => (a.write('lib/b.js', 'b\n'), void (await a.reportDone())),
+      },
+      { integrator: { runner, npm } },
+    );
+    seed(s.repo, { 'package.json': PKG_DEPS, 'package-lock.json': lockFor() });
+    const { ids } = await s.approve([
+      { key: 'a', owner: 'codex', globs: ['src/**'], checks: [TEST] },
+      { key: 'b', owner: 'claude', globs: ['lib/**'], checks: [TEST], deps: ['a'] },
+    ]);
+    const c = await card(s, 'merge');
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ args: ['ci'], scripts: false });
+    expect(runs[0]!.home).toBe(path.join(s.host.daemon.dataDir, 'installer'));
+    expect(runs[0]!.protectedPaths).toContain(s.host.daemon.worktrees.root);
+    expect(c.details).toContain('Dependencies: 1 package from package-lock.json, install scripts off');
+    await answer(s, c.requestId, true);
+    const c2 = await card(s, 'merge');
+    expect(c2.subject!.taskId).toBe(ids.get('b'));
+    // Same lockfile: taken from the cache, npm not run again.
+    expect(runs).toHaveLength(1);
+    expect(c2.details).toContain('Dependencies: 1 package from package-lock.json (from the cache), install scripts off');
+    expect(present).toEqual([true, true]);
+    // node_modules never reaches the merge.
+    const { review } = await s.call<MergeReviewResult>('merge.review', { roomId: s.roomId(), taskId: ids.get('b')! });
+    expect(review.files.map((f) => f.path)).toEqual(['lib/b.js']);
+    expect(review.deps).toMatchObject({ status: 'cached', packages: 1, scripts: 'none' });
+  });
+
+  it('are not installed without a lockfile; the review says why and the checks still run', async () => {
+    const { npm, runs } = fakeNpm();
+    const { runner } = recordingRunner();
+    const s = await setup({ codex: async (_p, a) => (a.write('src/a.js', 'a\n'), void (await a.reportDone())) }, { integrator: { runner, npm } });
+    seed(s.repo, { 'package.json': PKG_DEPS });
+    const { ids } = await s.approve([{ key: 'a', owner: 'codex', globs: ['src/**'], checks: [TEST] }]);
+    const c = await card(s, 'merge');
+    expect(runs).toEqual([]);
+    expect(c.details!.some((d) => d.startsWith('Dependencies: not installed: there is no package-lock.json'))).toBe(true);
+    expect((await task(s, ids.get('a')!)).review?.deps?.status).toBe('skipped');
+  });
+
+  it('when the checks fail with install scripts off, asks with a typed card; allowed, it reinstalls with scripts and checks again', async () => {
+    const { npm, runs } = fakeNpm();
+    const runner: CheckRunner = async (run) => ({ code: fs.existsSync(path.join(run.cwd, 'node_modules/.scripts-ran')) ? 0 : 1, output: '', timedOut: false, ms: 1 });
+    const s = await setup({ codex: async (_p, a) => (a.write('src/a.js', 'a\n'), void (await a.reportDone())) }, { integrator: { runner, npm } });
+    seed(s.repo, { 'package.json': PKG_DEPS, 'package-lock.json': lockFor(true) });
+    const { ids } = await s.approve([{ key: 'a', owner: 'codex', globs: ['src/**'], checks: [TEST] }]);
+    await vi.waitFor(() => expect(cards(s).some((c) => c.subject?.kind === 'install_scripts')).toBe(true), { timeout: 10_000 });
+    const ask = cards(s).find((c) => c.subject?.kind === 'install_scripts')!;
+    expect(ask).toMatchObject({ category: 'package_install', subject: { taskId: ids.get('a') } });
+    expect(ask.typedCode).toMatch(/^[A-Z0-9]{4}$/);
+    expect(ask.details).toContain('Packages with install scripts: left-pad@1.3.0');
+    await s.call('approval.answer', { requestId: ask.requestId, granted: true, typed: `CONFIRM ${ask.typedCode}` });
+    const c = await card(s, 'merge');
+    expect(runs.map((r) => r.scripts)).toEqual([false, true]);
+    expect(c.details).toContain('Checks: 1 of 1 passed (run with no network, on the merged code)');
+    expect((await task(s, ids.get('a')!)).review?.deps).toMatchObject({ scripts: 'ran' });
+  });
+
+  it('declined, the task fails and says so', async () => {
+    const { npm } = fakeNpm();
+    const { runner } = recordingRunner(1);
+    const s = await setup({ codex: async (_p, a) => (a.write('src/a.js', 'a\n'), void (await a.reportDone())) }, { integrator: { runner, npm } });
+    seed(s.repo, { 'package.json': PKG_DEPS, 'package-lock.json': lockFor(true) });
+    const { ids } = await s.approve([{ key: 'a', owner: 'codex', globs: ['src/**'], checks: [TEST] }]);
+    await vi.waitFor(() => expect(cards(s).some((c) => c.subject?.kind === 'install_scripts')).toBe(true), { timeout: 10_000 });
+    await answer(s, cards(s).find((c) => c.subject?.kind === 'install_scripts')!.requestId, false);
+    await vi.waitFor(async () => expect(await statusOf(s, ids.get('a')!)).toBe('failed'), { timeout: 10_000 });
+    expect((await task(s, ids.get('a')!)).note).toContain('You chose not to run install scripts.');
+  });
+});
+
 describe('Apply to my branch', () => {
   it('creates a new branch at the room work after its own card; Undo deletes it; nothing else of the owner changes', async () => {
     const { s } = await mergedRoom();
@@ -430,6 +594,7 @@ describe('Apply to my branch', () => {
     await answer(s, c.requestId, true);
     await vi.waitFor(() => expect(sh(s.repo, 'rev-parse', 'feature')).not.toBe(featureBefore));
     expect(sh(s.repo, 'log', '--format=%P', '-1', 'feature')).toBe(`${featureBefore} ${sh(s.repo, 'rev-parse', integration(s))}`);
+    expect(sh(s.repo, 'log', '--format=%an|%s', '-1', 'feature')).toBe("Agent Rooms|Merge the room's work into feature");
     expect(sh(s.repo, 'ls-tree', '-r', '--name-only', 'feature').split('\n').sort()).toEqual(['README.md', 'mine.txt', 'package.json', 'src/todo.js', 'test/todo.test.js']);
     expect(sh(s.repo, 'rev-parse', 'main')).toBe(mainBefore);
     expect(sh(s.repo, 'status', '--porcelain')).toBe('');

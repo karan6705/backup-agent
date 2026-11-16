@@ -94,20 +94,19 @@ that will fail or must be un-skipped when it is done.
 
 ## Integrator (M8): open items
 
-- **Checks run without the project's dependencies.** The integrator's
-  worktree is a fresh checkout: no `node_modules`, and the check sandbox has
-  no network. A project whose tests need packages fails `npm test`. Fix:
-  install from the lockfile into the integrator worktree first, through the
-  installer (npm ci, scripts off, registry through its egress proxy), then
-  run the checks with the network off.
+- **Dependencies for checks: npm with package-lock.json only.** The checks'
+  install (`installs/check-deps.ts`) needs a package-lock.json; pnpm and yarn
+  lockfiles, npm workspaces and packages from outside the registry are not
+  installed, and the review says so (the checks still run, and may fail).
 - **HTTP checks are not run.** They need a running server; the review shows
   them as "not run", and a required one fails the task.
-- **Check-file protection is by name.** Test folders (`test/`, `tests/`,
-  `__tests__/`, `spec/`...), `*.test.*` and `*.spec.*` files, test runner
-  configs, and the package.json scripts a check calls go back to their
-  earlier version for the checks. A helper module or fixture outside those
-  names that a test imports is not put back (the change is still in the
-  diff the owner reviews).
+- **Protecting test helpers: JavaScript and TypeScript imports only.**
+  Relative `import`, `export from`, `import()` and `require()` are followed
+  from every test file. Python, Go and other languages' imports are not; for
+  them only test files by name are protected. A helper the task was allowed
+  to change (inside its planned files, not a test file by name) is the task's
+  own work: the checks use the new version and the merge card flags it. Only
+  the owner can tell a helper from the code under test there.
 - **A conflict fails the task.** Its work is saved as a patch, and Retry
   starts it again from the integration branch (which has the others' work).
   Sending the conflict back to the agent in its own worktree comes later.

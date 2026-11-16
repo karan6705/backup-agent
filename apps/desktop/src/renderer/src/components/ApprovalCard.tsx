@@ -116,6 +116,7 @@ function Countdown({ seconds }: { seconds: number }) {
 function cardTitle(card: ApprovalCardWire): string {
   if (card.subject?.kind === 'apply') return 'Agent Rooms wants to change your branch';
   if (card.subject?.kind === 'undo') return 'Agent Rooms wants to undo an apply';
+  if (card.subject?.kind === 'install_scripts') return 'Agent Rooms wants to run install scripts for a check';
   if (card.subject?.kind === 'merge') return `${safeLine(card.agent, 32)} finished a task: merge it?`;
   return `${card.agent === 'coordinator' ? 'Agent Rooms' : safeLine(card.agent, 32)} ${ASKS[card.category] ?? 'needs your approval'}`;
 }

@@ -316,7 +316,8 @@ export type PatchWire = z.infer<typeof PatchWire>;
 // ─── Stream ─────────────────────────────────────────────────────────────────
 
 export const CardSubject = z.strictObject({
-  kind: z.enum(['merge', 'apply', 'undo']),
+  /** install_scripts: the checks failed with install scripts off; run them (sandboxed) and check again? */
+  kind: z.enum(['merge', 'apply', 'undo', 'install_scripts']),
   taskId: Uuid.optional(),
   /** merge: the candidate merge commit the review shows; apply: the commit the branch moves to. */
   commit: CommitSha.optional(),

@@ -14,11 +14,18 @@
  *    .gitattributes), changes outside the task's planned files, and check
  *    files the task changed.
  * 3. The acceptance checks, as the approved plan defines them, run on the
- *    merged code. Test files (and the package.json scripts the checks call)
- *    that existed before this task are put back to that earlier version
- *    first: the plan's starting commit plus merges the owner approved. So an
- *    agent cannot weaken the checks that judge it; the change is flagged.
- *    Commands run in a sandbox with no network (./check-sandbox.ts).
+ *    merged code. Test files, the files they import (followed recursively,
+ *    ./test-imports.ts) and the package.json scripts the checks call go back
+ *    to their version from before this task (the plan's starting commit plus
+ *    merges the owner approved) when the task changed them, unless an
+ *    imported file is the task's own work (inside its planned files, not a
+ *    test file by name), which is flagged instead. So an agent cannot weaken
+ *    the checks that judge it. The project's dependencies are installed from
+ *    its lockfile first (../installs/check-deps.ts: the installer sandbox,
+ *    scripts off, registry only, cached per lockfile); if a check then fails
+ *    and packages have install scripts, a typed card asks whether to run
+ *    them and check again. Commands run in a sandbox with no network
+ *    (./check-sandbox.ts).
  * 4. Recorded as `verified`, with the review. A failed required check fails
  *    the task.
  * 5. The merge card: the app shows the full diff, flags and out-of-lease
@@ -63,17 +70,24 @@ import { INTEGRATOR, type RoomGit } from '../worktrees/manager.js';
 import { branchCommit, commitExists, diffParts, fileAt, makeCandidateMerge, moveIntegration } from '../worktrees/merge.js';
 import { COORDINATOR } from './actor.js';
 import { sandboxedCheck, type CheckRunner } from './check-sandbox.js';
-import { checkLine, type Dispatcher } from './dispatcher.js';
+import { CheckDeps, type DepsPlan } from '../installs/check-deps.js';
+import { NPM_REGISTRY_HOST, type NpmRunner } from '../installs/npm.js';
+import { checkLine, commitMessages, type Dispatcher } from './dispatcher.js';
 import { roomPlans } from './plan.js';
 import { roomTasks, type TaskView } from './task-view.js';
+import { isScript, relativeSpecifiers, resolveSpecifier } from './test-imports.js';
 
 const DEFAULT_CHECK_MS = 120_000;
 const MAX_CHECK_MS = 10 * 60_000;
 const MAX_FILE_CHECK_BYTES = 1024 * 1024;
 const MAX_OUTPUT = 3_500;
+/** Files followed from the tests' imports, at most. */
+const MAX_FOLLOWED = 5_000;
 
 export interface IntegratorOptions {
   runner?: CheckRunner;
+  /** Tests: a stand-in npm for the checks' dependency installs. */
+  npm?: NpmRunner;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -167,6 +181,7 @@ export function latestReview(events: StoredEvent[], taskId: string): { review: T
 
 export class Integrator {
   private readonly runner: CheckRunner;
+  private readonly deps: CheckDeps;
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly applyQueues = new Map<string, Promise<unknown>>();
   /** Tasks whose merge card expired: they wait for "Review the merge". */
@@ -181,6 +196,16 @@ export class Integrator {
     options: IntegratorOptions = {},
   ) {
     this.runner = options.runner ?? sandboxedCheck();
+    this.deps = new CheckDeps({
+      cacheDir: path.join(daemon.dataDir, 'check-deps'),
+      home: path.join(daemon.dataDir, 'installer'),
+      protectedPaths: () => agentProtectedPaths(daemon),
+      tempDir: () => {
+        const dir = makeSessionTempDir();
+        return { dir, remove: () => removeSessionTempDir(dir) };
+      },
+      ...(options.npm ? { npm: options.npm } : {}),
+    });
     this.offFinished = dispatcher.onTaskFinished((roomId) => void this.enqueue(roomId));
   }
 
@@ -303,7 +328,14 @@ export class Integrator {
     if (review.problem) return review.problem;
     if (review.conflicts?.length) return `Its work conflicts with the integration branch in ${listOf(review.conflicts)}. Its work is saved as a patch; Retry starts it again from the integration branch.`;
     const failed = review.checks.filter((c) => c.required && c.outcome !== 'passed');
-    return `${plural(failed.length, 'required check', 'required checks')} did not pass: ${failed.map((c) => `${c.label} (${c.outcome === 'not_run' ? 'not run' : 'failed'})`).join('; ')}. Its work is saved as a patch.`.slice(0, 2_000);
+    const d = review.deps;
+    const why =
+      d?.scripts === 'declined'
+        ? ' You chose not to run install scripts.'
+        : d?.status === 'skipped' || d?.status === 'failed'
+          ? ` Dependencies were not installed: ${d.note ?? d.status}.`
+          : '';
+    return `${plural(failed.length, 'required check', 'required checks')} did not pass: ${failed.map((c) => `${c.label} (${c.outcome === 'not_run' ? 'not run' : 'failed'})`).join('; ')}.${why} Its work is saved as a patch.`.slice(0, 2_000);
   }
 
   private integratorWorktree(roomId: string, taskId: string) {
@@ -324,9 +356,9 @@ export class Integrator {
     const agentRow = this.daemon.store.read.worktrees({ roomId, taskId: task.taskId }).find((w) => w.agent === task.owner && w.status === 'created');
     if (!agentRow) return record(empty("Its work is missing: the task's worktree is gone, so there is nothing to merge."));
     // Anything left uncommitted (the app stopped before the commit) is committed first.
-    await this.daemon.worktrees.commitWork(agentRow, `Agent Rooms task ${task.taskId} by ${task.owner}`);
+    await this.daemon.worktrees.commitWork(agentRow, commitMessages.taskWork(task.taskId));
     const wt = await this.daemon.worktrees.createIntegrator(roomId, task.taskId, chain);
-    const candidate = await makeCandidateMerge(git, wt.path, { integrationCommit: wt.baseCommit, taskBranch: agentRow.branch, message: `Agent Rooms: merge task ${task.taskId} by ${task.owner}` });
+    const candidate = await makeCandidateMerge(git, wt.path, { integrationCommit: wt.baseCommit, taskBranch: agentRow.branch, message: commitMessages.taskMerge(task.taskId, task.owner) });
     const base = { integration_commit: candidate.integrationCommit, task_commit: candidate.taskCommit, vendor_state: candidate.vendorState.slice(0, 100) };
     if (candidate.conflicts) {
       return record({ ...base, ok: false, files: [], flags: [], out_of_lease: [], protected: [], checks: [], conflicts: candidate.conflicts.slice(0, 500) });
@@ -343,7 +375,7 @@ export class Integrator {
         return { path: f.path, ...(before !== undefined ? { before } : {}), ...(after !== undefined ? { after } : {}) };
       }),
     );
-    const flags = mergeFlags(changes).map((f) => ({ path: f.path, reason: f.reason.slice(0, 300) }));
+    const flags: TaskReview['flags'] = mergeFlags(changes).map((f) => ({ path: f.path, reason: f.reason.slice(0, 300) }));
     const out_of_lease = paths.filter((p) => !task.globs.some((g) => globMatches(g, p)));
     const checks = this.planChecks(roomId, task);
     // Check files that existed before this task go back to that version for the checks.
@@ -353,18 +385,128 @@ export class Integrator {
       await git.ok(['checkout', I, '--', f.path], wt.path);
       protectedFiles.push({ path: f.path, reason: `a check file this task ${f.change === 'deleted' ? 'deleted' : 'changed'}; the checks ran with the version from before this task` });
     }
+    // And the files the tests import, followed recursively within the repository.
+    const imports = await this.protectImports(git, wt.path, task, I, M, files, new Set(protectedFiles.map((p) => p.path)));
+    protectedFiles.push(...imports.restored);
+    flags.push(...imports.noted);
     const scripts = [...new Set(checks.map(npmScriptOf).filter((s): s is string => s !== undefined))];
     if (scripts.length > 0 && paths.includes('package.json')) {
       const restored = this.restoreScripts(wt.path, await fileAt(git, I, 'package.json'), scripts);
       for (const name of restored) protectedFiles.push({ path: 'package.json', reason: `the "${name}" script changed; the checks ran with the one from before this task` });
     }
-    const results: TaskReview['checks'] = [];
-    for (const c of checks) {
-      if (this.stopped) break;
-      results.push(await this.runCheck(c, wt.path, paths));
+    // The project's dependencies, from its lockfile, install scripts off.
+    const deps = this.deps.plan(wt.path);
+    let depsReview: TaskReview['deps'] = { status: 'none' };
+    let ready: Extract<DepsPlan, { status: 'ready' }> | undefined;
+    if (deps.status === 'skipped') depsReview = { status: 'skipped', note: deps.reason };
+    else if (deps.status === 'ready') {
+      const r = await this.deps.install(wt.path, deps, false);
+      ready = r.status === 'failed' ? undefined : deps;
+      depsReview = { status: r.status, packages: deps.packages, scripts: deps.withScripts.length + deps.projectScripts.length > 0 ? 'off' : 'none', note: r.note.slice(0, 1_000) };
     }
-    const ok = results.length === checks.length && results.every((r) => !r.required || r.outcome === 'passed');
-    return record({ ...base, ok, merge_commit: M, files, flags: flags.slice(0, 500), out_of_lease: out_of_lease.slice(0, 500), protected: protectedFiles.slice(0, 200), checks: results });
+    const runAll = async () => {
+      const out: TaskReview['checks'] = [];
+      for (const c of checks) {
+        if (this.stopped) break;
+        out.push(await this.runCheck(c, wt.path, paths));
+      }
+      return out;
+    };
+    const passed = (rs: TaskReview['checks']) => rs.length === checks.length && rs.every((r) => !r.required || r.outcome === 'passed');
+    let results = await runAll();
+    let ok = passed(results);
+    // Failed with install scripts off: ask whether to run them (typed), then check again.
+    if (!ok && !this.stopped && ready && depsReview.scripts === 'off' && results.some((r, i) => r.required && r.outcome === 'failed' && checks[i]?.spec.type === 'command')) {
+      const allowed = await this.askInstallScripts(roomId, task, ready, results);
+      if (allowed) {
+        const r = await this.deps.install(wt.path, ready, true);
+        depsReview = { status: r.status, packages: ready.packages, scripts: r.status === 'failed' ? 'off' : 'ran', note: r.note.slice(0, 1_000) };
+        if (r.status !== 'failed') {
+          results = await runAll();
+          ok = passed(results);
+        }
+      } else {
+        depsReview = { ...depsReview, scripts: 'declined' };
+      }
+    }
+    return record({ ...base, ok, merge_commit: M, files, flags: flags.slice(0, 500), out_of_lease: out_of_lease.slice(0, 500), protected: protectedFiles.slice(0, 200), checks: results, deps: depsReview });
+  }
+
+  /**
+   * Follow every test file's local imports (and theirs) within the
+   * repository. A file the task changed that existed before it goes back to
+   * that version for the checks, and is flagged, unless it is the task's own
+   * work: a file its planned globs cover that is not a check file by name
+   * (the code under test, which the checks must judge as changed).
+   */
+  private async protectImports(
+    git: RoomGit,
+    worktree: string,
+    task: TaskView,
+    I: string,
+    M: string,
+    files: Array<{ path: string; change: string }>,
+    restored: Set<string>,
+  ): Promise<{ restored: TaskReview['protected']; noted: TaskReview['flags'] }> {
+    const list = async (commit: string) => new Set((await git.ok(['ls-tree', '-r', '--name-only', '-z', commit])).split('\0').filter(Boolean));
+    const [atI, atM] = await Promise.all([list(I), list(M)]);
+    const changed = new Map(files.map((f) => [f.path, f.change]));
+    const exists = (p: string) => atM.has(p) || restored.has(p);
+    const read = (p: string) => fileAt(git, restored.has(p) ? I : M, p, 512 * 1024);
+    const out: TaskReview['protected'] = [];
+    const noted: TaskReview['flags'] = [];
+    const queue = [...new Set([...atM, ...atI])].filter((p) => exists(p) && isCheckFile(p) && isScript(p));
+    const seen = new Set(queue);
+    while (queue.length > 0 && seen.size < MAX_FOLLOWED && !this.stopped) {
+      const from = queue.shift()!;
+      const text = await read(from);
+      if (text === undefined) continue;
+      for (const spec of relativeSpecifiers(text)) {
+        const file = resolveSpecifier(from, spec, (p) => atM.has(p) || atI.has(p));
+        if (!file || seen.has(file)) continue;
+        seen.add(file);
+        const change = changed.get(file);
+        const ownWork = !isCheckFile(file) && task.globs.some((g) => globMatches(g, file));
+        if (change && change !== 'added' && atI.has(file) && !ownWork && !restored.has(file)) {
+          await git.ok(['checkout', I, '--', file], worktree);
+          restored.add(file);
+          out.push({ path: file, reason: `imported by ${from}; this task ${change === 'deleted' ? 'deleted' : 'changed'} it, so the checks ran with the version from before this task`.slice(0, 300) });
+        } else if (change && change !== 'added' && ownWork) {
+          noted.push({ path: file, reason: `imported by ${from}; this task changed it within its planned files, so the checks ran with the new version`.slice(0, 300) });
+        }
+        if (isScript(file)) queue.push(file);
+      }
+    }
+    return { restored: out, noted };
+  }
+
+  /** The checks failed with install scripts off: ask (typed confirmation) whether to run them, sandboxed, and check again. */
+  private async askInstallScripts(roomId: string, task: TaskView, plan: Extract<DepsPlan, { status: 'ready' }>, results: TaskReview['checks']): Promise<boolean> {
+    const failed = results.filter((r) => r.required && r.outcome !== 'passed');
+    const outcome = await this.daemon.approvals.request({
+      requestId: uuidv7(),
+      roomId,
+      agent: 'coordinator',
+      category: 'package_install',
+      ruleId: 'check-install-scripts',
+      reason: "The checks failed with install scripts off. Packages' install scripts run code from the package authors; they would run in the installer sandbox (writes only the install folder, network only to the npm registry).",
+      action: `Run install scripts to check "${task.title}" again`,
+      cwd: this.daemon.worktrees.gitFor(roomId).repo,
+      scope: 'once',
+      chain: [],
+      remote: false,
+      typed: true,
+      causalChain: [],
+      details: [
+        `Failed with scripts off: ${failed.map((f) => f.label).join('; ')}`.slice(0, 600),
+        `Packages with install scripts: ${plan.withScripts.length ? listOf(plan.withScripts, 12) : 'none'}`,
+        `The project's own install scripts (agent-editable): ${plan.projectScripts.length ? plan.projectScripts.join(', ') : 'none'}`,
+        `From package-lock.json: ${plan.packages} packages, all from ${NPM_REGISTRY_HOST}`,
+        'If you say no, the task fails with these check results.',
+      ],
+      subject: { kind: 'install_scripts', taskId: task.taskId },
+    });
+    return outcome.granted;
   }
 
   /** Put the earlier version of these package.json scripts back in the worktree. Returns the names put back. */
@@ -433,6 +575,7 @@ export class Integrator {
       ...(review.out_of_lease.length > 0 ? [`Outside its planned files: ${listOf(review.out_of_lease)}`] : []),
       ...review.protected.slice(0, 6).map((p) => `Check file: ${p.path}: ${p.reason}`),
       ...(review.vendor_state.length > 0 ? [`Left out (the agent CLI's own files): ${listOf(review.vendor_state, 4)}`] : []),
+      ...(review.deps && review.deps.status !== 'none' ? [`Dependencies: ${review.deps.status === 'skipped' ? `not installed: ${review.deps.note ?? ''}` : (review.deps.note ?? review.deps.status)}${review.deps.scripts === 'off' ? '. Some packages have install scripts; the checks passed without them' : ''}`] : []),
       `Merge commit ${short(review.merge_commit)} onto ${integrationBranchName(roomId)} at ${short(review.integration_commit)}`,
     ].slice(0, 32);
     const chainEvents = this.daemon.store.events(roomId).filter((e) => e.id === reviewEventId || (e.type === 'task' && e.payload.task_id === task.taskId && e.payload.action === 'done_reported'));
@@ -535,7 +678,7 @@ export class Integrator {
       return;
     }
     try {
-      const after = await applyPlan(git, plan, `Merge the Agent Rooms room's work into ${plan.branch}`);
+      const after = await applyPlan(git, plan, commitMessages.apply(plan.branch));
       this.daemon.worktrees.recordApply(
         roomId,
         { action: 'applied', target_branch: plan.branch, mode: plan.mode, ...(plan.before ? { before_commit: plan.before } : {}), after_commit: after },

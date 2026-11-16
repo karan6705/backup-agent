@@ -14,7 +14,7 @@ import { Untrusted } from './Untrusted';
 import { ItemBoundary } from '../ErrorBoundary';
 import { useLive } from '../live';
 import { ApplyPanel } from './ApplyPanel';
-import { CheckResults, ReviewWarnings } from './MergeReview';
+import { CheckResults, DepsLine, ReviewWarnings } from './MergeReview';
 
 type Task = PlanWire['tasks'][number];
 
@@ -153,6 +153,7 @@ function TaskState({ roomId, state, waiting }: { roomId: string; state: TaskWire
           </summary>
           <div className="mt-1.5 space-y-2">
             <CheckResults review={review} />
+            <DepsLine review={review} />
             <ReviewWarnings review={review} />
           </div>
         </details>
