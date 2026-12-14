@@ -1,6 +1,6 @@
 # Phase 0 summary
 
-Phase 0 (the CLI-only spike) is done: tasks 1 to 10 from CLAUDE.md, built on
+Phase 0 (the CLI-only spike) is done: tasks 1 to 10 from ARCHITECTURE.md, built on
 branch `phase-0` and tagged `v0.0.1`. This page says what exists, what was
 checked against the real vendor CLIs, what is still open, and what Phase 1
 needs first.

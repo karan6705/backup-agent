@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { BOARD_TOOLS, BOARD_TOOL_NAMES } from '../schemas.js';
 
 describe('board tools', () => {
-  it('are exactly the CLAUDE.md list: nothing approves, merges, assigns or marks done', () => {
+  it('are exactly the ARCHITECTURE.md list: nothing approves, merges, assigns or marks done', () => {
     expect(BOARD_TOOL_NAMES).toEqual([
       'post_message',
       'read_inbox',

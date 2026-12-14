@@ -1,4 +1,4 @@
-// CLAUDE.md rule 7: no shell strings, ever. Shared by the workspace config and
+// docs/ARCHITECTURE.md rule 7: no shell strings, ever. Shared by the workspace config and
 // packages/engine's own config.
 
 const childProcessBan = ['child_process', 'node:child_process'].map((name) => ({

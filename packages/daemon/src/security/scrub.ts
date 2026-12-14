@@ -1,5 +1,5 @@
 /**
- * Secret scrubbing (CLAUDE.md rule 9). Every message, log line and relay
+ * Secret scrubbing (docs/ARCHITECTURE.md rule 9). Every message, log line and relay
  * payload passes through here before it is written or sent, and the event
  * store scrubs before it hashes, so a raw secret never reaches disk or the
  * hash chain.

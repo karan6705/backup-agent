@@ -230,7 +230,7 @@ M1 tests add:
 4. **The integrator:** rebases, conflicts and acceptance checks agents cannot edit are where data loss or a bypass could happen. It needs the most tests.
 5. **Rendering agent text in a web UI:** the CLI's terminal-safe rendering does not carry over. Every agent string must go through text nodes only.
 6. **Vendor terms for subscription modes in a beta others install:** Codex (OpenAI's Sign in with ChatGPT approval) and Grok (xAI has not confirmed). A free friends-and-family beta with flags on is your call. The remote kill switch must work before you invite anyone.
-7. **Schedule:** 11 to 15 weeks against the 6 in CLAUDE.md.
+7. **Schedule:** 11 to 15 weeks against the 6 in ARCHITECTURE.md.
 
 ## Needs your accounts or money
 

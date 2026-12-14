@@ -29,7 +29,7 @@ export const MODEL_ALIASES: Record<string, string> = getAliases();
 
 // Only the modes that keep every risky action behind our policy engine. The
 // CLI also accepts `bypassPermissions` and `auto` (and `default` as a hidden
-// alias of `manual`); CLAUDE.md rule 8 forbids the first two, so they are not
+// alias of `manual`); docs/ARCHITECTURE.md rule 8 forbids the first two, so they are not
 // representable here. `manual` is the CLI 2.1.200+ name for `default`.
 export const PERMISSION_MODES = ['plan', 'manual', 'acceptEdits', 'dontAsk'] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
@@ -302,7 +302,7 @@ export interface AcpAgentConfig {
   /**
    * The `authenticate` method id to call after `initialize`, e.g. `xai.api_key`.
    * Never chosen automatically: an agent may also offer a cached vendor login,
-   * which only a subscription-mode feature flag may select (CLAUDE.md rule 1).
+   * which only a subscription-mode feature flag may select (docs/ARCHITECTURE.md rule 1).
    */
   authMethod?: string;
 }

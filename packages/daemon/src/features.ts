@@ -1,7 +1,7 @@
 /**
  * Feature flags. Each vendor's subscription mode (the owner's own plan,
  * signed in through the vendor's own CLI) sits behind its own flag, so one
- * can be turned off overnight if a vendor's policy changes (CLAUDE.md). For
+ * can be turned off overnight if a vendor's policy changes (docs/ARCHITECTURE.md). For
  * now the flags are local: on for development, and for a release build only
  * the ones a vendor allows. A remote flag service replaces the defaults
  * before launch (docs/TODO.md).

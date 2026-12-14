@@ -144,7 +144,7 @@ that will fail or must be un-skipped when it is done.
 
 - **What:** subscription modes are behind local per-vendor flags
   (`packages/daemon/src/features.ts`: on in development, Codex and Grok off in
-  release builds). CLAUDE.md wants remote flags that can turn a vendor off
+  release builds). ARCHITECTURE.md wants remote flags that can turn a vendor off
   overnight. The cloud API serves signed flags; the daemon caches them and
   fails closed (off) for Codex and Grok when it cannot fetch them.
 - **Done when:** `resolveFeatureFlags` reads the remote values, with tests for

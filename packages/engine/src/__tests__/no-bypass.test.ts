@@ -1,5 +1,5 @@
 /**
- * CLAUDE.md rule 8 (never use bypass modes) and the engine side of rule 4
+ * docs/ARCHITECTURE.md rule 8 (never use bypass modes) and the engine side of rule 4
  * (default deny). Each check here guards a path a regression could reopen.
  */
 import { describe, it, expect } from 'vitest';

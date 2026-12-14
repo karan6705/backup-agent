@@ -10,6 +10,6 @@ coverage/
 .env
 .env.*
 
-# Upstream repos kept for study only (see CLAUDE.md "Code we reuse").
+# Upstream repos kept for study only (see docs/ARCHITECTURE.md "Code we reuse").
 /reference/
 

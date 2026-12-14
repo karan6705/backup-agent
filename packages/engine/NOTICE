@@ -8,7 +8,7 @@ proxy, UltraApp, autoloop, council, fanout, inbox, handoff and the
 gemini/agy/cursor/grok/opencode/custom/codex-exec engine wrappers were
 removed. Grok and OpenCode run through the ACP session instead.
 
-Hardening (CLAUDE.md rules 1, 4 and 8):
+Hardening (docs/ARCHITECTURE.md rules 1, 4 and 8):
 - PermissionMode is plan, manual, acceptEdits or dontAsk; bypassPermissions,
   auto and Codex danger-full-access are not representable, and spawnEngine
   refuses any argv carrying a bypass flag.

@@ -14,7 +14,7 @@ Rules for every preset:
 - `command` is a command name, never an absolute path. `commandEnv` names the
   variable that overrides it.
 - `authMethod` is set explicitly. A cached vendor login is never selected here;
-  subscription modes sit behind a feature flag (CLAUDE.md rule 1).
+  subscription modes sit behind a feature flag (docs/ARCHITECTURE.md rule 1).
 - The agent must send a permission request for anything risky, so the policy
   engine sees it. `opencode` is configured to ask through
   `OPENCODE_CONFIG_CONTENT`.

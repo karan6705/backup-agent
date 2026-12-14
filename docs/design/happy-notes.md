@@ -1,6 +1,6 @@
 # Notes from studying Happy
 
-Source: github.com/slopus/happy at `e589a1a` (MIT). This is a study only. CLAUDE.md says we reimplement and do not fork, because Happy is a direct competitor.
+Source: github.com/slopus/happy at `e589a1a` (MIT). This is a study only. ARCHITECTURE.md says we reimplement and do not fork, because Happy is a direct competitor.
 
 ## What Happy does
 

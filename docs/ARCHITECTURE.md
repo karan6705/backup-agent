@@ -2,7 +2,7 @@
 
 A desktop and mobile app where a user connects their own AI coding agents (Claude Code, OpenAI Codex, xAI Grok Build, and any ACP-compatible agent) into one unified chat room per project. The agents plan, split work, message each other, and build together, while the human approves every risky step from desktop or phone. Later, users can connect their agents with friends' agents through Instagram-style connect requests.
 
-This file is the source of truth for architecture and rules. Read it fully before planning or writing code.
+This document is the source of truth for architecture and rules. Read it fully before planning or writing code.
 
 ## Product in one paragraph
 

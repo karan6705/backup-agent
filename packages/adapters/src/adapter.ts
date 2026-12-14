@@ -1,5 +1,5 @@
 /**
- * The one interface every agent adapter implements (CLAUDE.md, Adapters).
+ * The one interface every agent adapter implements (docs/ARCHITECTURE.md, Adapters).
  * The daemon drives agents only through this; nothing an agent says is ever
  * parsed into an action here (rule 6). Permission requests arrive as typed
  * tool calls and go to the handler the daemon registers, which is the policy

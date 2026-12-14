@@ -146,7 +146,7 @@
     "verifiedBy": "ACP probes from a raw JSON-RPC client (initialize, authenticate, session/new; no prompt, so no model request) with a throwaway HOME, a clean env and placeholder keys, in a hostile git repo that plants .grok/, .claude/, .mcp.json, .cursor/, .gemini/, .opencode/ (plugin + agent), opencode.json, .agents/ (plugin + mcp_config.json), AGENTS.md, GEMINI.md, CLAUDE.md; each planted MCP server or hook only touches a marker file",
     "launch": {
       "grok agent --no-leader stdio": "verified: ACP protocolVersion 1. Agent options go between `agent` and `stdio`. --no-leader keeps the session in our process (no shared ~/.grok/leader.sock).",
-      "--no-auto-update": "does not exist in 1.0.70 (the plan and CLAUDE.md name it). Use GROK_DISABLE_AUTOUPDATER=1 and [cli] auto_update = false.",
+      "--no-auto-update": "does not exist in 1.0.70 (the plan and ARCHITECTURE.md name it). Use GROK_DISABLE_AUTOUPDATER=1 and [cli] auto_update = false.",
       "--always-approve / _meta.yoloMode / _meta.autoMode / --permission-mode bypassPermissions|auto": "forbidden (rule 8)",
       "GROK_HOME": "verified: relocates ~/.grok (config.toml, auth.json, trusted_folders.toml, sandbox.toml, sessions, logs)",
       "GROK_CONFIG / GROK_CONFIG_PATH": "docs: overlay limited to an allowlist (models, features, toolset); cannot add MCP servers, hooks, trust or auth"

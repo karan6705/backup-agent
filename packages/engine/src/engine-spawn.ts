@@ -110,7 +110,7 @@ function prepareArgs(bin: string, args: string[], env: NodeJS.ProcessEnv, cwd: s
 
 /**
  * Flags that hand an engine's permission decisions back to the engine, which
- * CLAUDE.md rule 8 forbids. Checked on every spawn, whichever wrapper built the
+ * docs/ARCHITECTURE.md rule 8 forbids. Checked on every spawn, whichever wrapper built the
  * argv, so a new code path cannot reintroduce one by accident.
  */
 const FORBIDDEN_FLAGS: ReadonlySet<string> = new Set([

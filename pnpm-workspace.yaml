@@ -3,7 +3,7 @@ packages:
   - tools/*
   - apps/*
 
-# Single versions across the workspace. Vendor SDKs are pinned exactly (CLAUDE.md:
+# Single versions across the workspace. Vendor SDKs are pinned exactly (docs/ARCHITECTURE.md:
 # "Pin exact versions of vendor CLIs and SDKs").
 catalog:
   '@agentclientprotocol/sdk': 1.3.0
